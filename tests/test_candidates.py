@@ -225,8 +225,8 @@ def test_latest_closed_day_flips_at_23_utc():
     assert sources.latest_closed_day(datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)) == date(2026, 12, 5)
 
 
-def test_update_all_failed_source_keeps_existing_last_valid_date(tmp_path):
-    """수집이 실패하면 기존 파일의 마지막 유효 날짜를 last_date에 담고, 파일이 없으면 None을 담는다."""
+def test_update_all_keeps_pre_run_console_output_and_failed_result_keys(tmp_path, capsys):
+    """update_all의 콘솔 출력과 실패 결과 키는 일일 배치 계약대로 Run 전과 같다."""
     existing_path = tmp_path / "candidate_vix.parquet"
     existing = pd.DataFrame({
         "date": pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-03"]),
@@ -234,23 +234,58 @@ def test_update_all_failed_source_keeps_existing_last_valid_date(tmp_path):
     })
     existing.to_parquet(existing_path, index=False)
 
+    def ok_fetch(start, end):
+        return pd.DataFrame({"date": pd.to_datetime(["2026-12-04"]), "close": [105.0]})
+
     def fail(start, end):
         raise sources.SourceError("HTTP 503")
 
     jobs = [
+        ("candidate_dollar", ok_fetch, ["close"], date(2026, 12, 1)),
         ("candidate_vix", fail, ["value"], date(2026, 12, 1)),
-        ("candidate_dollar", fail, ["close"], date(2026, 12, 1)),
+        ("candidate_cot", fail, COT_VALUE_COLUMNS, date(2026, 12, 1)),
     ]
     results = {row["source"]: row for row in sources.update_all(date(2026, 12, 4), directory=tmp_path, jobs=jobs)}
+    out_lines = capsys.readouterr().out.splitlines()
 
-    assert results["candidate_vix"]["status"] == "failed"
-    assert results["candidate_vix"]["last_date"] == "2026-12-01"
-    assert "error" in results["candidate_vix"]
+    assert out_lines == [
+        "  candidate_dollar: ok",
+        "  candidate_vix: failed",
+        "  candidate_cot: failed",
+    ]
+    assert set(results["candidate_dollar"]) == {"source", "status", "last_date"}
+    assert results["candidate_dollar"]["status"] == "ok"
+    assert results["candidate_dollar"]["last_date"] == "2026-12-04"
+
+    for name in ("candidate_vix", "candidate_cot"):
+        assert set(results[name]) == {"source", "status", "error"}
+        assert results[name]["status"] == "failed"
+
     pd.testing.assert_frame_equal(pd.read_parquet(existing_path), existing)
 
-    assert results["candidate_dollar"]["status"] == "failed"
-    assert results["candidate_dollar"]["last_date"] is None
-    assert "error" in results["candidate_dollar"]
+
+def test_update_all_continues_after_corrupted_parquet(monkeypatch, tmp_path, capsys):
+    """운영 목록 안에 손상된 Parquet 파일이 있어도 뒤의 소스가 정상 저장된다."""
+    (tmp_path / "broken.parquet").write_bytes(b"broken")
+
+    def good_fetch(start, end):
+        return pd.DataFrame({"date": pd.to_datetime(["2026-12-04"]), "value": [1.0]})
+
+    def fake_source_jobs():
+        yield "broken", good_fetch, ["value"], date(2026, 12, 1)
+        yield "next", good_fetch, ["value"], date(2026, 12, 1)
+
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+
+    results = sources.update_all(date(2026, 12, 4), directory=tmp_path)
+    out_lines = capsys.readouterr().out.splitlines()
+
+    assert [row["source"] for row in results] == ["broken", "next"]
+    assert results[0]["status"] == "failed"
+    assert set(results[0]) == {"source", "status", "error"}
+    assert results[1] == {"source": "next", "status": "ok", "last_date": "2026-12-04"}
+    assert (tmp_path / "next.parquet").exists()
+    assert out_lines == ["  broken: failed", "  next: ok"]
 
 
 def _has_line(output: str, *tokens: str) -> bool:
@@ -368,3 +403,35 @@ def test_main_exits_1_when_any_source_fails_and_prints_last_valid_date(monkeypat
     assert _has_line(out, "prices", "ok", "2026-12-04")
     assert _has_line(out, failing_name, "failed", "2026-12-02")
     assert "가격이 늦다" not in out
+
+
+def test_main_continues_after_corrupted_parquet(monkeypatch, tmp_path, capsys):
+    """수집 명령에서도 손상된 Parquet 파일 뒤의 운영·후보 소스가 정상 저장되고 손상 소스는 failed로 출력된다."""
+    (tmp_path / "broken.parquet").write_bytes(b"broken")
+
+    def fake_source_jobs():
+        yield "broken", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-04"]), "value": [1.0],
+        }), ["value"], date(2026, 12, 1)
+        yield "prices", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-04"]), "close": [255.0],
+        }), ["close"], date(2026, 12, 1)
+
+    def fake_candidate_jobs():
+        yield "candidate_vix", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-04"]), "value": [15.0],
+        }), ["value"], date(2026, 12, 1)
+
+    monkeypatch.setattr(sources, "SOURCES_DIR", tmp_path)
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", fake_candidate_jobs)
+
+    code = sources.main(now=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc))
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert (tmp_path / "prices.parquet").exists()
+    assert (tmp_path / "candidate_vix.parquet").exists()
+    assert _has_line(out, "broken", "failed")
+    assert _has_line(out, "prices", "ok", "2026-12-04")
+    assert _has_line(out, "candidate_vix", "ok", "2026-12-04")
