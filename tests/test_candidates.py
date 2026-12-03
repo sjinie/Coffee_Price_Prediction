@@ -73,9 +73,34 @@ def test_fetch_cot_parses_contract_columns_and_values(monkeypatch):
         '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
         '"2019-03-19T00:00:00.000","69517","124651","167587","126780","bad"\n'
     ),
-], ids=["missing_open_interest", "missing_date", "non_numeric_position", "non_numeric_open_interest"])
+    # 필요한 숫자 열의 셀이 비어 있는 응답 (이미 저장된 날짜 행을 덮어쓰면 안 된다)
+    (
+        '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+        '"2019-03-12T00:00:00.000",,"124651","167587","126780","331973"\n'
+    ),
+    # 집계일 셀이 비어 있는 응답
+    (
+        '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+        '"","69517","124651","167587","126780","331973"\n'
+    ),
+    # 응답 본문이 비어 있는 경우
+    "",
+    # 응답 본문이 공백만 있는 경우
+    "   \n",
+], ids=[
+    "missing_open_interest",
+    "missing_date",
+    "non_numeric_position",
+    "non_numeric_open_interest",
+    "empty_numeric_cell",
+    "empty_date_cell",
+    "empty_body",
+    "whitespace_body",
+])
 def test_fetch_cot_rejects_malformed_csv_and_preserves_existing_file(monkeypatch, tmp_path, bad_csv):
-    """필수 열이 빠지거나 숫자가 아닌 COT 응답이면 SourceError가 나고 기존 파일은 그대로 남는다."""
+    """필수 열·값이 비었거나 숫자가 아닌 COT 응답이면 SourceError가 나고 기존 파일은 그대로 남는다."""
     path = tmp_path / "candidate_cot.parquet"
     existing = pd.DataFrame({
         "date": pd.to_datetime(["2019-03-12"]),
@@ -86,6 +111,7 @@ def test_fetch_cot_rejects_malformed_csv_and_preserves_existing_file(monkeypatch
         "open_interest": [320000.0],
     })
     existing.to_parquet(path, index=False)
+    before_bytes = path.read_bytes()
 
     monkeypatch.setattr(sources, "_get", lambda *args, **kwargs: FakeResponse(text=bad_csv))
 
@@ -95,6 +121,7 @@ def test_fetch_cot_rejects_malformed_csv_and_preserves_existing_file(monkeypatch
     message = str(error.value)
     assert "https://" not in message
     assert "publicreporting.cftc.gov" not in message
+    assert path.read_bytes() == before_bytes
     pd.testing.assert_frame_equal(pd.read_parquet(path), existing)
 
 
@@ -387,6 +414,7 @@ def test_main_exits_1_when_any_source_fails_and_prints_last_valid_date(monkeypat
     def fake_candidate_jobs():
         if failing_group == "candidate":
             yield "candidate_vix", fail, ["value"], date(2026, 12, 1)
+            yield "candidate_dollar", fail, ["close"], date(2026, 12, 1)  # 기존 파일이 없는 실패 소스
         else:
             yield "candidate_vix", lambda start, end: pd.DataFrame({
                 "date": pd.to_datetime(["2026-12-04"]), "value": [15.0],
@@ -402,6 +430,40 @@ def test_main_exits_1_when_any_source_fails_and_prints_last_valid_date(monkeypat
     assert code == 1
     assert _has_line(out, "prices", "ok", "2026-12-04")
     assert _has_line(out, failing_name, "failed", "2026-12-02")
+    if failing_group == "candidate":
+        assert _has_line(out, "candidate_dollar", "failed")
+    assert "가격이 늦다" not in out
+
+
+def test_main_exits_1_when_prices_are_newer_than_latest_closed_session(monkeypatch, tmp_path, capsys):
+    """저장된 가격의 마지막 날짜가 마감된 최신 거래일보다 늦으면(마감 전 봉 등) 이유를 출력하고 1을 돌려준다."""
+    pd.DataFrame({
+        "date": pd.to_datetime(["2019-12-03"]),
+        "close": [101.0],
+    }).to_parquet(tmp_path / "prices.parquet", index=False)
+
+    def fake_source_jobs():
+        yield "prices", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2019-12-02"]), "close": [100.0],
+        }), ["close"], date(2019, 11, 1)
+
+    monkeypatch.setattr(sources, "SOURCES_DIR", tmp_path)
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", lambda: iter(()))
+
+    # 2019-12-03 22:00 UTC → 23:00 UTC 마감 전이라 마감된 최신 거래일은 2019-12-02
+    code = sources.main(now=datetime(2019, 12, 3, 22, 0, tzinfo=timezone.utc))
+    out = capsys.readouterr().out
+
+    assert code == 1
+    lines = out.splitlines()
+    summary_index = next(
+        i for i, line in enumerate(lines)
+        if all(token in line for token in ("prices", "마지막 날짜", "마감된 최신 거래일", "2019-12-03", "2019-12-02"))
+    )
+    trailing = lines[summary_index].split("2019-12-02", 1)[1].strip()
+    extra_lines = [line.strip() for line in lines[summary_index + 1:] if line.strip()]
+    assert trailing or extra_lines
     assert "가격이 늦다" not in out
 
 
