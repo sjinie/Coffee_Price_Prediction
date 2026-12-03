@@ -318,3 +318,19 @@ def test_build_volatility_has_values_in_windows_with_a_roll_day(sources):
     window = data["ret"].iloc[position - 3:position + 2].dropna()  # 교체일 다음 날의 5거래일 창
     assert len(window) == 4
     assert np.isclose(data["vol_5"].iloc[position + 1], window.std(ddof=1))
+
+
+def test_build_leaves_the_raw_price_file_unchanged(tmp_path):
+    """명세 2(d): 원자료 파일을 읽어 연구용 데이터셋을 만든 뒤에도 prices.parquet의 내용(SHA-256)이 같다."""
+    import hashlib
+
+    from coffee.dataset import build
+    from coffee.sources import candidate_jobs, load_sources, source_jobs
+
+    for name, frame in make_sources().items():
+        frame.to_parquet(tmp_path / f"{name}.parquet", index=False)
+    price_file = tmp_path / "prices.parquet"
+    before = hashlib.sha256(price_file.read_bytes()).hexdigest()
+    data = build(load_sources(tmp_path, jobs=list(source_jobs()) + list(candidate_jobs())))
+    assert data["log_price"].notna().any()
+    assert hashlib.sha256(price_file.read_bytes()).hexdigest() == before
