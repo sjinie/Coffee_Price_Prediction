@@ -86,18 +86,23 @@ SEED = 42
 def explore_folds(data, features: list[str], target: str, target_date: str) -> list[tuple[int, np.ndarray, np.ndarray]]:
     """탐색 구간의 (평가 연도, 학습 행 번호, 평가 행 번호) 목록. 구간을 고르는 인자가 없다."""
 
-def walk_forward(data, folds, make_model, config: dict, target: str) -> pd.Series:
-    """fold마다 make_model(config의 복사본)으로 새 모델을 만들어 학습 행으로 fit하고 평가 행을 예측한다
-    (행 번호 → 예측). config는 모든 fold에 같은 값이 넘어간다. 한 fold의 모델이 받은 config를 고쳐도
-    다음 fold에는 원래 값이 넘어간다. 모델은 기존 모델들과 같은 fit(data, rows, y) / predict(data, rows)를 가진다."""
+def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.DataFrame:
+    """fold마다 model_class(**config)로 새 모델을 만들어 학습 행으로 fit하고 평가 행을 예측한다.
+    모델을 만드는 것은 이 함수이고 config는 모든 fold에 같은 값이 넘어간다(fold마다 깊은 복사본).
+    모델은 기존 모델들과 같은 fit(data, rows, y) / predict(data, rows)를 가진다.
+    돌려주는 표(평가 행마다 한 줄, 인덱스는 기준일): y(타깃의 실제 값), pred(예측),
+    year(평가 연도), train_up_rate(그 fold 학습 행에서 타깃이 0보다 큰 비율)."""
 
-def open_period(period: str, candidate: str, reason: str, data, features, target, target_date,
-                make_model, config: dict, score, log_path=OPENINGS) -> dict:
-    """리허설·봉인 구간을 연다. period는 "rehearsal" 또는 "sealed"만 받는다.
-    그 구간의 fold로 walk_forward(data, folds, make_model, config, target)를 실행하고 score(data, 예측)의
-    결과(dict)를 돌려준다. 기록 파일에는 열 때마다 한 줄을 덧붙인다:
-    {"opened_at", "period", "candidate", "reason", "config", "result", "error"}.
-    walk_forward나 score가 예외를 내도 기록은 남는다(result는 null, error는 예외의 종류). 그 뒤 예외를 그대로 올린다."""
+def open_period(period: str, run: str, candidate: str, reason: str, data, features, target, target_date,
+                model_class, config: dict, score, log_path=OPENINGS) -> dict:
+    """리허설·봉인 구간을 연다. period는 "rehearsal" 또는 "sealed"만 받는다. run은 Run의 이름이다(예: "run-2").
+    그 구간의 fold로 walk_forward를 실행하고 score(평가 표)의 결과(dict)를 돌려준다.
+    score가 받는 것은 walk_forward가 돌려준 표뿐이다. 그 구간 평가 행의 값만 들어 있다.
+    기록 파일에는 열 때마다 한 줄을 덧붙인다:
+    {"opened_at", "period", "run", "candidate", "reason", "model", "config", "result", "error"}.
+    walk_forward나 score가 예외를 내도 기록은 남는다(result는 null, error는 예외의 종류). 그 뒤 예외를 그대로 올린다.
+    열 수 있는 횟수: 봉인 구간은 기록에 "sealed" 항목이 하나라도 있으면, 리허설 구간은 같은 run의
+    "rehearsal" 항목이 있으면 RuntimeError를 내고 시작하지 않는다(실패한 시도도 한 번으로 센다)."""
 
 def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
     """2분류 판정. up: 실제 상승 여부(0/1), prob_up: 상승 확률, base_rate: 행마다 그 fold 학습 구간의 상승 비율.
@@ -113,8 +118,9 @@ def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
 - 예측 클래스는 `prob_up ≥ 0.5`면 상승이다.
 - 판정 불가: 실제 값에 한 클래스만 있거나, 한 클래스만 든 bootstrap 표본을 빼고 남은 표본이 절반(`auc_valid < 0.5`)이 안 되면 `undetermined`는 True, `auc_q05`는 NaN, `pass_auc`와 `passed`는 False다. 그 밖에는 한 클래스만 든 표본을 빼고 남은 표본으로 5% 분위를 낸다. `pass_auc`는 `auc_q05 > 0.5`다.
 - 블록 bootstrap은 기존 `evaluate._block_samples`를 쓴다(같은 일을 하는 구현을 둘 두지 않는다).
-- 리허설·봉인 구간의 fold를 내는 함수는 모듈 밖에 공개하지 않는다(`_period_folds`). 밖에서는 `open_period`로만 닿고, `open_period`는 fold를 호출자에게 넘기지 않는다. 호출자가 넘기는 것은 모델을 만드는 함수와 고정된 설정, 채점 함수뿐이다.
-- 탐색 구간의 실험도 같은 `walk_forward(data, explore_folds(...), make_model, config, target)`를 쓴다. 평가를 돌리는 방법은 하나다.
+- 리허설·봉인 구간의 fold를 내는 함수는 모듈 밖에 공개하지 않는다(`_period_folds`). 밖에서는 `open_period`로만 닿고, `open_period`는 fold와 표 전체를 호출자의 코드에 넘기지 않는다. 호출자가 넘기는 것은 모델 클래스, 고정된 설정, 채점 함수뿐이고 채점 함수는 그 구간의 평가 표만 받는다.
+- 탐색 구간의 실험도 같은 `walk_forward(data, explore_folds(...), model_class, config, target)`를 쓴다. 평가를 돌리는 방법은 하나다.
+- 이 장치의 한계: 실수로 봉인 자료를 보거나 설정을 바꾸는 것을 막는다. 고의로 우회하는 것(모듈의 내부 함수를 직접 부르기, 기록 파일을 지우기, 모델 클래스 안에서 설정을 무시하기)까지는 막지 않는다. 그것은 개봉 기록을 git에 남기고 리뷰에서 보는 것으로 다룬다(사용자 결정, 2026-12-03).
 - 오류: `open_period`에 "explore"나 모르는 이름을 주면 `ValueError`. `candidate`나 `reason`이 빈 문자열이면 `ValueError`.
 
 #### `coffee/sources.py`, `configs/settings.yaml`
@@ -158,6 +164,9 @@ candidates:
       - {from: "2025-12-02", to: "2025-12-02", available: "2025-12-17"}
       - {from: "2025-12-09", to: "2025-12-09", available: "2025-12-19"}
       - {from: "2025-12-16", to: "2025-12-16", available: "2025-12-23"}
+      # 정정된 집계분. 정정 공지일부터 쓴다(나머지 목록은 research/04-cot-revisions.md에서 옮긴다)
+      - {from: "2010-05-18", to: "2010-05-18", available: "2010-05-27"}
+      - {from: "2019-03-26", to: "2019-03-26", available: "2019-04-03"}
 ```
 
 ```python
@@ -176,11 +185,13 @@ def latest_closed_day(now: datetime) -> date:
 ```
 
 - `python -m coffee.sources`는 운영 목록과 후보 목록을 차례로 받는다. 수집 끝 날짜는 `latest_closed_day(지금)`이다(지금은 `date.today() − 1`이라 아직 마감하지 않은 거래일의 가격을 받을 수 있다). 소스마다 이름, 상태, 마지막 유효 날짜를 한 줄씩 출력한다.
+- 수집 명령은 끝에서 가격의 마지막 유효 날짜를 "마감된 최신 거래일"과 대조한다. 마감된 최신 거래일은 `features.trading_sessions`의 거래일 가운데 `latest_closed_day(지금)` 이하인 마지막 날이다. 둘을 한 줄로 출력하고(`prices: 마지막 날짜 …, 마감된 최신 거래일 …`), 가격이 더 오래됐으면 "가격이 늦다"고 출력하고 종료 코드 1로 끝난다. 수집에 실패한 소스가 있어도 종료 코드 1이다.
 - `update_all`은 실패한 소스의 결과에도 기존 파일의 마지막 유효 날짜를 `last_date`로 담는다(파일이 없으면 None). 성공한 소스의 결과는 지금과 같다. `pipeline.py`는 `update_all`을 인자 없이 부르고 결과에서 `source`와 `status`만 읽으므로 동작이 바뀌지 않는다.
 - 달러 인덱스는 기존 `fetch_yahoo`를, VIX는 기존 `fetch_macro`를 그대로 쓴다. VIX의 ALFRED 첫 공개 기록은 2010-11-22이고, 그 전은 관측일 + 1일로 가정한다. VIX 종가는 그날 장 마감에 공개되고 수정되지 않는 값이다.
 - COT의 기본 지연은 7일이다. 공개는 보통 금요일 15:30 ET(집계일 + 3일)이고, 공휴일 주에는 월요일(+ 6일), 휴일이 겹친 주에는 화요일(+ 7일, 예: 2014-12-23 집계분은 12-30 공개)까지 밀렸다. 집계일이 월요일인 주(2005–2026년에 13번)도 공개는 늦어도 다음 주 월요일(+ 7일)이었다. 공개 시각 15:30 ET는 이 프로젝트의 기준 시각(거래일 23:00 UTC)보다 앞이라, 공개된 날의 기준일부터 쓸 수 있다.
+- CFTC가 나중에 정정한 집계분은 정정 공지일부터 쓴다. API가 주는 값은 정정된 값이라, 정정 공지 전에 쓰면 그때 알 수 없던 값을 쓰게 된다. 정정된 집계분도 `delayed` 표에 넣는다(`available`은 정정 공지일). 지금 아는 것은 둘이다: 2010-05-18 집계분(2010-05-27 정정), 2019-03-26 집계분(2019-04-03 정정). Coffee C에 해당하는 정정 공지의 전체 목록은 조사 보고서 `research/04-cot-revisions.md`에서 옮긴다(Task 1-7).
 - COT의 `delayed` 표는 조사 보고서 `research/03-cot-release.md`에서 옮겼다. CFTC가 공개일을 공지한 집계분은 그 공개일을, 확인하지 못했거나 추정뿐인 집계분은 그 지연 기간이 끝나 정상 일정으로 돌아온 날을 `available`로 적었다.
-- 남는 한계 둘은 노트북 12와 개발 기록에 적는다. CFTC의 지연 공지 목록은 2008-07부터만 있어 2005-01–2008-06의 지연은 확인하지 못했다(학습 구간에만 해당한다). API의 값은 CFTC가 나중에 고친 값일 수 있고, 처음 공개된 값은 구할 수 없다.
+- 남는 한계 둘은 노트북 12와 개발 기록에 적는다. CFTC의 지연·정정 공지 목록은 2008-07부터만 있어 2005-01–2008-06의 지연과 정정은 확인하지 못했다(학습 구간에만 해당한다). 처음 공개된 값은 구할 수 없어서, 정정된 집계분은 정정 공지일까지 비워 둘 뿐 정정 전의 값으로 채우지 못한다.
 
 #### `coffee/features.py`
 
@@ -235,7 +246,7 @@ load_sources(jobs=운영+후보) ─→ dataset.build
    └─ targets.base_targets                             y_h, z_h, m_1, 목표일, sigma
                                          │
 validation.explore_folds ─→ 노트북 10–12 (2019-12-31까지의 통계만)
-validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서는 열지 않는다)
+validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서는 열지 않는다. 기록 파일은 git에 올린다)
 
 운영(바뀌지 않음): pipeline.daily ─→ update_all() ─→ load_sources() ─→ features.build_dataset ─→ 동결 모델
 ```
@@ -256,10 +267,13 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 기본 타깃 선택 규칙: 후보마다 명세의 세 조건을 판정한다.
 
 1. 정상성 검정을 통과한다: H1의 판정에서 정상이다. y_h와 z_h는 세 예측 주기 모두에서, m_1은 그 하나에서.
-2. 알려진 가격 왜곡이 없다: 보정 가격으로 계산했고(세 후보 모두 해당), 겹치지 않는 표본의 1차 자기상관의 95% bootstrap 구간이 0을 포함한다(타깃을 만드는 방식이 자기상관을 만들어 내지 않는다). y_h와 z_h는 세 예측 주기 모두에서, m_1은 그 하나에서.
+2. 알려진 가격 왜곡이 없다. 아래 셋을 모두 만족해야 한다.
+   - 보정 가격으로 계산했다(세 후보 모두 해당).
+   - 타깃을 만드는 방식이 자기상관을 만들어 내지 않는다: 겹치지 않는 표본의 1차 자기상관의 95% bootstrap 구간이 0을 포함한다. y_h와 z_h는 세 예측 주기 모두에서, m_1은 그 하나에서.
+   - 타깃의 바탕인 보정 일간 수익률에 오류 시세로 보이는 날이 없다: 기존 오류 시세 규칙(`features.replace_spikes`와 같은 기준. 일간 변화가 그 전까지의 변화로 만든 IQR 울타리 20배 밖)에 걸리는 날이 2006–2019년에 없다. 걸리는 날이 있으면 날짜와 값을 표로 내고, 세 후보 모두 이 조건을 "왜곡 있음"으로 판정한다. 커피 가격은 고치지 않는다는 규칙이 있으므로(`AGENTS.md`) 어떻게 할지는 사용자에게 올린다.
 3. 구매 결정으로 설명할 수 있다: 계산 전에 적어 둔 아래 설명이 타깃의 정의와 맞는다. y_h는 "h거래일 뒤에 사면 지금보다 싼가 비싼가", z_h는 "그 변화가 요즘의 하루 변동 폭에 비해 큰가", m_1은 "다음 달 평균 가격에 사면 지금보다 싼가 비싼가". 세 후보 모두 이 조건을 만족하는 것으로 본다.
 
-우선순위는 z_h, y_h, m_1이다. 세 조건을 모두 만족하는 첫 후보를 기본 타깃으로 고른다. 아무 후보도 만족하지 않으면 고르지 않고 사용자에게 올린다. 고르지 않은 후보도 표에 조건별 판정과 겹치지 않는 표본의 수를 적는다. 결과가 "판단 불가"인 가설은 그대로 적는다.
+우선순위는 z_h, y_h, m_1이다. 세 조건을 모두 만족하는 첫 후보를 기본 타깃으로 고른다. 아무 후보도 만족하지 않으면 고르지 않고 사용자에게 올린다. 탐색 구간에 미확인 교체일(노트북 10의 분류)이 있으면 그 수와 그 교체일을 포함하는 평가 행의 비율을 예측 주기별로 함께 적는다. 고르지 않은 후보도 표에 조건별 판정과 겹치지 않는 표본의 수를 적는다. 결과가 "판단 불가"인 가설은 그대로 적는다.
 
 피처 정상성 규칙(노트북 12): 같은 판정(ADF p < 0.05이고 KPSS p > 0.05)을 2006–2019년의 피처마다 적용한다. 정상이 아닌 피처는 셋 중 하나로 처리를 적는다. 수준값이면 변화량으로 바꿀 것을 제안, 만든 방식 때문에 범위가 정해진 값(주기의 sin·cos, 비율)이면 그대로 두는 이유, 그 밖이면 제외 제안. 이 Run은 표와 처리 방침까지만 만들고, 피처 목록을 바꾸는 것은 Run 2의 일이다.
 
@@ -278,7 +292,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 ### 옮기는 방식 (마이그레이션 분야)
 
 - 확장만 한다. 새 모듈과 새 노트북을 옛 경로 옆에 더하고, 옛 경로(`features.targets`, `features.build_dataset`, `evaluate.py`, 노트북 01–07, `settings.yaml`의 `periods`)는 그대로 둔다.
-- 이 Run은 노트북과 코드를 지우지 않는다(명세의 완료 기준 15와 제약 "기존 노트북"). 노트북 01–07은 운영 모델 `2026-10-06`의 근거이고 `coffee.portfolio`와 `tests/test_portfolio.py`가 그 결과와 `periods`를 읽는다. 축소(옛 경로 삭제)는 서비스를 바꾸는 Run 6–8에서 한다.
+- 이 Run은 노트북과 코드를 지우지 않는다(명세의 완료 기준 15와 제약 "기존 노트북"). 기존 코드에는 동작을 바꾸지 않는 리팩터링만 한다(`price_features`에서 `_price_features`를 떼는 것 하나). 노트북 01–07은 운영 모델 `2026-10-06`의 근거이고 `coffee.portfolio`와 `tests/test_portfolio.py`가 그 결과와 `periods`를 읽는다. 축소(옛 경로 삭제)는 서비스를 바꾸는 Run 6–8에서 한다.
 - 데이터를 지우는 단계와 되돌릴 수 없는 단계가 없다. 되돌릴 때는 이 Run의 커밋을 revert한다. `data/sources/candidate_*.parquet`은 git 밖의 파일이라 지우면 끝이다.
 
 ### 결정
@@ -363,7 +377,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
   - 8. `coffee` 패키지에 탐색·리허설·봉인 분할이 있고, 테스트가 다음을 확인한다. (a) 탐색용 분할은 인자를 주지 않으면 평가 기준일이나 목표일이 2019-12-31을 넘는 행을 돌려주지 않는다. 리허설 구간의 평가 행도 목표일이 2021-12-31을 넘으면 빠진다(예: 기준일 2021-12-30, 목표일 2022-01-03인 행). (b) 각 fold의 학습 행에는 목표일이 그 fold의 학습 구간 끝을 넘는 행이 없다. (c) 리허설 구간과 봉인 구간은 명시적으로 요청해야만 열리고, 열 때마다 기록 파일에 날짜, 구간, 후보, 사유, 평가 결과가 한 줄 추가된다. (d) 봉인 구간 평가는 고정된 설정을 받아 해마다 가중치와 스케일러만 다시 맞추고, 설정은 fold 사이에 바뀌지 않는다. (확인: `PY -m pytest`의 해당 테스트)
   - 10. `coffee` 패키지에 2분류 판정 함수가 있다. 판정 대상은 평가 구간의 모든 행에 상승 또는 하락을 내는 예측이다. 판정은 세 조건을 모두 만족하는 것이다: ① ROC-AUC의 블록 bootstrap 5% 분위가 0.5보다 크다(단측 5% 검정). ② macro-F1이 "늘 상승", "늘 하락", "기본 비율로 무작위" 세 기준선 중 가장 높은 것보다 높다. "기본 비율로 무작위"는 학습 구간의 상승 비율로 뽑은 무작위 예측 1,000회(seed 고정)의 macro-F1 평균이다. ③ 확률의 Brier 점수가 "학습 구간의 상승 비율" 기준선보다 낮다. 테스트가 무작위 점수는 탈락하고 신호를 심은 합성 자료는 통과함을 확인한다. (확인: `PY -m pytest`의 해당 테스트)
 - **수락 기준:**
-  - [ ] 완료 기준 8의 (a)–(d)에 각각 테스트가 있다. 8(a)는 경계 행(기준일 2021-12-30, 목표일 2022-01-03)을 직접 만든다. 8(c)는 모델이나 채점 함수가 예외를 내도 기록 한 줄이 남는 것(result는 null, error가 있다)을, 8(d)는 한 fold의 모델이 받은 설정을 고쳐도 다음 fold가 원래 설정을 받는 것과 설정이 기록에 남는 것을 검사한다.
+  - [ ] 완료 기준 8의 (a)–(d)에 각각 테스트가 있다. 8(a)는 경계 행(기준일 2021-12-30, 목표일 2022-01-03)을 직접 만든다. 8(c)는 모델이나 채점 함수가 예외를 내도 기록 한 줄이 남는 것(result는 null, error가 있다), 채점 함수가 받는 표에 그 구간 밖의 행이 없는 것, 봉인 구간을 두 번째로 열거나 같은 run에서 리허설을 두 번째로 열면 `RuntimeError`가 나고 모델이 만들어지지 않는 것을 검사한다. 8(d)는 fold마다 `model_class(**config)`로 새 모델이 만들어지는 것, 한 fold의 모델이 받은 설정을 고쳐도 다음 fold가 원래 설정을 받는 것, 설정이 기록에 남는 것을 검사한다.
   - [ ] 완료 기준 10에 테스트가 있다: 무작위 점수는 탈락, 신호를 심은 자료는 통과, 두 번 불러도 같은 결과, 무작위 기준선의 시행 횟수가 1,000인 것, 실제 값에 한 클래스만 있거나 유효한 bootstrap 표본이 절반이 안 되면 `undetermined`인 것.
   - [ ] `open_period`가 "explore"·모르는 구간·빈 후보·빈 사유에 `ValueError`를 낸다. 새 테스트는 import 오류로 실패하고, `기존 테스트`는 통과한다.
 - **검증 명령:** `PY -m pytest tests/test_validation.py` (import 오류로 실패해야 한다), `기존 테스트` (통과해야 한다)
@@ -411,7 +425,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
   - 12. 조건(무료, 2005년 무렵부터 지금까지, 공개 시점을 알 수 있음)을 통과한 후보 중 최대 3개에 대해 수집기, 시점 규칙, 테스트가 있다. 테스트는 fixture로 "기준일 이후의 원자료를 바꿔도 기준일까지의 값이 같다"를 확인한다. 실제로 수집한 파일이 `data/sources/`에 있고 기간이 조사 표와 맞는다. 통과한 후보가 없으면 그 사실과 이유가 `docs/development_log.md`에 있다. (확인: `PY -m pytest`의 해당 테스트, 수집 파일의 날짜 범위 출력)
 - **수락 기준:**
   - [ ] COT 응답 파싱(계약의 열 이름, 미결제약정 포함), 열이 빠지거나 숫자가 아닌 응답에서 `SourceError`가 나고 기존 파일이 그대로인 것, `candidate_jobs`가 `source_jobs`와 겹치지 않고 `update_all()`·`load_sources()`를 인자 없이 부르면 운영 목록만 다루는 것을 검사한다.
-  - [ ] `latest_closed_day`가 23:00 UTC 직전과 직후에 하루 차이로 바뀌는 것, 수집이 실패한 소스의 결과에 기존 파일의 마지막 유효 날짜가 담기는 것, 수집 명령이 운영 목록과 후보 목록의 소스마다 상태와 마지막 날짜를 출력하는 것을 검사한다.
+  - [ ] `latest_closed_day`가 23:00 UTC 직전과 직후에 하루 차이로 바뀌는 것, 수집이 실패한 소스의 결과에 기존 파일의 마지막 유효 날짜가 담기는 것, 수집 명령이 운영 목록과 후보 목록의 소스마다 상태와 마지막 날짜를 출력하는 것을 검사한다. 주말을 낀 시각(예: 2026-12-06 12:00 UTC)에서 마감된 최신 거래일이 금요일(2026-12-04)로 계산되는 것, 가격의 마지막 날짜가 그보다 오래되면 수집 명령이 "가격이 늦다"고 출력하고 종료 코드 1로 끝나는 것을 검사한다.
   - [ ] 새 테스트는 실패하고(함수가 없다), `기존 테스트`는 통과한다.
 - **검증 명령:** `PY -m pytest tests/test_candidates.py` (실패해야 한다), `기존 테스트` (통과해야 한다)
 - **수정 가능한 파일:** `tests/test_candidates.py`
@@ -428,7 +442,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
   - 13. 운영 모델의 출력이 바뀌지 않았다. 같은 자료와 같은 기준일로 동결 모델 `2026-10-06`의 예측을 `main`의 코드와 이 브랜치의 코드로 각각 계산하면 값이 같다. (확인: 두 결과를 비교하는 명령)
 - **수락 기준:**
   - [ ] `dataset.build`의 결과에 계약의 열이 모두 있고, 기준일 이후의 모든 원자료(운영 소스와 후보 소스)를 바꿔도 기준일까지의 피처·`log_price`·`sigma`가 같은 것을 검사한다.
-  - [ ] `candidate_features`의 시점 규칙을 검사한다: COT는 집계일 + 7일부터 붙고(집계일 + 6일에는 붙지 않는다), `delayed` 표에 든 집계분(예: 집계일 2018-12-24, 공개 2019-02-01)은 그 날짜 전에는 붙지 않는다. 달러 인덱스는 관측 다음 날부터, VIX는 공개일 다음 날부터 붙는다.
+  - [ ] `candidate_features`의 시점 규칙을 검사한다: COT는 집계일 + 7일부터 붙고(집계일 + 6일에는 붙지 않는다), `delayed` 표에 든 집계분(예: 집계일 2018-12-24는 2019-02-01, 정정된 집계일 2019-03-26은 2019-04-03)은 그 날짜 전에는 붙지 않는다. 달러 인덱스는 관측 다음 날부터, VIX는 공개일 다음 날부터 붙는다.
   - [ ] `dataset.build`의 가격 피처가 보정 가격으로 계산된 것(교체일의 점프가 `ret_*`에 들어가지 않는다), 교체일이 든 창에서도 `vol_5`·`vol_20`·`vol_60`에 값이 있는 것, 기존 `features.build_dataset`의 출력이 `make_sources` 자료에서 이 Task 전과 같은 것(값을 고정한 회귀 테스트)을 검사한다. 새 테스트는 실패하고 `기존 테스트`는 통과한다.
 - **검증 명령:** `PY -m pytest tests/test_dataset.py` (import 오류로 실패해야 한다), `기존 테스트` (통과해야 한다)
 - **수정 가능한 파일:** `tests/test_dataset.py`, `tests/conftest.py`
@@ -439,11 +453,11 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 #### Task 1-7: 후보 소스 수집 구현
 
 - **담당:** Worker 2
-- **설명:** `coffee/sources.py`에 `fetch_cot`, `candidate_jobs`, `jobs` 인자, `latest_closed_day`, 소스별 출력을 더하고 `configs/settings.yaml`에 `candidates`를 더해 Task 1-5의 테스트를 통과시킨다. `delayed` 표는 `research/03-cot-release.md`의 표를 옮긴다. `python -m coffee.sources`로 운영 소스와 후보 소스를 실제로 받는다. 실제 API의 열 이름이 계약과 다르면 계약의 열 이름으로 바꿔 저장하고 결정 기록에 적는다.
+- **설명:** `coffee/sources.py`에 `fetch_cot`, `candidate_jobs`, `jobs` 인자, `latest_closed_day`, 소스별 출력을 더하고 `configs/settings.yaml`에 `candidates`를 더해 Task 1-5의 테스트를 통과시킨다. `delayed` 표는 계획의 설정 예시와 `research/04-cot-revisions.md`의 정정 목록을 옮긴다. `python -m coffee.sources`로 운영 소스와 후보 소스를 실제로 받는다. 실제 API의 열 이름이 계약과 다르면 계약의 열 이름으로 바꿔 저장하고 결정 기록에 적는다.
 - **맡은 완료 기준:** 1, 12 (문장은 Task 1-5와 같다)
 - **수락 기준:**
   - [ ] `tests/test_candidates.py`, `tests/test_sources.py`, `tests/test_pipeline.py`가 모두 통과한다.
-  - [ ] `python -m coffee.sources`의 출력(소스 16개의 상태와 마지막 날짜)을 결정 기록에 그대로 옮겼다. `candidate_cot.parquet`, `candidate_dollar.parquet`, `candidate_vix.parquet`의 첫 날짜가 2005-01 이전이거나 그 무렵이다. `git ls-files -- data .env`의 출력이 비어 있다.
+  - [ ] `python -m coffee.sources`가 종료 코드 0으로 끝났고(가격의 마지막 날짜가 마감된 최신 거래일과 같다), 그 출력(소스 16개의 상태와 마지막 날짜, 가격과 달력의 대조 줄)을 결정 기록에 그대로 옮겼다. 종료 코드가 1이면 이유를 적고 멈춰 보고한다. `candidate_cot.parquet`, `candidate_dollar.parquet`, `candidate_vix.parquet`의 첫 날짜가 2005-01 이전이거나 그 무렵이다. `git ls-files -- data .env`의 출력이 비어 있다.
   - [ ] `pipeline.py`를 고치지 않았다. `SourceError` 메시지에 URL, 요청 매개변수, API 키가 들어가지 않는다.
 - **검증 명령:** `PY -m pytest tests/test_candidates.py tests/test_sources.py tests/test_pipeline.py`, `PY -m coffee.sources`, `git ls-files -- data .env`
 - **수정 가능한 파일:** `coffee/sources.py`, `configs/settings.yaml`
@@ -472,7 +486,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 
 루프 1의 리뷰를 통과한 코드 위에서 한다. 물결 A(2-1, 2-2) → 물결 B(2-3) → 물결 C(2-4).
 
-노트북 공통 규칙: 자료는 `dataset.build`와 `data/sources`의 파일에서만 읽는다(외부 요청을 하지 않는다). 타깃·피처·수익률의 통계는 기준일과 목표일이 모두 2019-12-31 이하인 행으로만 계산한다. 자료의 기간과 결측, 교체일의 날짜를 보는 것은 전체 기간으로 한다. 마지막 셀은 통계에 쓴 행의 기준일 최댓값과 목표일 최댓값을 출력하고, 둘 중 하나라도 2019-12-31을 넘으면 `assert`로 실패한다. 표와 그래프는 한국어로 표시한다.
+노트북 공통 규칙: 자료는 `dataset.build`와 `data/sources`의 파일에서만 읽는다(외부 요청을 하지 않는다). 타깃·피처·수익률을 계산하거나 표와 그림으로 내는 것은 기준일과 목표일이 모두 2019-12-31 이하인 행으로만 한다. 2020년 이후에 대해서는 자료의 기간과 결측, 교체일의 날짜와 분류, 거래량만 본다. 이 규칙은 Task의 수락 기준보다 앞선다. 마지막 셀은 통계에 쓴 행의 기준일 최댓값과 목표일 최댓값을 출력하고, 둘 중 하나라도 2019-12-31을 넘으면 `assert`로 실패한다. 표와 그래프는 한국어로 표시한다.
 
 #### Task 2-1: 노트북 10, 보정 가격
 
@@ -482,7 +496,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
   - 3. 보정 방법(개별 월물로 보정했는지, 교체일 추정으로 대신했는지)과 그 한계, 교체일 목록, 교체일 전후 수익률의 비교가 노트북에 있다. 교체일 추정으로 대신한 경우에는 추정한 교체일이 Yahoo의 실제 교체일과 맞는지 확인한 방법과 결과, 확인하지 못한 교체일의 수, 교체일을 포함한 평가 창의 비율(예측 주기별)이 표에 있다. (확인: 노트북 실행 결과)
   - 9. 이 Run에서 리허설 구간과 봉인 구간을 열지 않았다. 개봉 기록 파일에 항목이 없고, 이 Run이 만들거나 고친 노트북의 타깃·피처 통계는 2019-12-31까지의 자료로만 계산했다. 노트북마다 통계에 쓴 행의 기준일과 목표일의 최댓값이 출력돼 있고 둘 다 2019-12-31 이하다. (확인: 기록 파일, 노트북의 자료 범위 출력)
 - **수락 기준:**
-  - [ ] 교체일 목록(`rollover.last_trading_days`와 `adjusted_prices`로 계산)과, 교체마다의 분류가 표로 있다: 직접 확인(개별 월물과 대조한 것. 조사 보고서의 2026-09 한 건), 간접 근거(규칙의 LTD가 거래량 급증일과 같다), 미확인(둘이 다르거나 거래량·종가가 없다). 분류별 건수와 미확인 교체 각각의 앞뒤 5거래일 종가·거래량·수익률이 있다.
+  - [ ] 전체 기간의 교체일 목록(`rollover.last_trading_days`와 `adjusted_prices`로 계산)과, 교체마다의 분류가 표로 있다: 직접 확인(개별 월물과 대조한 것. 조사 보고서의 2026-09 한 건), 간접 근거(규칙의 LTD가 거래량 급증일과 같다), 미확인(둘이 다르거나 거래량·종가가 없다). 분류에는 날짜, 종가가 있는지, 거래량만 쓴다. 분류별 건수가 있다. 교체일이 2019-12-31 이하인 미확인 교체는 앞뒤 5거래일의 종가·거래량·수익률을 표로 낸다. 2020년 이후의 미확인 교체는 날짜와 분류만 적는다.
   - [ ] 2019-12-31까지의 자료로 LTD, 교체일, 평소 날의 수익률 평균·절댓값 평균을 비교한 표, 예측 주기(5·20·60)별로 교체일을 포함한 평가 창의 비율, 인도 구간의 비중과 거래량 중앙값, 원자료와 보정 가격의 누적 그림이 있다. 방법의 한계(빼는 날의 실제 시장 움직임을 잃는다, 근월물을 만기까지 드는 가격이다, 직접 확인은 한 건이다)가 본문에 있다.
   - [ ] `노트북 실행`이 오류 없이 끝나고 마지막 셀의 자료 범위 출력이 2019-12-31 이하다.
 - **검증 명령:** `노트북 실행 notebooks/10_adjusted_price.ipynb`, `PY -m pytest tests/test_rollover.py`
@@ -552,7 +566,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 - 9: `notebooks/period_openings.jsonl`이 없다. 노트북 셋의 마지막 셀 출력.
 - 13: "운영 출력 불변의 확인".
 - 14. `PY -m pytest`, `cd frontend && npm test && npm run build`가 통과한다. pytest 테스트 수를 보고한다(지금 값은 89개, DB 없이 72개이고 `project.md`가 줄지 않게 재는 지표다). (확인: 명령 출력)
-- 15. 이 Run이 새로 쓰거나 고친 노트북은 처음부터 끝까지 오류 없이 다시 실행된다. 새 함수마다 정의 밖에서 부르는 곳이 있다. 이 Run은 기존 노트북 01–07과 그것이 쓰는 코드를 지우지 않는다. (확인: nbconvert 실행, 새 함수 이름을 `grep`해 호출 위치를 본다, `git diff --stat main -- notebooks/0*.ipynb`의 빈 출력)
+- 15. 이 Run이 새로 쓰거나 고친 노트북은 처음부터 끝까지 오류 없이 다시 실행된다. 새 함수마다 정의 밖에서 부르는 곳이 있다. 이 Run은 기존 노트북 01–07을 고치지 않고, 그것이 쓰는 코드를 지우지 않는다. (확인: nbconvert 실행, 새 함수 이름을 `grep`해 호출 위치를 본다, `git diff --stat main -- notebooks/0*.ipynb`의 빈 출력)
 
 ## 위험과 대응
 
