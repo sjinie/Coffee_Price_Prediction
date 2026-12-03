@@ -2,6 +2,9 @@
 import copy
 import inspect
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -242,6 +245,42 @@ def test_failed_score_is_logged(tmp_path):
     assert entry["period"] == "sealed" and entry["result"] is None and "KeyError" in entry["error"]
 
 
+
+def test_sealed_period_opened_concurrently_scores_only_once(tmp_path):
+    """두 호출이 동시에 봉인 구간을 열어도 한 호출만 채점하고, 다른 호출은 기록을 보고 멈춘다."""
+    data, log_path, scored = make_data(), tmp_path / "openings.jsonl", []
+    start = threading.Barrier(2)
+
+    def score(table):
+        scored.append(len(table))
+        time.sleep(0.3)  # 첫 호출이 채점하는 동안 둘째 호출이 기록을 확인하도록 틈을 둔다
+        return {"rows": len(table)}
+
+    def open_once(run):
+        start.wait(timeout=5)
+        try:
+            return opener(data, log_path, make_model_class(), period="sealed", run=run, score=score)
+        except RuntimeError as exc:
+            return exc
+
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = list(pool.map(open_once, ["run-a", "run-b"]))
+    assert sum(isinstance(outcome, RuntimeError) for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, dict) for outcome in outcomes) == 1
+    assert len(scored) == 1 and len(read_log(log_path)) == 1
+
+
+@pytest.mark.parametrize("make_path", [
+    lambda tmp_path: tmp_path,  # 기록 경로가 이미 있는 폴더
+    lambda tmp_path: (tmp_path / "file").touch() or tmp_path / "file" / "openings.jsonl",  # 상위 경로가 파일
+])
+def test_open_period_fails_before_model_when_log_cannot_be_opened(tmp_path, make_path):
+    model_class, scored = make_model_class(), []
+    with pytest.raises(OSError):
+        opener(make_data(), make_path(tmp_path), model_class, period="sealed",
+               score=lambda table: scored.append(table) or {})
+    assert model_class.instances == [] and scored == []
+
 # --- 8(d) 고정된 설정으로 fold마다 새 모델을 맞춘다 ---
 
 def test_walk_forward_builds_new_model_per_fold_with_same_config():
@@ -382,6 +421,23 @@ def test_binary_verdict_bootstraps_1000_times_with_block_samples(monkeypatch):
     binary_verdict(up, prob, np.full(len(up), 0.55), block=20)
     assert (len(up), 20, 1000) in calls
 
+
+
+def test_binary_verdict_fails_when_only_f1_condition_fails():
+    # 순위는 완벽하고(AUC) 확률도 기준선보다 낫지만(Brier) 모두 0.5 아래라 늘 하락을 예측한다(F1)
+    up = np.tile([0, 1], 100)
+    result = binary_verdict(up, np.where(up == 1, 0.49, 0.01), np.full(len(up), 0.5), block=5)
+    assert result["pass_auc"] and result["pass_brier"] and not result["pass_f1"]
+    assert not result["passed"]
+
+
+@pytest.mark.parametrize("bad", [1.1, -0.1])
+def test_binary_verdict_rejects_probability_outside_unit_interval(bad):
+    up, prob = signal_sample(n=200)
+    prob = prob.copy()
+    prob[0] = bad
+    with pytest.raises(ValueError):
+        binary_verdict(up, prob, np.full(200, 0.55), block=5)
 
 def test_binary_verdict_is_undetermined_with_one_class():
     up, prob = np.ones(200, int), np.linspace(0.1, 0.9, 200)
