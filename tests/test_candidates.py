@@ -1,0 +1,208 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+import requests
+
+from coffee import sources
+
+COT_CSV = (
+    '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+    '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+    '"2019-03-19T00:00:00.000","69517","124651","167587","126780","331973"\n'
+    '"2019-03-26T00:00:00.000","71443","128165","172066","129413","345887"\n'
+)
+
+COT_COLUMNS = {"date", "noncomm_long", "noncomm_short", "comm_long", "comm_short", "open_interest"}
+COT_VALUE_COLUMNS = ["noncomm_long", "noncomm_short", "comm_long", "comm_short", "open_interest"]
+
+
+class FakeResponse:
+    def __init__(self, text=""):
+        self.text = text
+
+
+def test_fetch_cot_parses_contract_columns_and_values(monkeypatch):
+    """CFTC COT CSV 응답을 계약된 열 이름과 숫자 값(미결제약정 포함)으로 파싱한다."""
+    monkeypatch.setattr(sources, "_get", lambda *args, **kwargs: FakeResponse(text=COT_CSV))
+
+    frame = sources.fetch_cot(date(2019, 3, 1), date(2019, 3, 31))
+
+    assert set(frame.columns) == COT_COLUMNS
+    assert len(frame) == 2
+    assert pd.api.types.is_datetime64_any_dtype(frame["date"])
+    for column in COT_VALUE_COLUMNS:
+        assert pd.api.types.is_numeric_dtype(frame[column])
+
+    indexed = frame.set_index("date")
+    first = indexed.loc[pd.Timestamp("2019-03-19")]
+    assert first["noncomm_long"] == 69517
+    assert first["noncomm_short"] == 124651
+    assert first["comm_long"] == 167587
+    assert first["comm_short"] == 126780
+    assert first["open_interest"] == 331973
+
+    second = indexed.loc[pd.Timestamp("2019-03-26")]
+    assert second["noncomm_long"] == 71443
+    assert second["open_interest"] == 345887
+
+
+@pytest.mark.parametrize("bad_csv", [
+    # 미결제약정 열이 빠진 응답
+    (
+        '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all"\n'
+        '"2019-03-19T00:00:00.000","69517","124651","167587","126780"\n'
+    ),
+    # 집계일 열이 빠진 응답
+    (
+        '"noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+        '"69517","124651","167587","126780","331973"\n'
+    ),
+    # 포지션 값이 숫자가 아닌 응답
+    (
+        '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+        '"2019-03-19T00:00:00.000","not-a-number","124651","167587","126780","331973"\n'
+    ),
+    # 미결제약정이 숫자가 아닌 응답
+    (
+        '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+        '"2019-03-19T00:00:00.000","69517","124651","167587","126780","bad"\n'
+    ),
+], ids=["missing_open_interest", "missing_date", "non_numeric_position", "non_numeric_open_interest"])
+def test_fetch_cot_rejects_malformed_csv_and_preserves_existing_file(monkeypatch, tmp_path, bad_csv):
+    """필수 열이 빠지거나 숫자가 아닌 COT 응답이면 SourceError가 나고 기존 파일은 그대로 남는다."""
+    path = tmp_path / "candidate_cot.parquet"
+    existing = pd.DataFrame({
+        "date": pd.to_datetime(["2019-03-12"]),
+        "noncomm_long": [60000.0],
+        "noncomm_short": [110000.0],
+        "comm_long": [160000.0],
+        "comm_short": [120000.0],
+        "open_interest": [320000.0],
+    })
+    existing.to_parquet(path, index=False)
+
+    monkeypatch.setattr(sources, "_get", lambda *args, **kwargs: FakeResponse(text=bad_csv))
+
+    with pytest.raises(sources.SourceError) as error:
+        sources.update_parquet(path, sources.fetch_cot, date(2019, 3, 1), date(2019, 3, 31), COT_VALUE_COLUMNS)
+
+    message = str(error.value)
+    assert "https://" not in message
+    assert "publicreporting.cftc.gov" not in message
+    pd.testing.assert_frame_equal(pd.read_parquet(path), existing)
+
+
+def test_fetch_cot_request_error_hides_url_params_and_api_key(monkeypatch):
+    """COT 요청 실패 시 SourceError 메시지에 URL, 요청 매개변수, API 키가 남지 않는다."""
+    class Forbidden:
+        status_code = 403
+
+    def fail(*args, **kwargs):
+        raise requests.HTTPError(
+            "https://publicreporting.cftc.gov/resource/6dca-aqww.csv"
+            "?$where=cftc_contract_market_code='083731'&api_key=secret-key",
+            response=Forbidden(),
+        )
+
+    monkeypatch.setattr(sources.requests, "get", fail)
+    monkeypatch.setattr(sources.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(sources.SourceError) as error:
+        sources.fetch_cot(date(2019, 3, 1), date(2019, 3, 31))
+
+    message = str(error.value)
+    for forbidden in ("https://", "publicreporting.cftc.gov", "6dca-aqww", "$where", "083731", "secret-key"):
+        assert forbidden not in message
+
+
+def test_candidate_jobs_are_separate_from_source_jobs_and_match_contract(monkeypatch):
+    """후보 목록은 운영 목록과 겹치지 않고 달러·VIX·COT 수집기를 계약대로 연결한다."""
+    yahoo_calls, macro_calls, cot_calls = [], [], []
+
+    def fake_yahoo(symbol, start, end):
+        yahoo_calls.append((symbol, start, end))
+        return pd.DataFrame({"date": [pd.Timestamp(start)], "close": [100.0]})
+
+    def fake_macro(series_id, assumed_lag_days, start, end):
+        macro_calls.append((series_id, assumed_lag_days, start, end))
+        return pd.DataFrame({"date": [pd.Timestamp(start)], "release_date": [pd.Timestamp(start)],
+                             "value": [15.0], "release_assumed": [False]})
+
+    def fake_cot(start, end):
+        cot_calls.append((start, end))
+        return pd.DataFrame({"date": [pd.Timestamp(start)], "noncomm_long": [1.0], "noncomm_short": [1.0],
+                             "comm_long": [1.0], "comm_short": [1.0], "open_interest": [2.0]})
+
+    monkeypatch.setattr(sources, "fetch_yahoo", fake_yahoo)
+    monkeypatch.setattr(sources, "fetch_macro", fake_macro)
+    monkeypatch.setattr(sources, "fetch_cot", fake_cot)
+
+    operational_names = {name for name, *_ in sources.source_jobs()}
+    candidates = list(sources.candidate_jobs())
+    candidate_names = {name for name, *_ in candidates}
+
+    assert candidate_names == {"candidate_dollar", "candidate_vix", "candidate_cot"}
+    assert operational_names.isdisjoint(candidate_names)
+
+    by_name = {}
+    for name, fetch, columns, start in candidates:
+        assert isinstance(name, str) and callable(fetch)
+        assert len(columns) > 0 and all(isinstance(col, str) for col in columns)
+        assert isinstance(start, date)
+        by_name[name] = fetch
+
+    start, end = date(2020, 1, 1), date(2020, 1, 10)
+    by_name["candidate_dollar"](start, end)
+    by_name["candidate_vix"](start, end)
+    by_name["candidate_cot"](start, end)
+
+    assert yahoo_calls == [("DX-Y.NYB", start, end)]
+    assert macro_calls == [("VIXCLS", 1, start, end)]
+    assert cot_calls == [(start, end)]
+
+
+def test_update_all_and_load_sources_default_to_operational_jobs_only(monkeypatch, tmp_path):
+    """jobs를 넘기지 않으면 update_all과 load_sources는 운영 목록만 다룬다."""
+    candidate_called = []
+
+    def fake_prices(start, end):
+        return pd.DataFrame({"date": pd.to_datetime(["2026-12-04"]), "close": [250.0]})
+
+    def fake_candidate(start, end):
+        candidate_called.append((start, end))
+        return pd.DataFrame({"date": pd.to_datetime(["2026-12-01"]), "noncomm_long": [10.0],
+                             "noncomm_short": [20.0], "comm_long": [30.0], "comm_short": [40.0],
+                             "open_interest": [100.0]})
+
+    def fake_source_jobs():
+        yield "prices", fake_prices, ["close"], date(2026, 12, 1)
+
+    def fake_candidate_jobs():
+        yield "candidate_cot", fake_candidate, ["open_interest"], date(2026, 12, 1)
+
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", fake_candidate_jobs)
+
+    results = sources.update_all(date(2026, 12, 4), directory=tmp_path)
+    assert [row["source"] for row in results] == ["prices"]
+    assert candidate_called == []
+    assert (tmp_path / "prices.parquet").exists()
+    assert not (tmp_path / "candidate_cot.parquet").exists()
+
+    # 후보 파일이 없어도 기본 load_sources는 운영 목록만 읽는다
+    assert set(sources.load_sources(directory=tmp_path)) == {"prices"}
+
+    # jobs를 명시하면 후보 목록을 갱신하고 읽을 수 있다
+    cand_results = sources.update_all(date(2026, 12, 4), directory=tmp_path, jobs=fake_candidate_jobs())
+    assert [row["source"] for row in cand_results] == ["candidate_cot"]
+    assert len(candidate_called) == 1
+    assert (tmp_path / "candidate_cot.parquet").exists()
+
+    # 후보 파일이 폴더에 있어도 jobs 없이 부르면 운영 목록만 읽는다
+    assert set(sources.load_sources(directory=tmp_path)) == {"prices"}
+    assert set(sources.load_sources(directory=tmp_path, jobs=fake_candidate_jobs())) == {"candidate_cot"}
