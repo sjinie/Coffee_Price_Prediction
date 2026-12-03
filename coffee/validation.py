@@ -1,5 +1,8 @@
 """탐색·리허설·봉인 구간의 분할, 개봉 기록, 고정 설정 walk-forward, 2분류 판정."""
 import copy
+from datetime import datetime, timezone
+import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -66,3 +69,72 @@ def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.Data
     if not parts:
         return pd.DataFrame(columns=["y", "pred", "year", "train_up_rate"], index=data.index[:0])
     return pd.concat(parts)
+
+
+def _json_default(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"JSON으로 직렬화할 수 없는 값이다: {type(value).__name__}")
+
+
+def _read_openings(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _append_opening(path: Path, entry: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False, default=_json_default) + "\n")
+
+
+def open_period(period: str, run: str, candidate: str, reason: str, data, features, target, target_date,
+                model_class, config: dict, score, log_path=OPENINGS) -> dict:
+    """리허설·봉인 구간을 연다.
+
+    period는 "rehearsal" 또는 "sealed"만 받는다. 그 구간의 fold로 walk_forward를 실행하고
+    score(평가 표)의 결과를 돌려준다. 열 때마다 log_path에 한 줄을 덧붙이며,
+    실행 중 예외가 나도 기록을 남긴 뒤 예외를 그대로 올린다.
+    """
+    if period not in ("rehearsal", "sealed"):
+        raise ValueError(f"열 수 없는 구간이다: {period!r}")
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise ValueError("candidate는 비어 있을 수 없다")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("reason은 비어 있을 수 없다")
+
+    path = Path(log_path)
+    entries = _read_openings(path)
+    if period == "sealed" and any(entry.get("period") == "sealed" for entry in entries):
+        raise RuntimeError("봉인 구간은 이미 열렸다")
+    if period == "rehearsal" and any(entry.get("period") == "rehearsal" and entry.get("run") == run
+                                     for entry in entries):
+        raise RuntimeError(f"{run}에서 리허설 구간은 이미 열렸다")
+
+    config_snapshot = copy.deepcopy(config)
+    entry = {
+        "opened_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "period": period,
+        "run": run,
+        "candidate": candidate,
+        "reason": reason,
+        "model": getattr(model_class, "__name__", str(model_class)),
+        "config": config_snapshot,
+        "result": None,
+        "error": None,
+    }
+    try:
+        folds = _period_folds(period, data, features, target, target_date)
+        table = walk_forward(data, folds, model_class, config_snapshot, target)
+        result = score(table)
+    except Exception as exc:
+        entry["error"] = type(exc).__name__
+        _append_opening(path, entry)
+        raise
+
+    entry["result"] = result
+    _append_opening(path, entry)
+    return result
