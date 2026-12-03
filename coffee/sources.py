@@ -4,6 +4,7 @@
 """
 from datetime import date, timedelta
 from functools import partial
+import io
 import os
 from pathlib import Path
 import time
@@ -130,6 +131,54 @@ def fetch_weather(region: dict, start: date, end: date) -> pd.DataFrame:
     frame = frame.replace(payload["header"]["fill_value"], np.nan)
     frame.index = pd.to_datetime(frame.index, format="%Y%m%d")
     return frame.rename_axis("date").reset_index()
+
+
+COT_COLUMNS = {  # CFTC API 열 이름 → 저장 열 이름
+    "report_date_as_yyyy_mm_dd": "date",
+    "noncomm_positions_long_all": "noncomm_long",
+    "noncomm_positions_short_all": "noncomm_short",
+    "comm_positions_long_all": "comm_long",
+    "comm_positions_short_all": "comm_short",
+    "open_interest_all": "open_interest",
+}
+
+
+def fetch_cot(start: date, end: date) -> pd.DataFrame:
+    """CFTC COT Legacy(선물만)의 Coffee C 주간 포지션. date는 집계일(화요일)이다.
+
+    공개 시점(집계일 + 7일, 지연·정정 집계분은 설정의 delayed 표)은 피처 단계가 적용한다.
+    필요한 열이 없거나 숫자로 바꿀 수 없으면 SourceError.
+    """
+    spec = SETTINGS["candidates"]["cot"]
+    response = _get(spec["url"], {
+        "$select": ",".join(COT_COLUMNS),
+        "$where": (f"cftc_contract_market_code='{spec['market_code']}' AND report_date_as_yyyy_mm_dd "
+                   f"between '{start.isoformat()}T00:00:00' and '{end.isoformat()}T00:00:00'"),
+        "$order": "report_date_as_yyyy_mm_dd",
+        "$limit": 50000,  # Socrata 기본 상한(1,000행)보다 2005년부터의 주간 행이 많다
+    })
+    frame = pd.read_csv(io.StringIO(response.text), dtype=str)
+    missing = set(COT_COLUMNS) - set(frame.columns)
+    if missing:
+        raise SourceError(f"COT 응답에 필요한 열이 없음: {sorted(missing)}")
+    frame = frame[list(COT_COLUMNS)].rename(columns=COT_COLUMNS)
+    try:
+        frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
+        for column in list(COT_COLUMNS.values())[1:]:
+            frame[column] = pd.to_numeric(frame[column]).astype(float)
+    except (ValueError, TypeError):
+        raise SourceError("COT 응답의 값을 날짜·숫자로 바꿀 수 없음") from None
+    return frame
+
+
+def candidate_jobs():
+    """source_jobs와 같은 형식의 후보 소스 목록. 일일 배치는 이 목록을 받지 않는다."""
+    start = date.fromisoformat(SETTINGS["collect_start"])
+    candidates = SETTINGS["candidates"]
+    yield "candidate_dollar", partial(fetch_yahoo, candidates["dollar_symbol"]), ["close"], start
+    vix = candidates["macro"]["vix"]
+    yield "candidate_vix", partial(fetch_macro, vix["series"], vix["assumed_lag_days"]), ["value"], start
+    yield "candidate_cot", fetch_cot, list(COT_COLUMNS.values())[1:], start
 
 
 def source_jobs():
