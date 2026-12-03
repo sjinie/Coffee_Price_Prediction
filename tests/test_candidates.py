@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
 import pytest
 import requests
@@ -206,3 +207,164 @@ def test_update_all_and_load_sources_default_to_operational_jobs_only(monkeypatc
     # 후보 파일이 폴더에 있어도 jobs 없이 부르면 운영 목록만 읽는다
     assert set(sources.load_sources(directory=tmp_path)) == {"prices"}
     assert set(sources.load_sources(directory=tmp_path, jobs=fake_candidate_jobs())) == {"candidate_cot"}
+
+
+def test_latest_closed_day_flips_at_23_utc():
+    """23:00 UTC 직전과 직후에 마감 날짜가 하루 바뀌며 다른 시간대도 UTC로 환산한다."""
+    before_close = datetime(2026, 12, 4, 22, 59, 59, tzinfo=timezone.utc)
+    at_close = datetime(2026, 12, 4, 23, 0, 0, tzinfo=timezone.utc)
+    after_close = datetime(2026, 12, 4, 23, 0, 1, tzinfo=timezone.utc)
+
+    assert sources.latest_closed_day(before_close) == date(2026, 12, 3)
+    assert sources.latest_closed_day(at_close) == date(2026, 12, 4)
+    assert sources.latest_closed_day(after_close) == date(2026, 12, 4)
+
+    kst = timezone(timedelta(hours=9))
+    assert sources.latest_closed_day(datetime(2026, 12, 5, 7, 59, 59, tzinfo=kst)) == date(2026, 12, 3)
+    assert sources.latest_closed_day(datetime(2026, 12, 5, 8, 0, 0, tzinfo=kst)) == date(2026, 12, 4)
+    assert sources.latest_closed_day(datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)) == date(2026, 12, 5)
+
+
+def test_update_all_failed_source_keeps_existing_last_valid_date(tmp_path):
+    """수집이 실패하면 기존 파일의 마지막 유효 날짜를 last_date에 담고, 파일이 없으면 None을 담는다."""
+    existing_path = tmp_path / "candidate_vix.parquet"
+    existing = pd.DataFrame({
+        "date": pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-03"]),
+        "value": [16.5, np.nan, np.nan],
+    })
+    existing.to_parquet(existing_path, index=False)
+
+    def fail(start, end):
+        raise sources.SourceError("HTTP 503")
+
+    jobs = [
+        ("candidate_vix", fail, ["value"], date(2026, 12, 1)),
+        ("candidate_dollar", fail, ["close"], date(2026, 12, 1)),
+    ]
+    results = {row["source"]: row for row in sources.update_all(date(2026, 12, 4), directory=tmp_path, jobs=jobs)}
+
+    assert results["candidate_vix"]["status"] == "failed"
+    assert results["candidate_vix"]["last_date"] == "2026-12-01"
+    assert "error" in results["candidate_vix"]
+    pd.testing.assert_frame_equal(pd.read_parquet(existing_path), existing)
+
+    assert results["candidate_dollar"]["status"] == "failed"
+    assert results["candidate_dollar"]["last_date"] is None
+    assert "error" in results["candidate_dollar"]
+
+
+def _has_line(output: str, *tokens: str) -> bool:
+    return any(all(token in line for token in tokens) for line in output.splitlines())
+
+
+def test_main_updates_operational_and_candidate_sources_across_weekend(monkeypatch, tmp_path, capsys):
+    """수집 명령은 운영·후보 소스를 차례로 받고 주말 기준 금요일 마감 거래일과 가격을 대조한다."""
+    call_order, requested_ends = [], []
+
+    def make_fetch(name, frame):
+        def fetch(start, end):
+            call_order.append(name)
+            requested_ends.append(end)
+            return frame
+        return fetch
+
+    def fake_source_jobs():
+        yield "prices", make_fetch(
+            "prices", pd.DataFrame({"date": pd.to_datetime(["2026-12-03", "2026-12-04"]), "close": [250.0, 255.0]})
+        ), ["close"], date(2026, 12, 1)
+        yield "macro_rate", make_fetch(
+            "macro_rate", pd.DataFrame({"date": pd.to_datetime(["2026-12-03"]), "value": [4.5]})
+        ), ["value"], date(2026, 12, 1)
+
+    def fake_candidate_jobs():
+        yield "candidate_dollar", make_fetch(
+            "candidate_dollar", pd.DataFrame({"date": pd.to_datetime(["2026-12-04"]), "close": [105.0]})
+        ), ["close"], date(2026, 12, 1)
+        yield "candidate_cot", make_fetch(
+            "candidate_cot", pd.DataFrame({
+                "date": pd.to_datetime(["2026-12-01"]), "noncomm_long": [10.0], "noncomm_short": [20.0],
+                "comm_long": [30.0], "comm_short": [40.0], "open_interest": [100.0],
+            })
+        ), COT_VALUE_COLUMNS, date(2026, 12, 1)
+
+    monkeypatch.setattr(sources, "SOURCES_DIR", tmp_path)
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", fake_candidate_jobs)
+
+    # 2026-12-06(일) 12:00 UTC → latest_closed_day는 12-05(토), 마감된 최신 거래일은 12-04(금)
+    code = sources.main(now=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc))
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert call_order == ["prices", "macro_rate", "candidate_dollar", "candidate_cot"]
+    assert set(requested_ends) == {date(2026, 12, 5)}
+    assert _has_line(out, "prices", "ok", "2026-12-04")
+    assert _has_line(out, "macro_rate", "ok", "2026-12-03")
+    assert _has_line(out, "candidate_dollar", "ok", "2026-12-04")
+    assert _has_line(out, "candidate_cot", "ok", "2026-12-01")
+    assert _has_line(out, "prices", "마지막 날짜", "마감된 최신 거래일", "2026-12-04")
+    assert "가격이 늦다" not in out
+
+
+def test_main_reports_stale_prices_and_exits_1_across_weekend(monkeypatch, tmp_path, capsys):
+    """가격의 마지막 날짜가 마감된 최신 거래일(금요일)보다 오래되면 '가격이 늦다'를 출력하고 1을 돌려준다."""
+    def fake_source_jobs():
+        yield "prices", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-02", "2026-12-03"]), "close": [248.0, 250.0],
+        }), ["close"], date(2026, 12, 1)
+
+    def fake_candidate_jobs():
+        yield "candidate_vix", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-04"]), "value": [15.0],
+        }), ["value"], date(2026, 12, 1)
+
+    monkeypatch.setattr(sources, "SOURCES_DIR", tmp_path)
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", fake_candidate_jobs)
+
+    code = sources.main(now=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc))
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert _has_line(out, "prices", "마지막 날짜", "마감된 최신 거래일", "2026-12-03", "2026-12-04")
+    assert "가격이 늦다" in out
+
+
+@pytest.mark.parametrize("failing_group", ["operational", "candidate"])
+def test_main_exits_1_when_any_source_fails_and_prints_last_valid_date(monkeypatch, tmp_path, capsys, failing_group):
+    """가격이 최신이어도 운영·후보 소스 중 하나가 실패하면 기존 마지막 유효 날짜를 출력하고 1을 돌려준다."""
+    failing_name = "macro_rate" if failing_group == "operational" else "candidate_vix"
+    pd.DataFrame({
+        "date": pd.to_datetime(["2026-12-02", "2026-12-03"]),
+        "value": [4.2, np.nan],
+    }).to_parquet(tmp_path / f"{failing_name}.parquet", index=False)
+
+    def fail(start, end):
+        raise sources.SourceError("HTTP 503")
+
+    def fake_source_jobs():
+        yield "prices", lambda start, end: pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-04"]), "close": [255.0],
+        }), ["close"], date(2026, 12, 1)
+        if failing_group == "operational":
+            yield "macro_rate", fail, ["value"], date(2026, 12, 1)
+
+    def fake_candidate_jobs():
+        if failing_group == "candidate":
+            yield "candidate_vix", fail, ["value"], date(2026, 12, 1)
+        else:
+            yield "candidate_vix", lambda start, end: pd.DataFrame({
+                "date": pd.to_datetime(["2026-12-04"]), "value": [15.0],
+            }), ["value"], date(2026, 12, 1)
+
+    monkeypatch.setattr(sources, "SOURCES_DIR", tmp_path)
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", fake_candidate_jobs)
+
+    code = sources.main(now=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc))
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert _has_line(out, "prices", "ok", "2026-12-04")
+    assert _has_line(out, failing_name, "failed", "2026-12-02")
+    assert "가격이 늦다" not in out
