@@ -454,7 +454,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 #### Task 1-7: 후보 소스 수집 구현
 
 - **담당:** Worker 2
-- **설명:** `coffee/sources.py`에 `fetch_cot`, `candidate_jobs`, `jobs` 인자, `latest_closed_day`, 소스별 출력을 더하고 `configs/settings.yaml`에 `candidates`를 더해 Task 1-5의 테스트를 통과시킨다. `delayed` 표는 계획의 설정 예시(지연 24줄, 정정 3줄)를 그대로 옮긴다. `python -m coffee.sources`로 운영 소스와 후보 소스를 실제로 받는다. 실제 API의 열 이름이 계약과 다르면 계약의 열 이름으로 바꿔 저장하고 결정 기록에 적는다.
+- **설명:** `coffee/sources.py`에 `fetch_cot`, `candidate_jobs`, `jobs` 인자, `latest_closed_day`, 소스별 출력을 더하고 `configs/settings.yaml`에 `candidates`를 더해 Task 1-5의 테스트를 통과시킨다. `delayed` 표는 계획의 설정 예시(지연 23줄, 정정 3줄)를 그대로 옮긴다. `python -m coffee.sources`로 운영 소스와 후보 소스를 실제로 받는다. 실제 API의 열 이름이 계약과 다르면 계약의 열 이름으로 바꿔 저장하고 결정 기록에 적는다.
 - **맡은 완료 기준:** 1, 12 (문장은 Task 1-5와 같다)
 - **수락 기준:**
   - [ ] `tests/test_candidates.py`, `tests/test_sources.py`, `tests/test_pipeline.py`가 모두 통과한다.
@@ -585,4 +585,5 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
 
 - **Task 1-6의 검증 명령 (2026-12-03, Orchestrator).** 계획의 "`PY -m pytest tests/test_dataset.py` (import 오류로 실패해야 한다)"는 같은 파일에 지금 통과해야 하는 회귀 테스트(기존 `build_dataset`의 출력 고정)가 있어 그대로는 맞지 않는다. 아직 없는 모듈과 함수는 테스트 함수 안에서 import하게 해서, 회귀 테스트는 지금 통과하고 새 기능의 테스트만 실패하는 것으로 읽는다. Worker에게 메시지로 알렸다.
 - **수집 명령의 진입점 (2026-12-03, Orchestrator).** 테스트가 수집 명령을 부를 수 있게 `coffee/sources.py`에 `main(now: datetime | None = None) -> int`를 둔다. 종료 코드를 돌려주고, `if __name__ == "__main__":`은 `.env`를 읽은 뒤 `sys.exit(main())`만 한다. `now`가 None이면 지금 시각(UTC)을 쓴다. 계획의 계약(소스별 출력, 가격과 달력의 대조, 종료 코드)을 담는 자리를 정한 것이고 동작은 바꾸지 않는다.
+- **COT 예외 표의 줄 수 (2026-12-03, Orchestrator).** 지시서에 "27줄(지연 24줄, 정정 3줄)"이라고 적었지만 계획의 yaml은 26줄(지연 23줄, 정정 3줄)이고 yaml이 맞다(2013년 2줄, 2018–2019년 2줄, 2023년 7줄, 2025년 12줄). Task 1-7의 Worker가 찾았다. 조사 보고서의 단발 지연 셋(2014-12-23, 2020-12-21, 2025-01-07 집계분)은 공개가 집계일 + 7일 이내라 표에 넣지 않았다.
 - **Task 1-3의 교체일 수익률 평균 (2026-12-03).** 구현으로 계산한 2005–2019년 교체일 75개의 원자료 수익률 평균은 +1.06%다. 설계 단계의 +1.04%는 가격이 있는 날만으로 센 LTD의 다음 가격일을 쓴 값이고, 구현은 프로젝트 달력의 LTD와 "그 뒤 처음 종가가 있는 날"을 쓴다. 두 계산이 다른 날을 고르는 교체가 있어 생긴 차이로 보고, 노트북 10에서 교체마다 확인한다.
