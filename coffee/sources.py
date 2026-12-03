@@ -1,12 +1,13 @@
 """가격·거시·기후 원천 데이터를 받아 Parquet로 증분 저장한다.
 
-    python -m coffee.sources                   # 어제까지 증분 수집
+    python -m coffee.sources                   # 마감된 거래일까지 운영·후보 소스 증분 수집
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 import io
 import os
 from pathlib import Path
+import sys
 import time
 
 import numpy as np
@@ -15,6 +16,7 @@ import requests
 from dotenv import load_dotenv
 
 from .config import MACRO_SERIES, REGIONS, ROOT, SETTINGS, SOURCES_DIR
+from .features import trading_sessions
 
 FRED_URL = "https://api.stlouisfed.org/fred"
 NASA_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
@@ -259,6 +261,27 @@ def load_sources(directory: Path = SOURCES_DIR, jobs=None) -> dict[str, pd.DataF
     return sources
 
 
+def latest_closed_day(now: datetime) -> date:
+    """23:00 UTC 마감이 지난 가장 최근 날짜."""
+    return (now.astimezone(timezone.utc) - timedelta(hours=23)).date()
+
+
+def main(now: datetime | None = None) -> int:
+    """운영·후보 소스를 마감된 날짜까지 받고, 가격이 마감된 최신 거래일까지 왔는지 대조한다.
+
+    실패한 소스가 있거나 가격이 늦으면 1을 돌려준다.
+    """
+    end = latest_closed_day(now or datetime.now(timezone.utc))
+    results = update_all(end, directory=SOURCES_DIR) + update_all(end, directory=SOURCES_DIR, jobs=candidate_jobs())
+    latest_session = trading_sessions(end - timedelta(days=14), end)[-1].date().isoformat()
+    price_last = next(row["last_date"] for row in results if row["source"] == "prices")
+    print(f"prices: 마지막 날짜 {price_last}, 마감된 최신 거래일 {latest_session}")
+    stale = price_last is None or price_last < latest_session
+    if stale:
+        print("가격이 늦다")
+    return 1 if stale or any(row["status"] != "ok" for row in results) else 0
+
+
 if __name__ == "__main__":
     load_dotenv(ROOT / ".env")
-    update_all(date.today() - timedelta(days=1))
+    sys.exit(main())
