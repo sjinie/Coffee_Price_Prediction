@@ -6,8 +6,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import roc_auc_score
 
 from .config import ROOT, TRAIN_START
+from .evaluate import _block_samples
 
 PERIODS = {"explore": (2012, 2019), "rehearsal": (2020, 2021), "sealed": (2022, 2026)}
 OPENINGS = ROOT / "notebooks" / "period_openings.jsonl"  # 개봉 기록(JSON Lines). 처음 열 때 생긴다.
@@ -138,3 +140,80 @@ def open_period(period: str, run: str, candidate: str, reason: str, data, featur
     entry["result"] = result
     _append_opening(path, entry)
     return result
+
+
+def _macro_f1(up: np.ndarray, pred: np.ndarray) -> np.ndarray:
+    """마지막 축을 기준으로 상승·하락 두 클래스 F1의 평균을 계산한다."""
+    scores = []
+    for actual, predicted in ((up, pred), (~up, ~pred)):
+        tp = (actual & predicted).sum(axis=-1)
+        denom = actual.sum(axis=-1) + predicted.sum(axis=-1)
+        scores.append(np.where(denom > 0, 2 * tp / np.maximum(denom, 1), 0.0))
+    return (scores[0] + scores[1]) / 2
+
+
+def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
+    """2분류 판정.
+
+    up: 실제 상승 여부(0/1), prob_up: 상승 확률, base_rate: 행마다 그 fold 학습 구간의 상승 비율.
+    block은 블록 bootstrap의 블록 길이(예측 주기 h)다.
+    """
+    up_bool = np.asarray(up, dtype=bool)
+    up_float = up_bool.astype(float)
+    prob = np.asarray(prob_up, dtype=float)
+    base = np.broadcast_to(np.asarray(base_rate, dtype=float), prob.shape)
+    n = len(up_bool)
+    pred = prob >= 0.5
+
+    has_two_classes = bool(up_bool.any() and not up_bool.all())
+    if has_two_classes:
+        auc = float(roc_auc_score(up_bool, prob))
+        boot_aucs = []
+        for idx in _block_samples(n, block, N_RESAMPLE, SEED):
+            sample_up = up_bool[idx]
+            if sample_up.any() and not sample_up.all():
+                boot_aucs.append(roc_auc_score(sample_up, prob[idx]))
+        auc_valid = float(len(boot_aucs) / N_RESAMPLE)
+        undetermined = auc_valid < 0.5
+        if undetermined:
+            auc_q05 = float("nan")
+            pass_auc = False
+        else:
+            auc_q05 = float(np.percentile(boot_aucs, 5))
+            pass_auc = bool(auc_q05 > 0.5)
+    else:
+        auc = float("nan")
+        auc_valid = 0.0
+        auc_q05 = float("nan")
+        undetermined = True
+        pass_auc = False
+
+    f1_macro = float(_macro_f1(up_bool, pred))
+    f1_always_up = float(_macro_f1(up_bool, np.ones(n, dtype=bool)))
+    f1_always_down = float(_macro_f1(up_bool, np.zeros(n, dtype=bool)))
+    rng = np.random.default_rng(SEED)
+    random_pred = rng.random((N_RESAMPLE, n)) < base
+    f1_random = float(_macro_f1(up_bool, random_pred).mean())
+    pass_f1 = bool(f1_macro > max(f1_always_up, f1_always_down, f1_random))
+
+    brier = float(np.mean((prob - up_float) ** 2))
+    base_brier = float(np.mean((base - up_float) ** 2))
+    pass_brier = bool(brier < base_brier)
+
+    passed = bool((not undetermined) and pass_auc and pass_f1 and pass_brier)
+    return {
+        "auc": auc,
+        "auc_q05": auc_q05,
+        "auc_valid": auc_valid,
+        "f1_macro": f1_macro,
+        "f1_always_up": f1_always_up,
+        "f1_always_down": f1_always_down,
+        "f1_random": f1_random,
+        "brier": brier,
+        "base_brier": base_brier,
+        "pass_auc": pass_auc,
+        "pass_f1": pass_f1,
+        "pass_brier": pass_brier,
+        "undetermined": undetermined,
+        "passed": passed,
+    }
