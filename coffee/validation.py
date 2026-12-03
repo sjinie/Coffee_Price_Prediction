@@ -88,8 +88,9 @@ def _read_openings(handle) -> list[dict]:
 
 
 def _write_opening(handle, entry: dict) -> None:
+    line = json.dumps(entry, ensure_ascii=False, default=_json_default) + "\n"
     handle.seek(0, 2)
-    handle.write(json.dumps(entry, ensure_ascii=False, default=_json_default) + "\n")
+    handle.write(line)
     handle.flush()
 
 
@@ -132,17 +133,19 @@ def open_period(period: str, run: str, candidate: str, reason: str, data, featur
                 "result": None,
                 "error": None,
             }
+            json.dumps(entry, ensure_ascii=False, default=_json_default)
             try:
                 folds = _period_folds(period, data, features, target, target_date)
                 table = walk_forward(data, folds, model_class, config_snapshot, target)
                 result = score(table)
-            except Exception as exc:
+                entry["result"] = result
+                _write_opening(handle, entry)
+            except BaseException as exc:
+                entry["result"] = None
                 entry["error"] = type(exc).__name__
                 _write_opening(handle, entry)
                 raise
 
-            entry["result"] = result
-            _write_opening(handle, entry)
             return result
         finally:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
