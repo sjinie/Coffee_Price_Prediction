@@ -167,6 +167,8 @@ def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
     up_bool = np.asarray(up, dtype=bool)
     up_float = up_bool.astype(float)
     prob = np.asarray(prob_up, dtype=float)
+    if not np.all((prob >= 0.0) & (prob <= 1.0)):
+        raise ValueError("prob_up은 [0, 1] 범위여야 한다")
     base = np.broadcast_to(np.asarray(base_rate, dtype=float), prob.shape)
     n = len(up_bool)
     pred = prob >= 0.5
