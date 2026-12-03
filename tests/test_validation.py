@@ -246,6 +246,31 @@ def test_failed_score_is_logged(tmp_path):
 
 
 
+
+def _interrupt(table):
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize("score, error", [
+    (_interrupt, KeyboardInterrupt),  # Exception이 아닌 예외로 채점이 끝난다
+    (lambda table: {"value": object()}, TypeError),  # 채점 결과를 JSON으로 쓸 수 없다
+])
+def test_interrupted_or_unwritable_opening_is_logged_and_counted(tmp_path, score, error):
+    log_path, calls = tmp_path / "openings.jsonl", []
+
+    def counted(table):
+        calls.append(len(table))
+        return score(table)
+
+    with pytest.raises(error):
+        opener(make_data(), log_path, make_model_class(), period="sealed", score=counted)
+    (entry,) = read_log(log_path)
+    assert entry["result"] is None and entry["error"]
+
+    with pytest.raises(RuntimeError):  # 끝나지 못한 시도도 한 번으로 센다
+        opener(make_data(), log_path, make_model_class(), period="sealed", run="run-2", score=counted)
+    assert len(calls) == 1
+
 def test_sealed_period_opened_concurrently_scores_only_once(tmp_path):
     """두 호출이 동시에 봉인 구간을 열어도 한 호출만 채점하고, 다른 호출은 기록을 보고 멈춘다."""
     data, log_path, scored = make_data(), tmp_path / "openings.jsonl", []
