@@ -159,11 +159,15 @@ def fetch_cot(start: date, end: date) -> pd.DataFrame:
         "$order": "report_date_as_yyyy_mm_dd",
         "$limit": 50000,  # Socrata 기본 상한(1,000행)보다 2005년부터의 주간 행이 많다
     })
+    if not response.text.strip():
+        raise SourceError("COT 응답 본문이 비어 있음")
     frame = pd.read_csv(io.StringIO(response.text), dtype=str)
     missing = set(COT_COLUMNS) - set(frame.columns)
     if missing:
         raise SourceError(f"COT 응답에 필요한 열이 없음: {sorted(missing)}")
     frame = frame[list(COT_COLUMNS)].rename(columns=COT_COLUMNS)
+    if frame.isna().any().any():  # 빈 셀이 NaN으로 저장된 행을 덮어쓰지 않게
+        raise SourceError("COT 응답에 빈 값이 있음")
     try:
         frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
         for column in list(COT_COLUMNS.values())[1:]:
@@ -216,18 +220,20 @@ def update_parquet(path: Path, fetch, start: date, end: date, value_columns: lis
     return merged
 
 
-def _last_valid_date(frame: pd.DataFrame | None, columns: list[str]) -> str | None:
-    if frame is None:
+def _last_valid_date(path: Path, columns: list[str]) -> str | None:
+    """파일의 마지막 유효 날짜. 파일이 없거나 읽을 수 없으면 None."""
+    try:
+        dates = pd.read_parquet(path).dropna(subset=columns, how="all")["date"]
+    except Exception:  # 손상된 파일 하나가 뒤의 소스 보고를 멈추지 않게
         return None
-    dates = frame.dropna(subset=columns, how="all")["date"]
     return None if dates.empty else pd.Timestamp(dates.max()).date().isoformat()
 
 
 def update_all(end: date, directory: Path = SOURCES_DIR, jobs=None) -> list[dict]:
     """소스를 갱신하고 소스별 결과를 돌려준다. 한 소스가 실패해도 나머지는 계속한다.
 
-    jobs를 넘기지 않으면 운영 목록(source_jobs)만 받는다. 실패한 소스의 last_date는
-    기존 파일의 마지막 유효 날짜다(파일이 없으면 None).
+    jobs를 넘기지 않으면 운영 목록(source_jobs)만 받는다. 출력과 결과 모양은 일일 배치의
+    실행 기록에 그대로 남으므로 바꾸지 않는다.
     """
     results = []
     for name, fetch, columns, start in (source_jobs() if jobs is None else jobs):
@@ -237,10 +243,8 @@ def update_all(end: date, directory: Path = SOURCES_DIR, jobs=None) -> list[dict
             last = frame.dropna(subset=columns, how="all")["date"].max().date()
             results.append({"source": name, "status": "ok", "last_date": last.isoformat()})
         except Exception as exc:  # 수집 실패는 기록만 하고, 예측 가능 여부는 피처 단계가 판단한다
-            old = pd.read_parquet(path) if path.exists() else None
-            results.append({"source": name, "status": "failed", "last_date": _last_valid_date(old, columns),
-                            "error": f"{type(exc).__name__}: {exc}"})
-        print(f"  {name}: {results[-1]['status']} (마지막 날짜 {results[-1]['last_date']})", flush=True)
+            results.append({"source": name, "status": "failed", "error": f"{type(exc).__name__}: {exc}"})
+        print(f"  {name}: {results[-1]['status']}", flush=True)
     return results
 
 
@@ -267,19 +271,27 @@ def latest_closed_day(now: datetime) -> date:
 
 
 def main(now: datetime | None = None) -> int:
-    """운영·후보 소스를 마감된 날짜까지 받고, 가격이 마감된 최신 거래일까지 왔는지 대조한다.
+    """운영·후보 소스를 마감된 날짜까지 받고, 가격이 마감된 최신 거래일과 같은지 대조한다.
 
-    실패한 소스가 있거나 가격이 늦으면 1을 돌려준다.
+    실패한 소스가 있거나 가격의 마지막 날짜가 마감된 최신 거래일과 다르면 1을 돌려준다.
     """
     end = latest_closed_day(now or datetime.now(timezone.utc))
-    results = update_all(end, directory=SOURCES_DIR) + update_all(end, directory=SOURCES_DIR, jobs=candidate_jobs())
+    jobs = list(source_jobs()) + list(candidate_jobs())
+    results = update_all(end, directory=SOURCES_DIR, jobs=jobs)
+    columns = {name: cols for name, _, cols, _ in jobs}
+    for row in results:
+        if row["status"] != "ok":
+            row["last_date"] = _last_valid_date(Path(SOURCES_DIR) / f"{row['source']}.parquet", columns[row["source"]])
+        print(f"{row['source']}: {row['status']}, 마지막 날짜 {row['last_date']}")
+
     latest_session = trading_sessions(end - timedelta(days=14), end)[-1].date().isoformat()
     price_last = next(row["last_date"] for row in results if row["source"] == "prices")
     print(f"prices: 마지막 날짜 {price_last}, 마감된 최신 거래일 {latest_session}")
-    stale = price_last is None or price_last < latest_session
-    if stale:
+    if price_last is None or price_last < latest_session:
         print("가격이 늦다")
-    return 1 if stale or any(row["status"] != "ok" for row in results) else 0
+    elif price_last > latest_session:
+        print("가격이 마감된 최신 거래일보다 늦은 날짜다(마감 전 봉이나 미래 날짜)")
+    return 0 if price_last == latest_session and all(row["status"] == "ok" for row in results) else 1
 
 
 if __name__ == "__main__":
