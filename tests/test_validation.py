@@ -1,0 +1,409 @@
+"""탐색·리허설·봉인 구간의 분할, 개봉 기록, 고정 설정 walk-forward, 2분류 판정의 계약."""
+import copy
+import inspect
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.metrics import roc_auc_score
+
+from coffee import evaluate, validation
+from coffee.config import TRAIN_START
+from coffee.validation import N_RESAMPLE, binary_verdict, explore_folds, open_period, walk_forward
+
+H = 2  # 2거래일 뒤: 2021-12-30(목) → 2022-01-03(월), 2019-12-30(월) → 2020-01-01(수)
+FEATURES, TARGET, TARGET_DATE = ["x"], f"y_{H}", f"target_date_{H}"
+
+
+def make_data(seed=0) -> pd.DataFrame:
+    """기준일 인덱스, 피처 하나, 타깃, 목표일로 된 합성 표. TRAIN_START 전 행과 결측 행을 일부러 넣는다."""
+    dates = pd.bdate_range("2005-06-01", "2026-12-31")
+    rng = np.random.default_rng(seed)
+    data = pd.DataFrame({"x": rng.normal(0, 1, len(dates)), TARGET: rng.normal(0, 0.02, len(dates))}, index=dates)
+    data[TARGET_DATE] = pd.Series(dates).shift(-H).to_numpy()
+    data.iloc[-H:, data.columns.get_loc(TARGET)] = np.nan
+    data.loc["2015-06-15", "x"] = np.nan
+    data.loc["2016-03-01", TARGET] = np.nan
+    # 리허설 구간 끝의 경계 행: 기준일은 2021년이지만 목표일은 2022년
+    assert data.loc["2021-12-30", TARGET_DATE] == pd.Timestamp("2022-01-03")
+    return data
+
+
+def make_model_class(pred=0.01):
+    """받은 설정과 행 번호를 기록하고 상수를 예측하는 모델. 테스트마다 새 클래스라 기록이 섞이지 않는다."""
+    class Recorder:
+        instances = []
+
+        def __init__(self, **config):
+            self.received = config
+            self.config = copy.deepcopy(config)  # 만들어질 때 받은 설정
+            self.fit_rows = self.fit_y = self.predict_rows = None
+            Recorder.instances.append(self)
+
+        def fit(self, data, rows, y):
+            self.fit_rows, self.fit_y = np.asarray(rows), np.asarray(y, float)
+            return self
+
+        def predict(self, data, rows):
+            self.predict_rows = np.asarray(rows)
+            return np.full(len(rows), pred)
+
+    return Recorder
+
+
+def target_dates(data, rows):
+    return pd.DatetimeIndex(data[TARGET_DATE].to_numpy()[rows])
+
+
+def assert_fold_rules(data, year, train, test, last_year):
+    """fold 규칙: 학습은 TRAIN_START 이후·목표일 Y−1년 말 이하, 평가는 기준일 Y년·목표일 구간 끝 이하, 결측 없음."""
+    assert len(train) and len(test)
+    assert data.index[train].min() >= TRAIN_START
+    assert target_dates(data, train).max() <= pd.Timestamp(f"{year - 1}-12-31")
+    assert (data.index[test].year == year).all()
+    assert target_dates(data, test).max() <= pd.Timestamp(f"{last_year}-12-31")
+    for rows in (train, test):
+        assert data[FEATURES + [TARGET]].iloc[rows].notna().all().all()
+
+
+def read_log(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def opener(data, log_path, model_class, config=None, score=None, **overrides):
+    """open_period를 같은 합성 자료로 부르는 도우미."""
+    args = dict(period="rehearsal", run="run-1", candidate="상수", reason="리허설 확인", data=data, features=FEATURES,
+                target=TARGET, target_date=TARGET_DATE, model_class=model_class,
+                config={"level": 0.3, "tags": ["a"]} if config is None else config,
+                score=score or (lambda table: {"rows": len(table)}), log_path=log_path)
+    return open_period(**{**args, **overrides})
+
+
+# --- 8(a) 탐색 분할은 2019년을 넘지 않는다 ---
+
+def test_explore_folds_has_no_argument_to_choose_a_period():
+    assert list(inspect.signature(explore_folds).parameters) == ["data", "features", "target", "target_date"]
+    assert validation.PERIODS == {"explore": (2012, 2019), "rehearsal": (2020, 2021), "sealed": (2022, 2026)}
+
+
+def test_explore_folds_never_reach_past_2019():
+    data = make_data()
+    folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
+    assert [year for year, _, _ in folds] == list(range(2012, 2020))
+    for year, train, test in folds:
+        for rows in (train, test):
+            assert data.index[rows].max() <= pd.Timestamp("2019-12-31")
+            assert target_dates(data, rows).max() <= pd.Timestamp("2019-12-31")
+    last_test = data.index[folds[-1][2]]
+    # 기준일은 2019년이지만 목표일이 2020-01-01인 행은 빠지고, 목표일이 2019-12-31인 행은 남는다
+    assert pd.Timestamp("2019-12-30") not in last_test and pd.Timestamp("2019-12-27") in last_test
+
+
+def test_rehearsal_drops_evaluation_row_whose_target_is_in_2022(tmp_path):
+    data, seen = make_data(), []
+    opener(data, tmp_path / "openings.jsonl", make_model_class(),
+           score=lambda table: seen.append(table.copy()) or {"ok": True})
+    index = seen[0].index
+    assert pd.Timestamp("2021-12-30") not in index  # 목표일 2022-01-03
+    assert pd.Timestamp("2021-12-29") in index  # 목표일 2021-12-31
+    assert index.min() >= pd.Timestamp("2020-01-01") and index.max() <= pd.Timestamp("2021-12-31")
+
+
+# --- 8(b) 학습 행의 목표일은 fold의 학습 구간 끝을 넘지 않는다 ---
+
+def test_explore_folds_follow_fold_rules():
+    data = make_data()
+    folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
+    for year, train, test in folds:
+        assert_fold_rules(data, year, train, test, last_year=2019)
+    # 학습 구간 끝 바로 앞 행: 기준일 2018-12-27(목) → 목표일 2018-12-31은 2019년 fold 학습에 들어간다
+    year, train, _ = folds[-1]
+    assert pd.Timestamp("2018-12-27") in data.index[train] and pd.Timestamp("2018-12-28") not in data.index[train]
+
+
+@pytest.mark.parametrize("period", ["rehearsal", "sealed"])
+def test_period_folds_follow_fold_rules(tmp_path, period):
+    data, model_class = make_data(), make_model_class()
+    opener(data, tmp_path / "openings.jsonl", model_class, period=period)
+    first, last = validation.PERIODS[period]
+    years = []
+    for model in model_class.instances:
+        year = int(data.index[model.predict_rows].year[0])
+        years.append(year)
+        assert_fold_rules(data, year, model.fit_rows, model.predict_rows, last_year=last)
+    assert years == list(range(first, last + 1))
+
+
+# --- 8(c) 리허설·봉인 구간은 open_period로만 열리고 열 때마다 기록된다 ---
+
+def test_open_period_appends_one_line_and_returns_score(tmp_path):
+    data, log_path, seen = make_data(), tmp_path / "openings.jsonl", []
+    config = {"level": 0.3, "tags": ["a"]}
+
+    def score(table):
+        seen.append(table.copy())
+        return {"rmse": 0.5}
+
+    assert not log_path.exists()
+    result = opener(data, log_path, make_model_class(), config=config, score=score, candidate="상수 0.01",
+                    reason="리허설 첫 확인")
+    assert result == {"rmse": 0.5}
+    (entry,) = read_log(log_path)
+    assert set(entry) == {"opened_at", "period", "run", "candidate", "reason", "model", "config", "result", "error"}
+    assert entry["period"] == "rehearsal" and entry["run"] == "run-1"
+    assert entry["candidate"] == "상수 0.01" and entry["reason"] == "리허설 첫 확인"
+    assert entry["config"] == config and entry["result"] == {"rmse": 0.5} and entry["error"] is None
+    assert entry["model"]
+    pd.Timestamp(entry["opened_at"])  # 날짜로 읽힌다
+
+    # 채점 함수는 그 구간 평가 행으로 만든 표만 받는다
+    (table,) = seen
+    assert {"y", "pred", "year", "train_up_rate"} <= set(table.columns)
+    assert set(table["year"]) == {2020, 2021}
+    assert table.index.min() >= pd.Timestamp("2020-01-01") and table.index.max() <= pd.Timestamp("2021-12-31")
+
+    opener(data, log_path, make_model_class(), run="run-2")
+    assert [line["run"] for line in read_log(log_path)] == ["run-1", "run-2"]
+
+
+@pytest.mark.parametrize("period", ["explore", "test", ""])
+def test_open_period_rejects_explore_and_unknown_periods(tmp_path, period):
+    model_class = make_model_class()
+    with pytest.raises(ValueError):
+        opener(make_data(), tmp_path / "openings.jsonl", model_class, period=period)
+    assert model_class.instances == []
+
+
+@pytest.mark.parametrize("field", ["candidate", "reason"])
+def test_open_period_requires_candidate_and_reason(tmp_path, field):
+    model_class = make_model_class()
+    with pytest.raises(ValueError):
+        opener(make_data(), tmp_path / "openings.jsonl", model_class, **{field: ""})
+    assert model_class.instances == []
+
+
+def test_sealed_period_opens_only_once(tmp_path):
+    data, log_path = make_data(), tmp_path / "openings.jsonl"
+    opener(data, log_path, make_model_class(), period="sealed")
+    model_class = make_model_class()
+    with pytest.raises(RuntimeError):
+        opener(data, log_path, model_class, period="sealed", run="run-2")  # 다른 Run이어도 두 번째는 안 된다
+    assert model_class.instances == [] and len(read_log(log_path)) == 1
+
+
+def test_sealed_period_refuses_when_log_already_has_sealed_entry(tmp_path):
+    log_path = tmp_path / "openings.jsonl"
+    log_path.write_text(json.dumps({"opened_at": "2026-01-01", "period": "sealed", "run": "run-0",
+                                    "candidate": "이전", "reason": "이전", "model": "Recorder", "config": {},
+                                    "result": None, "error": "ValueError"}) + "\n")
+    model_class = make_model_class()
+    with pytest.raises(RuntimeError):
+        opener(make_data(), log_path, model_class, period="sealed")
+    assert model_class.instances == []
+
+
+def test_rehearsal_opens_once_per_run(tmp_path):
+    data, log_path = make_data(), tmp_path / "openings.jsonl"
+    opener(data, log_path, make_model_class(), run="run-1")
+    model_class = make_model_class()
+    with pytest.raises(RuntimeError):
+        opener(data, log_path, model_class, run="run-1")
+    assert model_class.instances == []
+    opener(data, log_path, make_model_class(), run="run-2")
+    assert [line["run"] for line in read_log(log_path)] == ["run-1", "run-2"]
+
+
+def test_failed_model_is_logged_and_counts_as_an_opening(tmp_path):
+    class Broken(make_model_class()):
+        def fit(self, data, rows, y):
+            raise ZeroDivisionError("학습 실패")
+
+    data, log_path = make_data(), tmp_path / "openings.jsonl"
+    with pytest.raises(ZeroDivisionError):
+        opener(data, log_path, Broken)
+    (entry,) = read_log(log_path)
+    assert entry["result"] is None and "ZeroDivisionError" in entry["error"]
+
+    model_class = make_model_class()
+    with pytest.raises(RuntimeError):  # 실패한 시도도 한 번으로 센다
+        opener(data, log_path, model_class)
+    assert model_class.instances == []
+
+
+def test_failed_score_is_logged(tmp_path):
+    def score(table):
+        raise KeyError("없는 열")
+
+    log_path = tmp_path / "openings.jsonl"
+    with pytest.raises(KeyError):
+        opener(make_data(), log_path, make_model_class(), period="sealed", score=score)
+    (entry,) = read_log(log_path)
+    assert entry["period"] == "sealed" and entry["result"] is None and "KeyError" in entry["error"]
+
+
+# --- 8(d) 고정된 설정으로 fold마다 새 모델을 맞춘다 ---
+
+def test_walk_forward_builds_new_model_per_fold_with_same_config():
+    data, model_class = make_data(), make_model_class(pred=0.01)
+    folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
+    config = {"level": 0.3, "tags": ["a"]}
+    table = walk_forward(data, folds, model_class, config, TARGET)
+
+    assert len(model_class.instances) == len(folds)
+    assert len({id(model) for model in model_class.instances}) == len(folds)
+    y = data[TARGET].to_numpy()
+    for model, (year, train, test) in zip(model_class.instances, folds):
+        assert model.config == config
+        assert np.array_equal(np.sort(model.fit_rows), np.sort(train))
+        assert np.allclose(model.fit_y, y[model.fit_rows])
+        assert np.array_equal(np.sort(model.predict_rows), np.sort(test))
+
+    # 평가 행마다 한 줄, 인덱스는 기준일
+    test_rows = np.concatenate([test for _, _, test in folds])
+    assert len(table) == len(test_rows)
+    assert table.index.sort_values().equals(data.index[test_rows].sort_values())
+    assert np.allclose(table["y"], data.loc[table.index, TARGET]) and np.allclose(table["pred"], 0.01)
+    for year, train, test in folds:
+        in_year = table[table["year"] == year]
+        assert len(in_year) == len(test)
+        assert np.allclose(in_year["train_up_rate"], (y[train] > 0).mean())
+
+
+def test_walk_forward_gives_each_fold_the_original_config():
+    class Mutating(make_model_class()):
+        def fit(self, data, rows, y):
+            self.received["tags"].append("바뀜")  # 한 fold의 모델이 받은 설정을 고친다
+            self.received["level"] = 99
+            return super().fit(data, rows, y)
+
+    data = make_data()
+    config = {"level": 0.3, "tags": ["a"]}
+    walk_forward(data, explore_folds(data, FEATURES, TARGET, TARGET_DATE), Mutating, config, TARGET)
+    assert all(model.config == {"level": 0.3, "tags": ["a"]} for model in Mutating.instances)
+    assert config == {"level": 0.3, "tags": ["a"]}
+
+
+def test_sealed_period_refits_each_year_with_fixed_config_and_logs_it(tmp_path):
+    data, model_class, log_path = make_data(), make_model_class(), tmp_path / "openings.jsonl"
+    config = {"level": 0.3, "tags": ["a"]}
+    opener(data, log_path, model_class, config=config, period="sealed")
+    assert len(model_class.instances) == 5  # 2022 … 2026년마다 하나
+    assert all(model.config == config for model in model_class.instances)
+    ends = [target_dates(data, model.fit_rows).max() for model in model_class.instances]
+    assert ends == sorted(ends) and len(set(ends)) == 5  # 해마다 학습 구간이 늘어 다시 맞춘다
+    assert read_log(log_path)[0]["config"] == config
+
+
+# --- 10. 2분류 판정 ---
+
+def macro_f1(up, pred) -> np.ndarray:
+    """행마다(마지막 축) 상승·하락 F1의 평균. pred는 여러 시행을 쌓은 2차원도 받는다."""
+    up, pred = np.asarray(up, bool), np.asarray(pred, bool)
+    scores = []
+    for actual, predicted in ((up, pred), (~up, ~pred)):
+        tp = (actual & predicted).sum(-1)
+        denominator = actual.sum(-1) + predicted.sum(-1)
+        scores.append(np.where(denominator > 0, 2 * tp / np.maximum(denominator, 1), 0.0))
+    return (scores[0] + scores[1]) / 2
+
+
+def signal_sample(n=750, seed=1):
+    rng = np.random.default_rng(seed)
+    up = (rng.random(n) < 0.5).astype(int)
+    prob = np.clip(0.5 + 0.25 * (2 * up - 1) + rng.normal(0, 0.15, n), 0.01, 0.99)
+    return up, prob
+
+
+def assert_same_result(first, second):
+    assert first.keys() == second.keys()
+    for key in first:
+        assert first[key] == second[key] or (np.isnan(first[key]) and np.isnan(second[key])), key
+
+
+def test_binary_verdict_rejects_random_scores():
+    rng = np.random.default_rng(2)
+    up, prob = (rng.random(750) < 0.5).astype(int), rng.random(750)
+    assert abs(roc_auc_score(up, prob) - 0.5) < 0.03  # 정말 신호가 없는 자료
+    result = binary_verdict(up, prob, np.full(750, 0.5), block=20)
+    assert not result["undetermined"]
+    assert not result["pass_auc"] and not result["pass_brier"] and not result["passed"]
+
+
+def test_binary_verdict_passes_planted_signal():
+    up, prob = signal_sample()
+    base_rate = np.full(len(up), 0.55)
+    result = binary_verdict(up, prob, base_rate, block=20)
+    assert result["pass_auc"] and result["pass_f1"] and result["pass_brier"]
+    assert result["passed"] and not result["undetermined"]
+
+    # 각 값의 정의
+    pred = prob >= 0.5
+    p = up.mean()
+    assert np.isclose(result["auc"], roc_auc_score(up, prob))
+    assert result["auc_q05"] > 0.5 and result["auc_valid"] == 1.0
+    assert np.isclose(result["f1_macro"], macro_f1(up, pred))
+    assert np.isclose(result["f1_always_up"], p / (1 + p))
+    assert np.isclose(result["f1_always_down"], (1 - p) / (2 - p))
+    assert np.isclose(result["brier"], np.mean((prob - up) ** 2))
+    assert np.isclose(result["base_brier"], np.mean((base_rate - up) ** 2))
+    best = max(result["f1_always_up"], result["f1_always_down"], result["f1_random"])
+    assert result["pass_f1"] == (result["f1_macro"] > best)
+
+
+def test_binary_verdict_is_reproducible():
+    up, prob = signal_sample()
+    base_rate = np.full(len(up), 0.55)
+    assert_same_result(binary_verdict(up, prob, base_rate, block=20), binary_verdict(up, prob, base_rate, block=20))
+
+
+def test_random_baseline_averages_1000_draws_at_training_rate():
+    assert N_RESAMPLE == 1000
+    assert list(inspect.signature(binary_verdict).parameters) == ["up", "prob_up", "base_rate", "block"]
+    rng = np.random.default_rng(3)
+    up = (rng.random(500) < 0.5).astype(int)
+    prob = rng.random(500)
+    result = binary_verdict(up, prob, np.full(500, 0.7), block=5)
+    # 학습 구간 상승 비율 0.7로 뽑은 무작위 예측의 macro-F1 기댓값(시행 20,000번). 한 번만 뽑으면 이만큼 가깝지 않다
+    expected = macro_f1(up, np.random.default_rng(99).random((20_000, 500)) < 0.7).mean()
+    assert abs(result["f1_random"] - expected) < 0.003
+
+
+def test_binary_verdict_bootstraps_1000_times_with_block_samples(monkeypatch):
+    calls, real = [], evaluate._block_samples
+
+    def fake(n, block, n_boot, seed):
+        calls.append((n, block, n_boot))
+        return real(n, block, n_boot, seed)
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake, raising=False)  # from … import 로 가져온 경우
+    up, prob = signal_sample()
+    binary_verdict(up, prob, np.full(len(up), 0.55), block=20)
+    assert (len(up), 20, 1000) in calls
+
+
+def test_binary_verdict_is_undetermined_with_one_class():
+    up, prob = np.ones(200, int), np.linspace(0.1, 0.9, 200)
+    result = binary_verdict(up, prob, np.full(200, 0.5), block=5)
+    assert result["undetermined"] and np.isnan(result["auc_q05"])
+    assert not result["pass_auc"] and not result["passed"]
+
+
+@pytest.mark.parametrize("single_class, undetermined", [(600, True), (400, False)])
+def test_binary_verdict_drops_single_class_bootstrap_samples(monkeypatch, single_class, undetermined):
+    """한 클래스만 든 bootstrap 표본은 빼고, 남은 표본이 절반이 안 되면 판정 불가다."""
+    def fake(n, block, n_boot, seed):
+        for i in range(n_boot):
+            yield np.zeros(n, int) if i < single_class else np.arange(n)  # 0번 행 하나만 → 한 클래스
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake, raising=False)
+    up, prob = signal_sample(n=200)
+    result = binary_verdict(up, prob, np.full(200, 0.55), block=5)
+    assert np.isclose(result["auc_valid"], 1 - single_class / 1000)
+    assert result["undetermined"] == undetermined
+    if undetermined:
+        assert np.isnan(result["auc_q05"]) and not result["pass_auc"] and not result["passed"]
+    else:  # 남은 표본은 모두 원래 자료라 5% 분위가 원래 AUC와 같다
+        assert np.isclose(result["auc_q05"], roc_auc_score(up, prob)) and result["passed"]
