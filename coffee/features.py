@@ -68,6 +68,8 @@ EXTRA_GROUPS = {
 EXTRA_FEATURES = [name for group in EXTRA_GROUPS.values() for name in group]
 # 통합 분포 모델(노트북 07)의 희소 신호. 기사가 없는 날과 수집 전 기간은 0(중립)이다.
 NEWS_FEATURES = ["news_score"]
+# 연구용 후보 소스 피처(Run 1). 예측에 쓸지는 Run 2에서 정한다.
+CANDIDATE_FEATURES = ["cot_net_oi", "cot_net_oi_chg_4w", "dollar_chg_20", "dollar_chg_60", "log_vix", "vix_chg_20"]
 
 
 def trading_sessions(start, end) -> pd.DatetimeIndex:
@@ -391,6 +393,41 @@ def cycle_features(sessions: pd.DatetimeIndex) -> pd.DataFrame:
         "month_cos": np.cos(2 * np.pi * sessions.month / 12),
         "biennial_sin": np.sin(2 * np.pi * months / 24),
         "biennial_cos": np.cos(2 * np.pi * months / 24),
+    }, index=sessions)
+
+
+def candidate_features(sources: dict, sessions: pd.DatetimeIndex) -> pd.DataFrame:
+    """후보 소스 피처.
+
+    - cot_net_oi: (noncomm_long − noncomm_short) / open_interest. 쓸 수 있는 날은 집계일 + 7일과
+      설정의 delayed 표가 정한 날 가운데 늦은 쪽이다. 쓸 수 있게 된 날부터 14일이 지난 값은 결측이다.
+    - cot_net_oi_chg_4w: cot_net_oi의 20거래일 변화.
+    - dollar_chg_20, dollar_chg_60: 달러 인덱스 종가의 로그 변화. 관측 다음 날부터 쓴다(페소 환율과 같은 규칙).
+    - log_vix, vix_chg_20: VIX의 로그와 그 20거래일 변화. 공개일 다음 날부터 쓴다(기존 거시 지표와 같은 규칙).
+    """
+    cot_spec = SETTINGS["candidates"]["cot"]
+    raw_cot = sources["candidate_cot"].dropna(subset=["noncomm_long", "noncomm_short", "open_interest"])
+    raw_cot = raw_cot[raw_cot["open_interest"] > 0]
+    available = raw_cot["date"] + pd.Timedelta(days=cot_spec["availability_lag_days"])
+    for delay in cot_spec["delayed"]:
+        in_range = raw_cot["date"].between(pd.Timestamp(delay["from"]), pd.Timestamp(delay["to"]))
+        available = available.where(~in_range, available.clip(lower=pd.Timestamp(delay["available"])))
+    cot_values = pd.DataFrame({
+        "observed_at": raw_cot["date"],
+        "available_at": available,
+        "value": (raw_cot["noncomm_long"] - raw_cot["noncomm_short"]) / raw_cot["open_interest"],
+    })
+    cot = asof(cot_values, sessions, MAX_AGE["daily"])["value"]
+    dollar = _series(sources, "candidate_dollar", sessions, 1, "daily", column="close", release=None)
+    vix = _series(sources, "candidate_vix", sessions, 1, "daily")
+    log_vix = np.log(vix)
+    return pd.DataFrame({
+        "cot_net_oi": cot,
+        "cot_net_oi_chg_4w": cot.diff(20),
+        "dollar_chg_20": np.log(dollar).diff(20),
+        "dollar_chg_60": np.log(dollar).diff(60),
+        "log_vix": log_vix,
+        "vix_chg_20": log_vix.diff(20),
     }, index=sessions)
 
 
