@@ -99,6 +99,29 @@ def asof(values: pd.DataFrame, sessions: pd.DatetimeIndex, max_age: pd.Timedelta
     return joined.set_index("date")
 
 
+RESEARCH_MIN_OBS = {5: 4, 20: 19, 60: 58}  # 연구 경로: 교체일·종가 없는 날의 결측을 건너뛰고 계산한다
+
+
+def _price_features(level: pd.Series, daily: pd.Series, min_obs: dict[int, int] | None = None) -> pd.DataFrame:
+    """가격 수준(결측 없이 이어진 값)과 일간 로그수익률에서 ret_*, vol_*, log_vol_*, ma_gap_60, vol_ratio_*를 만든다.
+
+    min_obs는 변동성 창(5·20·60거래일)마다 필요한 최소 관측 수다. None이면 창 길이와 같다(지금의 운영 동작).
+    """
+    log_price = np.log(level)
+    features = pd.DataFrame(index=level.index)
+    for days in (1, 5, 20, 60):
+        features[f"ret_{days}"] = log_price - log_price.shift(days)
+    for days in (5, 20, 60):
+        required = days if min_obs is None else min_obs[days]
+        features[f"vol_{days}"] = daily.rolling(days, min_periods=required).std()
+        features[f"log_vol_{days}"] = np.log(features[f"vol_{days}"])  # 변동성 모델(HAR)용
+    features["ma_gap_60"] = log_price - np.log(level.rolling(60, min_periods=60).mean())
+    # 단기 위험: 최근 변동성이 평소(60일)보다 얼마나 큰가
+    features["vol_ratio_5_60"] = features["vol_5"] / features["vol_60"]
+    features["vol_ratio_20_60"] = features["vol_20"] / features["vol_60"]
+    return features
+
+
 def price_features(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     """가격 피처.
 
@@ -108,19 +131,8 @@ def price_features(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataF
     """
     close = prices.set_index("date")["close"].reindex(sessions)
     known = close.ffill()
-    log_price = np.log(known)
-    daily = log_price.diff()
-    features = pd.DataFrame({"close": close}, index=sessions)
-    for days in (1, 5, 20, 60):
-        features[f"ret_{days}"] = log_price - log_price.shift(days)
-    for days in (5, 20, 60):
-        features[f"vol_{days}"] = daily.rolling(days, min_periods=days).std()
-        features[f"log_vol_{days}"] = np.log(features[f"vol_{days}"])  # 변동성 모델(HAR)용
-    features["ma_gap_60"] = log_price - np.log(known.rolling(60, min_periods=60).mean())
-    # 단기 위험: 최근 변동성이 평소(60일)보다 얼마나 큰가
-    features["vol_ratio_5_60"] = features["vol_5"] / features["vol_60"]
-    features["vol_ratio_20_60"] = features["vol_20"] / features["vol_60"]
-    return features
+    daily = np.log(known).diff()
+    return pd.DataFrame({"close": close}, index=sessions).join(_price_features(known, daily))
 
 
 def _quantile(ordered: list, p: float) -> float:
