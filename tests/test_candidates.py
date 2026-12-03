@@ -89,6 +89,13 @@ def test_fetch_cot_parses_contract_columns_and_values(monkeypatch):
     "",
     # 응답 본문이 공백만 있는 경우
     "   \n",
+    # 정상 행과 집계일이 날짜로 바뀌지 않는 행(문자열 NaT)이 함께 있는 응답
+    (
+        '"report_date_as_yyyy_mm_dd","noncomm_positions_long_all","noncomm_positions_short_all",'
+        '"comm_positions_long_all","comm_positions_short_all","open_interest_all"\n'
+        '"2019-03-19T00:00:00.000","69517","124651","167587","126780","331973"\n'
+        '"NaT","69517","124651","167587","126780","331973"\n'
+    ),
 ], ids=[
     "missing_open_interest",
     "missing_date",
@@ -98,6 +105,7 @@ def test_fetch_cot_parses_contract_columns_and_values(monkeypatch):
     "empty_date_cell",
     "empty_body",
     "whitespace_body",
+    "nat_date",
 ])
 def test_fetch_cot_rejects_malformed_csv_and_preserves_existing_file(monkeypatch, tmp_path, bad_csv):
     """필수 열·값이 비었거나 숫자가 아닌 COT 응답이면 SourceError가 나고 기존 파일은 그대로 남는다."""
@@ -497,3 +505,30 @@ def test_main_continues_after_corrupted_parquet(monkeypatch, tmp_path, capsys):
     assert _has_line(out, "broken", "failed")
     assert _has_line(out, "prices", "ok", "2026-12-04")
     assert _has_line(out, "candidate_vix", "ok", "2026-12-04")
+
+
+def test_main_handles_unparseable_date_parquet_and_finishes_report(monkeypatch, tmp_path, capsys):
+    """읽을 수 있지만 date 열이 날짜가 아닌 Parquet이 있어도 None으로 출력하고 뒤 소스·가격 대조까지 끝낸다."""
+    pd.DataFrame({"date": ["not-a-date"], "value": [1.0]}).to_parquet(tmp_path / "broken.parquet", index=False)
+
+    def fake_fetch(start, end):
+        return pd.DataFrame({"date": pd.to_datetime(["2019-12-02"]), "close": [100.0], "value": [1.0]})
+
+    def fake_source_jobs():
+        yield "prices", fake_fetch, ["close"], date(2019, 11, 1)
+        yield "broken", fake_fetch, ["value"], date(2019, 11, 1)
+        yield "next", fake_fetch, ["value"], date(2019, 11, 1)
+
+    monkeypatch.setattr(sources, "SOURCES_DIR", tmp_path)
+    monkeypatch.setattr(sources, "source_jobs", fake_source_jobs)
+    monkeypatch.setattr(sources, "candidate_jobs", lambda: iter(()))
+
+    code = sources.main(now=datetime(2019, 12, 3, 22, 0, tzinfo=timezone.utc))
+    out = capsys.readouterr().out
+
+    assert code == 1
+    assert (tmp_path / "next.parquet").exists()
+    assert _has_line(out, "prices", "ok", "2019-12-02")
+    assert _has_line(out, "broken", "failed", "None")
+    assert _has_line(out, "next", "ok", "2019-12-02")
+    assert _has_line(out, "prices", "마지막 날짜", "마감된 최신 거래일", "2019-12-02")
