@@ -53,3 +53,48 @@ prices: 마지막 날짜 2026-12-02, 마감된 최신 거래일 2026-12-02
 ```
 
 (위에는 `update_all`의 운영 형식 줄 `  <이름>: ok` 16줄이 먼저 찍힌다.) 헤알(`macro_brl`)은 9일 늦다. 사유는 루프 2의 문서 Task가 개발 기록에 적는다.
+
+## 재확인 뒤의 수정 검증 (Orchestrator, 2026-12-03)
+
+재확인(`reviews/1-code-2.md`)의 차단 3건을 고친 뒤, 사용자 결정에 따라 세 번째 리뷰 대신 Orchestrator가 실행으로 검증했다. 검사 시점 HEAD `0a2f439`.
+
+| 검사 | 결과 |
+|---|---|
+| 전체 테스트 | 162 passed, 17 skipped |
+| 파일 범위, 구현 Task의 테스트 수정, 바닥 기준 | 문제 없음 |
+| 운영 출력 불변 | 180행, SHA-256 `b6024eba8efc36320f2b5d4aeac7b062c77b99899b235951dcb2fc31124563f4`로 `main`과 같음 |
+| `notebooks/period_openings.jsonl` | 없음 |
+
+첫 리뷰의 재현(`PYTHONPATH=. PY evidence/loop1-review-repro.py opening broken cot price f1`):
+
+```
+opening: ['RuntimeError', 'BrokenBarrierError'] entries: 1
+broken store: [('broken', 'failed', None), ('next', 'ok', '2019-01-02')] next saved: True
+malformed COT: [{'source': 'candidate_cot', 'status': 'failed', 'error': 'SourceError: COT 응답에 빈 값이 있음'}] file unchanged: True noncomm_long: 69517.0
+prices: 마지막 날짜 2019-12-03, 마감된 최신 거래일 2019-12-02
+가격이 마감된 최신 거래일보다 늦은 날짜다(마감 전 봉이나 미래 날짜)
+CLI exit: 1
+F1-only failure: {'pass_auc': True, 'pass_f1': False, 'pass_brier': True, 'passed': False}
+```
+
+(`opening`의 `BrokenBarrierError`는 재현 스크립트가 두 채점 호출을 장벽에서 만나게 하는데 이제 하나만 채점하기 때문이다. 기록은 한 줄이다.)
+
+재확인의 재현(`PYTHONPATH=. PY evidence/loop1-recheck-repro.py interrupt serialization cot store`):
+
+```
+interrupt first: KeyboardInterrupt score calls: [2] log rows: 1
+interrupt retry: RuntimeError score calls: [2] log rows: 1
+serialization first: TypeError score calls: [2] log rows: 1
+serialization retry: RuntimeError score calls: [2] log rows: 1
+empty_numeric result: SourceError same bytes: True
+empty_body result: SourceError same bytes: True
+nat_date result: SourceError same bytes: True
+bad_quotes result: ParserError same bytes: True
+broken: failed, 마지막 날짜 None
+next: ok, 마지막 날짜 2019-12-02
+prices: 마지막 날짜 2019-12-02, 마감된 최신 거래일 2019-12-02
+main exit: 1
+next saved: True
+```
+
+남은 것: `bad_quotes`(따옴표가 깨진 COT 응답)는 `SourceError`가 아니라 pandas `ParserError`로 끝난다. 파일은 보존되고 `update_all`이 `failed`로 잡는다. 리뷰 지적 밖이라 고치지 않았다.
