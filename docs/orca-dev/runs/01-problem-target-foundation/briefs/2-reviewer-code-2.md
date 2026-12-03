@@ -190,7 +190,7 @@ Task별 변경:
 - **검증 명령:** `PY -m pytest` (PY는 `"$HOME/.virtualenvs/coffee-price-prediction/bin/python"`), `cd frontend && npm test && npm run build`, 노트북마다 `PY -m nbconvert --to notebook --execute --output-dir <저장소 밖 임시 폴더> <노트북>` (저장소의 노트북 파일을 고치지 않게 출력은 밖으로 보낸다).
 - **기준 커밋:** 467f870
 - **이전 끝 커밋:** 6435ea7337083b511bedcb07f9dd515d43910925
-- **끝 커밋:** ENDCOMMIT
+- **끝 커밋:** 87d4de7895be2a37c803d000bda590f71748fe51
 - **수정 방침:** 계획의 "## 구현 중 정한 것" 끝의 "루프 2 리뷰 뒤의 수정 방침"
 - **참고:** Orchestrator의 기계적 검사 결과가 docs/orca-dev/runs/01-problem-target-foundation/evidence/loop2-mechanical.md(루프 2, "리뷰 수정 뒤 다시" 절이 이번 것)와 loop1-mechanical.md(루프 1, 운영 출력 불변의 SHA-256, 수집 명령 출력)에 있다. Run 기록 docs/orca-dev/runs/01-problem-target-foundation/record.md에 루프 1의 경위가 있다.
 - **실행 환경:** 이 저장소의 `data/sources/`에 2026-12-02까지의 원자료와 후보 소스 3개가 있다(git에는 없다). 명세의 제약에 따라 타깃·피처·수익률의 통계는 2019-12-31까지의 자료로만 계산한다. 2020년 이후 자료로 수익률이나 타깃의 통계를 계산하지 않는다(자료가 있는지, 날짜가 언제인지 보는 것은 된다). 외부 API를 부르는 명령(`PY -m coffee.sources` 등)은 실행하지 않는다. 리허설·봉인 구간을 열지 않는다. 보고서는 한국어로 쓴다.
