@@ -106,3 +106,215 @@ def test_build_dataset_output_is_unchanged_by_this_run():
     assert np.isclose(row["brl_chg_20"], 0.0019798601866476417, rtol=1e-9)
     assert np.isclose(row["br_rain90_z"], -0.41547044944969286, rtol=1e-9)
     assert np.isclose(row["y_20"], 0.030829283054584683, rtol=1e-9)
+
+
+PRICE_COLUMNS = ["ret_1", "ret_5", "ret_20", "ret_60", "vol_5", "log_vol_5", "vol_20", "log_vol_20", "vol_60",
+                 "log_vol_60", "ma_gap_60", "vol_ratio_5_60", "vol_ratio_20_60"]
+
+
+def _net(row) -> float:
+    return (row["noncomm_long"] - row["noncomm_short"]) / row["open_interest"]
+
+
+def _cot_row(cot: pd.DataFrame, day: str) -> pd.Series:
+    return cot.set_index("date").loc[pd.Timestamp(day)]
+
+
+# ---------- features._price_features ----------
+
+def test_price_features_without_min_obs_match_the_operational_path(sources):
+    """min_obs=None이면 운영 경로 price_features와 같은 값을 낸다(완료 기준 13)."""
+    from coffee.features import _price_features
+
+    prices = sources["prices"]
+    sessions = trading_sessions(prices["date"].min(), prices["date"].max())
+    level = prices.set_index("date")["close"].reindex(sessions).ffill()
+    daily = np.log(level).diff()
+    expected = price_features(prices, sessions).drop(columns="close")
+    pd.testing.assert_frame_equal(_price_features(level, daily)[expected.columns], expected)
+
+
+def test_research_min_obs_lets_volatility_skip_a_missing_return(sources):
+    """창 안에 결측 수익률(교체일)이 하나 있으면 운영 설정은 변동성이 결측이고, 연구 설정은 나머지로 계산한다."""
+    from coffee.features import RESEARCH_MIN_OBS, _price_features
+
+    assert RESEARCH_MIN_OBS == {5: 4, 20: 19, 60: 58}
+    prices = sources["prices"]
+    sessions = trading_sessions(prices["date"].min(), prices["date"].max())
+    level = prices.set_index("date")["close"].reindex(sessions)
+    daily = np.log(level).diff()
+    gap = 100
+    daily.iloc[gap] = np.nan
+    strict = _price_features(level, daily)
+    research = _price_features(level, daily, RESEARCH_MIN_OBS)
+    for days in (5, 20, 60):
+        assert strict[f"vol_{days}"].iloc[gap:gap + days].isna().all()
+        assert research[f"vol_{days}"].iloc[gap:gap + days].notna().all()
+    window = daily.iloc[gap - 3:gap + 2].dropna()  # gap+1일의 5거래일 창에서 결측을 뺀 4개
+    assert np.isclose(research["vol_5"].iloc[gap + 1], window.std(ddof=1))
+
+
+# ---------- features.candidate_features: 시점 규칙 ----------
+
+def test_cot_is_used_from_seven_days_after_the_report_date(sources):
+    """평소 COT는 집계일 + 7일부터 붙는다. + 6일에는 직전 주의 값이다."""
+    from coffee.features import candidate_features
+
+    cot = sources["candidate_cot"]
+    sessions = trading_sessions("2014-07-01", "2016-12-31")
+    features = candidate_features(sources, sessions)["cot_net_oi"]
+    this_week, last_week = _cot_row(cot, "2015-03-03"), _cot_row(cot, "2015-02-24")
+    assert np.isclose(features["2015-03-09"], _net(last_week))  # 집계일 + 6일(월)
+    assert np.isclose(features["2015-03-10"], _net(this_week))  # 집계일 + 7일(화)
+
+
+def test_cot_report_delayed_by_shutdown_waits_for_its_release_day():
+    """delayed 표의 집계분(2018-12-24 → 2019-02-01)은 그 날짜 전에는 붙지 않는다."""
+    from coffee.config import SETTINGS
+    from coffee.features import candidate_features
+
+    assert {"from": "2018-12-24", "to": "2018-12-24", "available": "2019-02-01"} in SETTINGS["candidates"]["cot"]["delayed"]
+    sources = make_sources("2018-06-01", "2019-06-28")
+    cot = sources["candidate_cot"]
+    # 실제 일정처럼 크리스마스 주의 집계일을 월요일(12-24)로 옮긴다
+    cot.loc[cot["date"] == "2018-12-25", "date"] = pd.Timestamp("2018-12-24")
+    sessions = trading_sessions("2018-06-01", "2019-06-28")
+    features = candidate_features(sources, sessions)["cot_net_oi"]
+    expected = _net(_cot_row(cot, "2018-12-24"))
+    assert not features["2018-12-31":"2019-01-31"].eq(expected).any()  # 평소 규칙(+ 7일)이면 12-31부터 붙었을 값
+    assert np.isclose(features["2019-02-01"], expected)
+
+
+def test_revised_cot_report_waits_for_the_revision_notice():
+    """정정된 집계분(2019-03-26 → 2019-04-03)은 평소 공개일(04-02)이 아니라 정정 공지일부터 붙는다."""
+    from coffee.features import candidate_features
+
+    sources = make_sources("2018-06-01", "2019-06-28")
+    cot = sources["candidate_cot"]
+    sessions = trading_sessions("2018-06-01", "2019-06-28")
+    features = candidate_features(sources, sessions)["cot_net_oi"]
+    assert np.isclose(features["2019-04-02"], _net(_cot_row(cot, "2019-03-19")))
+    assert np.isclose(features["2019-04-03"], _net(_cot_row(cot, "2019-03-26")))
+
+
+def test_cot_value_expires_fourteen_days_after_it_becomes_available():
+    """쓸 수 있게 된 날부터 14일이 지난 COT 값은 결측이다."""
+    from coffee.features import candidate_features
+
+    sources = make_sources("2014-07-01", "2015-12-31")
+    cot = sources["candidate_cot"]
+    sources["candidate_cot"] = cot[(cot["date"] < "2015-03-04") | (cot["date"] > "2015-04-30")]  # 03-03 다음 집계분을 뺀다
+    sessions = trading_sessions("2014-07-01", "2015-12-31")
+    features = candidate_features(sources, sessions)["cot_net_oi"]
+    assert np.isclose(features["2015-03-24"], _net(_cot_row(cot, "2015-03-03")))  # 공개 + 14일
+    assert np.isnan(features["2015-03-25"])  # 공개 + 15일
+
+
+def test_cot_change_is_the_twenty_session_difference(sources):
+    from coffee.features import candidate_features
+
+    sessions = trading_sessions("2014-07-01", "2016-12-31")
+    features = candidate_features(sources, sessions)
+    pd.testing.assert_series_equal(features["cot_net_oi_chg_4w"], features["cot_net_oi"].diff(20),
+                                   check_names=False)
+
+
+def test_dollar_close_is_used_from_the_next_day(sources):
+    """달러 인덱스 종가는 관측 다음 날부터 붙는다. 관측일 당일의 피처는 그 값을 모른다."""
+    from coffee.features import candidate_features
+
+    sessions = trading_sessions("2014-07-01", "2016-12-31")
+    before = candidate_features(sources, sessions)
+    changed = dict(sources)
+    dollar = sources["candidate_dollar"].copy()
+    dollar.loc[dollar["date"] == "2015-06-09", "close"] *= 1.5
+    changed["candidate_dollar"] = dollar
+    after = candidate_features(changed, sessions)
+    for column in ("dollar_chg_20", "dollar_chg_60"):
+        assert np.isclose(after.loc["2015-06-09", column], before.loc["2015-06-09", column])
+        assert np.isclose(after.loc["2015-06-10", column] - before.loc["2015-06-10", column], np.log(1.5))
+
+
+def test_vix_is_used_from_the_day_after_release(sources):
+    """VIX는 공개일 다음 날부터 붙는다(기존 거시 지표와 같은 규칙)."""
+    from coffee.features import candidate_features
+
+    sessions = trading_sessions("2014-07-01", "2016-12-31")
+    vix = sources["candidate_vix"].copy()
+    row = vix["date"] == "2015-06-09"
+    release = vix.loc[row, "release_date"].iloc[0]  # 2015-06-10
+    vix.loc[row, "value"] = 99.0
+    changed = dict(sources, candidate_vix=vix)
+    before = candidate_features(sources, sessions)
+    after = candidate_features(changed, sessions)
+    assert np.isclose(after.loc[release, "log_vix"], before.loc[release, "log_vix"])
+    assert np.isclose(after.loc[release + pd.Timedelta(days=1), "log_vix"], np.log(99.0))
+    pd.testing.assert_series_equal(after["vix_chg_20"], after["log_vix"].diff(20), check_names=False)
+
+
+# ---------- coffee.dataset.build ----------
+
+def test_build_has_every_contract_column(sources):
+    from coffee.dataset import build
+    from coffee.features import CANDIDATE_FEATURES
+
+    assert CANDIDATE_FEATURES == ["cot_net_oi", "cot_net_oi_chg_4w", "dollar_chg_20", "dollar_chg_60",
+                                  "log_vix", "vix_chg_20"]
+    data = build(sources)
+    targets = [f"{kind}_{h}" for h in HORIZONS for kind in ("y", "z", "target_date")]
+    expected = (["close", "log_price", "ret", "roll_day", "delivery_window"] + PRICE_COLUMNS + ALL_FEATURES
+                + EXTRA_FEATURES + CANDIDATE_FEATURES + targets + ["sigma", "m_1", "target_date_m"])
+    assert set(expected) <= set(data.columns), sorted(set(expected) - set(data.columns))
+    assert "news_score" not in data.columns  # 뉴스는 이 표에 넣지 않는다(Run 5)
+    pd.testing.assert_series_equal(data["close"], build_dataset(sources)["close"])
+
+
+def test_build_never_uses_data_after_the_origin(sources):
+    """기준일 이후의 모든 원자료(운영·후보)를 바꿔도 기준일까지의 피처·log_price·sigma가 같다(완료 기준 12)."""
+    from coffee.dataset import build
+    from coffee.features import CANDIDATE_FEATURES
+
+    cutoff = pd.Timestamp("2016-06-30")
+    before = build(sources)
+    changed = {name: frame.copy() for name, frame in sources.items()}
+    for frame in changed.values():
+        later = frame["date"] > cutoff
+        numeric = frame.select_dtypes("number").columns
+        frame.loc[later, numeric] = frame.loc[later, numeric] * 1.7 + 3
+    after = build(changed)
+    columns = PRICE_COLUMNS + ALL_FEATURES + EXTRA_FEATURES + CANDIDATE_FEATURES + ["log_price", "sigma"]
+    pd.testing.assert_frame_equal(before.loc[:cutoff, columns], after.loc[:cutoff, columns])
+    assert before.loc[:cutoff, CANDIDATE_FEATURES].notna().any().all()  # 비교한 후보 피처에 값이 있다
+
+
+def test_build_price_features_skip_the_roll_day_jump(sources):
+    """가격 피처는 보정 가격으로 계산한다. 교체일부터 종가를 1.5배로 올려도 ret_*·vol_*가 그대로다."""
+    from coffee.dataset import build
+
+    data = build(sources)
+    roll_days = data.index[data["roll_day"]]
+    roll = roll_days[roll_days > data.index[80]][0]
+    jumped = dict(sources)
+    prices = sources["prices"].copy()
+    later = prices["date"] >= roll
+    prices.loc[later, ["open", "high", "low", "close"]] *= 1.5
+    jumped["prices"] = prices
+    after = build(jumped)
+    assert np.isclose(after.loc[roll, "close"] / data.loc[roll, "close"], 1.5)
+    pd.testing.assert_frame_equal(after[PRICE_COLUMNS], data[PRICE_COLUMNS])
+
+
+def test_build_volatility_has_values_in_windows_with_a_roll_day(sources):
+    """교체일이 든 창에서도 vol_5·vol_20·vol_60에 값이 있다(교체일의 수익률만 빼고 계산)."""
+    from coffee.dataset import build
+
+    data = build(sources)
+    roll_days = data.index[data["roll_day"]]
+    assert len(roll_days) >= 5 and data.loc[roll_days, "ret"].isna().all()
+    for days in (5, 20, 60):
+        assert data[f"vol_{days}"].iloc[days + 1:].notna().all(), days
+    roll = roll_days[roll_days > data.index[80]][0]
+    position = data.index.get_loc(roll)
+    window = data["ret"].iloc[position - 3:position + 2].dropna()  # 교체일 다음 날의 5거래일 창
+    assert len(window) == 4
+    assert np.isclose(data["vol_5"].iloc[position + 1], window.std(ddof=1))
