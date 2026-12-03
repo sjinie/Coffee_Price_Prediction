@@ -170,6 +170,8 @@ def fetch_cot(start: date, end: date) -> pd.DataFrame:
         raise SourceError("COT 응답에 빈 값이 있음")
     try:
         frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
+        if frame["date"].isna().any():  # "NaT" 같은 문자열은 빈 값 검사를 통과한 뒤 NaT가 된다
+            raise ValueError
         for column in list(COT_COLUMNS.values())[1:]:
             frame[column] = pd.to_numeric(frame[column]).astype(float)
     except (ValueError, TypeError):
@@ -221,12 +223,12 @@ def update_parquet(path: Path, fetch, start: date, end: date, value_columns: lis
 
 
 def _last_valid_date(path: Path, columns: list[str]) -> str | None:
-    """파일의 마지막 유효 날짜. 파일이 없거나 읽을 수 없으면 None."""
+    """파일의 마지막 유효 날짜. 파일이 없거나 읽기·날짜 변환에 실패하면 None."""
     try:
         dates = pd.read_parquet(path).dropna(subset=columns, how="all")["date"]
+        return None if dates.empty else pd.Timestamp(dates.max()).date().isoformat()
     except Exception:  # 손상된 파일 하나가 뒤의 소스 보고를 멈추지 않게
         return None
-    return None if dates.empty else pd.Timestamp(dates.max()).date().isoformat()
 
 
 def update_all(end: date, directory: Path = SOURCES_DIR, jobs=None) -> list[dict]:
