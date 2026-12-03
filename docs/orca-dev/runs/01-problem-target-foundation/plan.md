@@ -596,3 +596,7 @@ validation.open_period   ─→ notebooks/period_openings.jsonl (이 Run에서�
   - 차단 1: `open_period`는 기록 파일을 열고 배타 잠금(`fcntl.flock`)을 건 상태에서 기존 기록 확인 → 평가와 채점 → 기록 추가를 한다. 기록 파일을 열 수 없으면 모델을 만들기 전에 예외를 낸다. 동시에 연 두 번째 호출은 잠금을 기다린 뒤 기존 기록을 보고 `RuntimeError`로 끝난다. 표준 라이브러리만 쓴다(macOS·Linux).
   - 차단 5(지시서의 잘못): Task 1-1 지시서가 완료 기준 2(d)를 "넘긴 `close` 계열이 그대로인 것"으로 좁혀 적었다. 파일 수준의 테스트(합성 원자료를 임시 폴더의 Parquet로 쓰고 `load_sources`와 `dataset.build`를 거친 뒤 `prices.parquet`의 SHA-256이 같다)를 `tests/test_dataset.py`에 더한다.
   - 사소 1: F1 조건만 실패하는 사례를 판정 테스트에 더한다. 사소 2: `binary_verdict`는 `prob_up`이 [0, 1] 밖이면 `ValueError`를 낸다.
+- **루프 1 재확인 뒤의 결정 (2026-12-03, 사용자).** 재확인(`reviews/1-code-2.md`)에서 차단 3건이 남았다. 리뷰 한도를 다 써서 사용자에게 올렸고, 사용자는 세 번째 리뷰 없이 고치기로 했다. 고치는 순서는 지난번과 같다(테스트를 쓴 Worker가 회귀 테스트, 구현한 Worker가 수정). 검증은 Orchestrator가 리뷰어의 재현 스크립트 `evidence/loop1-recheck-repro.py`, 전체 테스트, 운영 출력 불변 비교로 하고 결과를 `evidence/loop1-mechanical.md`에 남긴다.
+  - 차단 1: `open_period`는 채점이 `Exception`이 아닌 예외(예: `KeyboardInterrupt`)로 끝나거나 결과를 기록에 쓸 수 없어도(직렬화 실패) 개봉 기록 한 줄을 남긴다. 결과를 쓸 수 없으면 `result`는 null, `error`는 그 예외의 종류다. 다음 호출은 `RuntimeError`다.
+  - 차단 2: COT 응답의 집계일이 날짜로 바뀌지 않으면(`NaT`) `SourceError`를 내고 파일을 쓰지 않는다.
+  - 차단 3: `main`이 실패한 소스의 마지막 날짜를 읽다가 어떤 예외가 나도(날짜 변환 포함) 그 소스의 날짜는 None이고, 나머지 소스의 출력과 가격 대조는 끝까지 한다.
