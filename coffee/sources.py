@@ -214,24 +214,38 @@ def update_parquet(path: Path, fetch, start: date, end: date, value_columns: lis
     return merged
 
 
-def update_all(end: date, directory: Path = SOURCES_DIR) -> list[dict]:
-    """모든 소스를 갱신하고 소스별 결과를 돌려준다. 한 소스가 실패해도 나머지는 계속한다."""
+def _last_valid_date(frame: pd.DataFrame | None, columns: list[str]) -> str | None:
+    if frame is None:
+        return None
+    dates = frame.dropna(subset=columns, how="all")["date"]
+    return None if dates.empty else pd.Timestamp(dates.max()).date().isoformat()
+
+
+def update_all(end: date, directory: Path = SOURCES_DIR, jobs=None) -> list[dict]:
+    """소스를 갱신하고 소스별 결과를 돌려준다. 한 소스가 실패해도 나머지는 계속한다.
+
+    jobs를 넘기지 않으면 운영 목록(source_jobs)만 받는다. 실패한 소스의 last_date는
+    기존 파일의 마지막 유효 날짜다(파일이 없으면 None).
+    """
     results = []
-    for name, fetch, columns, start in source_jobs():
+    for name, fetch, columns, start in (source_jobs() if jobs is None else jobs):
         path = Path(directory) / f"{name}.parquet"
         try:
             frame = update_parquet(path, fetch, start, end, columns)
             last = frame.dropna(subset=columns, how="all")["date"].max().date()
             results.append({"source": name, "status": "ok", "last_date": last.isoformat()})
         except Exception as exc:  # 수집 실패는 기록만 하고, 예측 가능 여부는 피처 단계가 판단한다
-            results.append({"source": name, "status": "failed", "error": f"{type(exc).__name__}: {exc}"})
-        print(f"  {name}: {results[-1]['status']}", flush=True)
+            old = pd.read_parquet(path) if path.exists() else None
+            results.append({"source": name, "status": "failed", "last_date": _last_valid_date(old, columns),
+                            "error": f"{type(exc).__name__}: {exc}"})
+        print(f"  {name}: {results[-1]['status']} (마지막 날짜 {results[-1]['last_date']})", flush=True)
     return results
 
 
-def load_sources(directory: Path = SOURCES_DIR) -> dict[str, pd.DataFrame]:
+def load_sources(directory: Path = SOURCES_DIR, jobs=None) -> dict[str, pd.DataFrame]:
+    """소스 파일을 읽는다. jobs를 넘기지 않으면 운영 목록(source_jobs)만 읽는다."""
     sources = {}
-    for name, *_ in source_jobs():
+    for name, *_ in (source_jobs() if jobs is None else jobs):
         path = Path(directory) / f"{name}.parquet"
         if not path.exists():
             raise FileNotFoundError(f"소스 파일이 없습니다: {path}")
