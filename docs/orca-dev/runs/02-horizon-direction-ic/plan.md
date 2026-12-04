@@ -237,7 +237,7 @@ data/sources/*.parquet ─ load_sources(운영 + 후보 소스)
 
 루프 1의 리뷰가 PASS(또는 한도에 따른 사용자 결정)이고 `direction_by_horizon.json`의 리허설 후보가 커밋된 뒤에 시작한다.
 
-- **Task 2-1 (Worker 2): 리허설 개봉과 종합.** 노트북 14 끝에 절 둘을 더한다. ① 리허설: 원자료를 2021-12-31 이하로 자른 사본으로 `build`하고, 기록 파일에 이 Run의 리허설 줄이 있으면 그 결과를 읽고(그 줄의 `error`가 비어 있지 않으면 "개봉이 오류로 끝나 결과가 없다"를 출력하고 다시 열지 않는다) 없으면 JSON의 후보로 `open_period("rehearsal", "02-horizon-direction-ic", …)`를 부른다. `score`는 `binary_verdict` 결과에 평가 행 수를 더한 dict다. 진짜 호출 전에 같은 `score` 함수를 탐색 구간의 평가 표에 적용해 오류가 없는지 본다(리허설 자료로 예행연습하지 않는다). 호출이 예외로 끝나면 다시 시도하지 않고 Orchestrator에게 보고한다. ② 종합: `ic_by_horizon.json`의 I1(소스별 "IC가 있다/없다" 포함)과 D2의 판정을 표 하나에 나란히 놓는다. 새 판정 문구는 만들지 않는다(계산 전에 등록한 판정은 I1과 D2뿐이다). 탐색 부분의 자료 범위 `assert`는 리허설 절 앞에 그대로 둔다. 채우는 완료 기준: 7, 8. 수정 가능한 파일: `notebooks/14_direction_by_horizon.ipynb`, `notebooks/results/direction_by_horizon.json`, `notebooks/period_openings.jsonl`.
+- **Task 2-1 (Worker 2): 리허설 개봉과 종합.** 노트북 14 끝에 절 둘을 더한다. ① 리허설: 원자료를 2021-12-31 이하로 자른 사본으로 `build`하고, 기록 파일에 이 Run의 리허설 줄이 있으면 그 결과를 읽고(그 줄의 `error`가 비어 있지 않으면 "개봉이 오류로 끝나 결과가 없다"를 출력하고 다시 열지 않는다) 없으면 JSON의 후보로 `open_period("rehearsal", "02-horizon-direction-ic", …)`를 부른다. `score`는 `binary_verdict` 결과에 평가 행 수를 더한 dict다. 진짜 호출 전에 같은 `score` 함수를 탐색 구간의 평가 표에 적용해 오류가 없는지 본다(리허설 자료로 예행연습하지 않는다). 호출이 예외로 끝나면 다시 시도하지 않고 Orchestrator에게 보고한다. ② 종합: `ic_by_horizon.json`의 I1(소스별 "IC가 있다/없다" 포함)과 D2의 판정을 표 하나에 나란히 놓는다. 새 판정 문구는 만들지 않는다(계산 전에 등록한 판정은 I1과 D2뿐이다). 탐색 부분의 자료 범위 `assert`는 리허설 절 앞에 그대로 둔다. 채우는 완료 기준: 7, 8. 수정 가능한 파일: `notebooks/14_direction_by_horizon.ipynb`, `notebooks/results/direction_by_horizon.json`, `notebooks/period_openings.jsonl`, `docs/images/14_*.png`(다시 실행해 바뀔 때만).
 - **Task 2-2 (Documenter, 커밋은 Orchestrator): 문서.** `docs/development_log.md`의 새 항목(37번부터: 가설 I1·I2·D1·D2의 판정과 수치, 시험한 수, 주기 결론, 리허설 결과, 누가 무엇을 찾았는지), `docs/architecture.md`의 연구 경로 절. 채우는 완료 기준: 11. Task 2-1 뒤에 한다.
 - **Orchestrator의 확인:** 완료 기준 9, 10.
 
@@ -276,3 +276,6 @@ data/sources/*.parquet ─ load_sources(운영 + 후보 소스)
   - 차단 1 (원인: Worker 판단, Task 1-1): IC 테스트가 `n < 2 * block`의 경계와 유효 재표본 0개를 가르지 못했다(구현은 맞았다). Task 1-5로 테스트를 더한다.
   - 차단 2 (원인: 지시서, Orchestrator): Task 1-3·1-4 지시서가 등록 셀 위에 노트북 제목 한 줄을 허용했는데 계획에는 그 예외가 없었다. 제목과 빈 줄을 빼면 본문은 계획과 글자 그대로이고 등록 뒤 바뀌지 않았다(리뷰 AI와 Orchestrator가 각각 대조). 이미 커밋된 등록 셀은 고치지 않는다(결과를 본 뒤 첫 셀을 건드리는 쪽이 더 나쁘다). 계획의 "계산 전 등록" 문장에 제목 한 줄을 허용한다고 적어 계획과 지시서를 맞췄다. 가설·후보·판정 규칙은 바뀌지 않았다.
   - 재확인 `reviews/1-code-2.md`는 PASS다(차단·사소 지적 없음). Task 1-5의 새 테스트가 두 변이를 각각 잡는 것을 리뷰 AI가 다시 확인했다.
+- **루프 2 코드 리뷰 (2026-12-05).** `reviews/2-code.md`(리뷰 AI gpt-6.2-sol, FAIL, 차단 3건). 세 건 모두 리뷰 AI가 찾았다. 실제 개봉 결과와 문서의 숫자에는 지적이 없다.
+  - 차단 1·2 (원인: Worker 판단, Task 2-1): 리허설 절이 실제로는 일어나지 않은 두 경로에서 멈춘다(탐색 후보 전원 판정 불가일 때 예행연습의 NaN 비교, 평가 행 0개일 때 `score`의 날짜 포맷). Task 2-3으로 고친다. 리허설은 이미 열렸으므로 기록과 결과는 바뀌지 않는다.
+  - 차단 3 (원인: 지시서, Orchestrator): Task 2-1 지시서의 수정 가능한 파일에 계획에 없는 `docs/images/14_*.png`를 더했다. 그림은 실제로 바뀌지 않았다. 계획의 목록에 같은 항목을 적어 맞췄다. 루프 1의 차단 2와 같은 종류의 실수다(지시서를 쓰면서 계획에 없는 허용을 더함).
