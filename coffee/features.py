@@ -68,6 +68,8 @@ EXTRA_GROUPS = {
 EXTRA_FEATURES = [name for group in EXTRA_GROUPS.values() for name in group]
 # 통합 분포 모델(노트북 07)의 희소 신호. 기사가 없는 날과 수집 전 기간은 0(중립)이다.
 NEWS_FEATURES = ["news_score"]
+# 연구용 후보 소스 피처(Run 1). 예측에 쓸지는 Run 2에서 정한다.
+CANDIDATE_FEATURES = ["cot_net_oi", "cot_net_oi_chg_4w", "dollar_chg_20", "dollar_chg_60", "log_vix", "vix_chg_20"]
 
 
 def trading_sessions(start, end) -> pd.DatetimeIndex:
@@ -99,6 +101,29 @@ def asof(values: pd.DataFrame, sessions: pd.DatetimeIndex, max_age: pd.Timedelta
     return joined.set_index("date")
 
 
+RESEARCH_MIN_OBS = {5: 4, 20: 19, 60: 58}  # 연구 경로: 교체일·종가 없는 날의 결측을 건너뛰고 계산한다
+
+
+def _price_features(level: pd.Series, daily: pd.Series, min_obs: dict[int, int] | None = None) -> pd.DataFrame:
+    """가격 수준(결측 없이 이어진 값)과 일간 로그수익률에서 ret_*, vol_*, log_vol_*, ma_gap_60, vol_ratio_*를 만든다.
+
+    min_obs는 변동성 창(5·20·60거래일)마다 필요한 최소 관측 수다. None이면 창 길이와 같다(지금의 운영 동작).
+    """
+    log_price = np.log(level)
+    features = pd.DataFrame(index=level.index)
+    for days in (1, 5, 20, 60):
+        features[f"ret_{days}"] = log_price - log_price.shift(days)
+    for days in (5, 20, 60):
+        required = days if min_obs is None else min_obs[days]
+        features[f"vol_{days}"] = daily.rolling(days, min_periods=required).std()
+        features[f"log_vol_{days}"] = np.log(features[f"vol_{days}"])  # 변동성 모델(HAR)용
+    features["ma_gap_60"] = log_price - np.log(level.rolling(60, min_periods=60).mean())
+    # 단기 위험: 최근 변동성이 평소(60일)보다 얼마나 큰가
+    features["vol_ratio_5_60"] = features["vol_5"] / features["vol_60"]
+    features["vol_ratio_20_60"] = features["vol_20"] / features["vol_60"]
+    return features
+
+
 def price_features(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     """가격 피처.
 
@@ -108,19 +133,8 @@ def price_features(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataF
     """
     close = prices.set_index("date")["close"].reindex(sessions)
     known = close.ffill()
-    log_price = np.log(known)
-    daily = log_price.diff()
-    features = pd.DataFrame({"close": close}, index=sessions)
-    for days in (1, 5, 20, 60):
-        features[f"ret_{days}"] = log_price - log_price.shift(days)
-    for days in (5, 20, 60):
-        features[f"vol_{days}"] = daily.rolling(days, min_periods=days).std()
-        features[f"log_vol_{days}"] = np.log(features[f"vol_{days}"])  # 변동성 모델(HAR)용
-    features["ma_gap_60"] = log_price - np.log(known.rolling(60, min_periods=60).mean())
-    # 단기 위험: 최근 변동성이 평소(60일)보다 얼마나 큰가
-    features["vol_ratio_5_60"] = features["vol_5"] / features["vol_60"]
-    features["vol_ratio_20_60"] = features["vol_20"] / features["vol_60"]
-    return features
+    daily = np.log(known).diff()
+    return pd.DataFrame({"close": close}, index=sessions).join(_price_features(known, daily))
 
 
 def _quantile(ordered: list, p: float) -> float:
@@ -379,6 +393,41 @@ def cycle_features(sessions: pd.DatetimeIndex) -> pd.DataFrame:
         "month_cos": np.cos(2 * np.pi * sessions.month / 12),
         "biennial_sin": np.sin(2 * np.pi * months / 24),
         "biennial_cos": np.cos(2 * np.pi * months / 24),
+    }, index=sessions)
+
+
+def candidate_features(sources: dict, sessions: pd.DatetimeIndex) -> pd.DataFrame:
+    """후보 소스 피처.
+
+    - cot_net_oi: (noncomm_long − noncomm_short) / open_interest. 쓸 수 있는 날은 집계일 + 7일과
+      설정의 delayed 표가 정한 날 가운데 늦은 쪽이다. 쓸 수 있게 된 날부터 14일이 지난 값은 결측이다.
+    - cot_net_oi_chg_4w: cot_net_oi의 20거래일 변화.
+    - dollar_chg_20, dollar_chg_60: 달러 인덱스 종가의 로그 변화. 관측 다음 날부터 쓴다(페소 환율과 같은 규칙).
+    - log_vix, vix_chg_20: VIX의 로그와 그 20거래일 변화. 공개일 다음 날부터 쓴다(기존 거시 지표와 같은 규칙).
+    """
+    cot_spec = SETTINGS["candidates"]["cot"]
+    raw_cot = sources["candidate_cot"].dropna(subset=["noncomm_long", "noncomm_short", "open_interest"])
+    raw_cot = raw_cot[raw_cot["open_interest"] > 0]
+    available = raw_cot["date"] + pd.Timedelta(days=cot_spec["availability_lag_days"])
+    for delay in cot_spec["delayed"]:
+        in_range = raw_cot["date"].between(pd.Timestamp(delay["from"]), pd.Timestamp(delay["to"]))
+        available = available.where(~in_range, available.clip(lower=pd.Timestamp(delay["available"])))
+    cot_values = pd.DataFrame({
+        "observed_at": raw_cot["date"],
+        "available_at": available,
+        "value": (raw_cot["noncomm_long"] - raw_cot["noncomm_short"]) / raw_cot["open_interest"],
+    })
+    cot = asof(cot_values, sessions, MAX_AGE["daily"])["value"]
+    dollar = _series(sources, "candidate_dollar", sessions, 1, "daily", column="close", release=None)
+    vix = _series(sources, "candidate_vix", sessions, 1, "daily")
+    log_vix = np.log(vix)
+    return pd.DataFrame({
+        "cot_net_oi": cot,
+        "cot_net_oi_chg_4w": cot.diff(20),
+        "dollar_chg_20": np.log(dollar).diff(20),
+        "dollar_chg_60": np.log(dollar).diff(60),
+        "log_vix": log_vix,
+        "vix_chg_20": log_vix.diff(20),
     }, index=sessions)
 
 

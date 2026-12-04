@@ -30,6 +30,18 @@ def make_sources(start="2014-07-01", end="2016-12-31", seed=0) -> dict:
         sources[f"weather_{region['id']}"] = pd.DataFrame({
             "date": weather_days, "PRECTOTCORR": rng.gamma(1.0, 3.0, n), "T2M": 20 + rng.normal(0, 2, n),
             "T2M_MIN": 10 + rng.normal(0, 3, n), "T2M_MAX": 28 + rng.normal(0, 3, n)})
+    # 후보 소스. 기존 소스의 값이 바뀌지 않게 난수는 기존 호출이 모두 끝난 뒤에 뽑는다.
+    dollar = 95 * np.exp(np.cumsum(rng.normal(0, 0.005, len(sessions))))
+    sources["candidate_dollar"] = pd.DataFrame({"date": sessions, "open": dollar, "high": dollar * 1.005,
+                                                "low": dollar * 0.995, "close": dollar, "volume": 0})
+    sources["candidate_vix"] = pd.DataFrame({"date": days, "release_date": days + pd.Timedelta(days=1),
+                                             "value": 15 * np.exp(np.cumsum(rng.normal(0, 0.05, len(days))))})
+    tuesdays = pd.date_range(start, end, freq="W-TUE")  # COT 집계일
+    n = len(tuesdays)
+    sources["candidate_cot"] = pd.DataFrame({
+        "date": tuesdays, "noncomm_long": rng.uniform(20_000, 80_000, n), "noncomm_short": rng.uniform(20_000, 80_000, n),
+        "comm_long": rng.uniform(50_000, 120_000, n), "comm_short": rng.uniform(50_000, 120_000, n),
+        "open_interest": rng.uniform(150_000, 250_000, n)})
     return sources
 
 

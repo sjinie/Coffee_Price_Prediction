@@ -1,0 +1,230 @@
+"""탐색·리허설·봉인 구간의 분할, 개봉 기록, 고정 설정 walk-forward, 2분류 판정."""
+import copy
+from datetime import datetime, timezone
+import fcntl
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import roc_auc_score
+
+from .config import ROOT, TRAIN_START
+from .evaluate import _block_samples
+
+PERIODS = {"explore": (2012, 2019), "rehearsal": (2020, 2021), "sealed": (2022, 2026)}
+OPENINGS = ROOT / "notebooks" / "period_openings.jsonl"  # 개봉 기록(JSON Lines). 처음 열 때 생긴다.
+N_RESAMPLE = 1000  # 블록 bootstrap 횟수이자 무작위 기준선의 시행 횟수. 인자로 바꿀 수 없다.
+SEED = 42
+
+
+def _period_folds(period: str, data: pd.DataFrame, features: list[str], target: str,
+                  target_date: str) -> list[tuple[int, np.ndarray, np.ndarray]]:
+    """지정한 구간의 연도별 (평가 연도, 학습 행 번호, 평가 행 번호) 목록.
+
+    - 학습 행: 기준일이 TRAIN_START 이후이고 목표일이 평가 전년 말 이하.
+    - 평가 행: 기준일이 평가 연도이고 목표일이 그 구간 마지막 해 말 이하.
+    - 두 쪽 모두 features와 target에 결측이 없는 행만 쓴다.
+    """
+    first_year, last_year = PERIODS[period]
+    origin = data.index
+    tdate = pd.to_datetime(data[target_date])
+    valid = data[features].notna().all(axis=1) & data[target].notna()
+    period_end = pd.Timestamp(f"{last_year}-12-31")
+
+    folds = []
+    for year in range(first_year, last_year + 1):
+        train_end = pd.Timestamp(f"{year - 1}-12-31")
+        train_mask = valid & (origin >= TRAIN_START) & (origin <= train_end) & (tdate <= train_end)
+        test_mask = valid & (origin.year == year) & (tdate <= period_end)
+        train = np.flatnonzero(train_mask.to_numpy())
+        test = np.flatnonzero(test_mask.to_numpy())
+        if len(train) and len(test):
+            folds.append((year, train, test))
+    return folds
+
+
+def explore_folds(data, features: list[str], target: str,
+                  target_date: str) -> list[tuple[int, np.ndarray, np.ndarray]]:
+    """탐색 구간의 (평가 연도, 학습 행 번호, 평가 행 번호) 목록. 구간을 고르는 인자가 없다."""
+    return _period_folds("explore", data, features, target, target_date)
+
+
+def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.DataFrame:
+    """fold마다 model_class(**config)로 새 모델을 만들어 학습 행으로 fit하고 평가 행을 예측한다.
+
+    모델을 만드는 것은 이 함수이고 config는 모든 fold에 같은 값이 넘어간다(fold마다 깊은 복사본).
+    모델은 기존 모델들과 같은 fit(data, rows, y) / predict(data, rows)를 가진다.
+    돌려주는 표(평가 행마다 한 줄, 인덱스는 기준일): y(타깃의 실제 값), pred(예측),
+    year(평가 연도), train_up_rate(그 fold 학습 행에서 타깃이 0보다 큰 비율).
+    """
+    y = data[target].to_numpy()
+    parts = []
+    for year, train, test in folds:
+        model = model_class(**copy.deepcopy(config))
+        model.fit(data, train, y[train])
+        pred = np.asarray(model.predict(data, test), dtype=float)
+        train_up_rate = float(np.mean(y[train] > 0))
+        parts.append(pd.DataFrame(
+            {"y": y[test], "pred": pred, "year": year, "train_up_rate": train_up_rate},
+            index=data.index[test],
+        ))
+    if not parts:
+        return pd.DataFrame(columns=["y", "pred", "year", "train_up_rate"], index=data.index[:0])
+    return pd.concat(parts)
+
+
+def _json_default(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"JSON으로 직렬화할 수 없는 값이다: {type(value).__name__}")
+
+
+def _read_openings(handle) -> list[dict]:
+    handle.seek(0)
+    return [json.loads(line) for line in handle.read().splitlines() if line.strip()]
+
+
+def _write_opening(handle, entry: dict) -> None:
+    line = json.dumps(entry, ensure_ascii=False, default=_json_default) + "\n"
+    handle.seek(0, 2)
+    handle.write(line)
+    handle.flush()
+
+
+def open_period(period: str, run: str, candidate: str, reason: str, data, features, target, target_date,
+                model_class, config: dict, score, log_path=OPENINGS) -> dict:
+    """리허설·봉인 구간을 연다.
+
+    period는 "rehearsal" 또는 "sealed"만 받는다. 기록 파일을 열고 배타 잠금을 건 상태에서
+    기존 기록을 확인한 뒤 walk_forward와 score(평가 표)를 실행하고 결과를 한 줄 덧붙인다.
+    실행 중 예외가 나도 기록을 남긴 뒤 예외를 그대로 올린다.
+    """
+    if period not in ("rehearsal", "sealed"):
+        raise ValueError(f"열 수 없는 구간이다: {period!r}")
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise ValueError("candidate는 비어 있을 수 없다")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("reason은 비어 있을 수 없다")
+
+    path = Path(log_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            entries = _read_openings(handle)
+            if period == "sealed" and any(entry.get("period") == "sealed" for entry in entries):
+                raise RuntimeError("봉인 구간은 이미 열렸다")
+            if period == "rehearsal" and any(entry.get("period") == "rehearsal" and entry.get("run") == run
+                                             for entry in entries):
+                raise RuntimeError(f"{run}에서 리허설 구간은 이미 열렸다")
+
+            config_snapshot = copy.deepcopy(config)
+            entry = {
+                "opened_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "period": period,
+                "run": run,
+                "candidate": candidate,
+                "reason": reason,
+                "model": getattr(model_class, "__name__", str(model_class)),
+                "config": config_snapshot,
+                "result": None,
+                "error": None,
+            }
+            json.dumps(entry, ensure_ascii=False, default=_json_default)
+            try:
+                folds = _period_folds(period, data, features, target, target_date)
+                table = walk_forward(data, folds, model_class, config_snapshot, target)
+                result = score(table)
+                entry["result"] = result
+                _write_opening(handle, entry)
+            except BaseException as exc:
+                entry["result"] = None
+                entry["error"] = type(exc).__name__
+                _write_opening(handle, entry)
+                raise
+
+            return result
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _macro_f1(up: np.ndarray, pred: np.ndarray) -> np.ndarray:
+    """마지막 축을 기준으로 상승·하락 두 클래스 F1의 평균을 계산한다."""
+    scores = []
+    for actual, predicted in ((up, pred), (~up, ~pred)):
+        tp = (actual & predicted).sum(axis=-1)
+        denom = actual.sum(axis=-1) + predicted.sum(axis=-1)
+        scores.append(np.where(denom > 0, 2 * tp / np.maximum(denom, 1), 0.0))
+    return (scores[0] + scores[1]) / 2
+
+
+def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
+    """2분류 판정.
+
+    up: 실제 상승 여부(0/1), prob_up: 상승 확률, base_rate: 행마다 그 fold 학습 구간의 상승 비율.
+    block은 블록 bootstrap의 블록 길이(예측 주기 h)다.
+    """
+    up_bool = np.asarray(up, dtype=bool)
+    up_float = up_bool.astype(float)
+    prob = np.asarray(prob_up, dtype=float)
+    if not np.all((prob >= 0.0) & (prob <= 1.0)):
+        raise ValueError("prob_up은 [0, 1] 범위여야 한다")
+    base = np.broadcast_to(np.asarray(base_rate, dtype=float), prob.shape)
+    n = len(up_bool)
+    pred = prob >= 0.5
+
+    has_two_classes = bool(up_bool.any() and not up_bool.all())
+    if has_two_classes:
+        auc = float(roc_auc_score(up_bool, prob))
+        boot_aucs = []
+        for idx in _block_samples(n, block, N_RESAMPLE, SEED):
+            sample_up = up_bool[idx]
+            if sample_up.any() and not sample_up.all():
+                boot_aucs.append(roc_auc_score(sample_up, prob[idx]))
+        auc_valid = float(len(boot_aucs) / N_RESAMPLE)
+        undetermined = auc_valid < 0.5
+        if undetermined:
+            auc_q05 = float("nan")
+            pass_auc = False
+        else:
+            auc_q05 = float(np.percentile(boot_aucs, 5))
+            pass_auc = bool(auc_q05 > 0.5)
+    else:
+        auc = float("nan")
+        auc_valid = 0.0
+        auc_q05 = float("nan")
+        undetermined = True
+        pass_auc = False
+
+    f1_macro = float(_macro_f1(up_bool, pred))
+    f1_always_up = float(_macro_f1(up_bool, np.ones(n, dtype=bool)))
+    f1_always_down = float(_macro_f1(up_bool, np.zeros(n, dtype=bool)))
+    rng = np.random.default_rng(SEED)
+    random_pred = rng.random((N_RESAMPLE, n)) < base
+    f1_random = float(_macro_f1(up_bool, random_pred).mean())
+    pass_f1 = bool(f1_macro > max(f1_always_up, f1_always_down, f1_random))
+
+    brier = float(np.mean((prob - up_float) ** 2))
+    base_brier = float(np.mean((base - up_float) ** 2))
+    pass_brier = bool(brier < base_brier)
+
+    passed = bool((not undetermined) and pass_auc and pass_f1 and pass_brier)
+    return {
+        "auc": auc,
+        "auc_q05": auc_q05,
+        "auc_valid": auc_valid,
+        "f1_macro": f1_macro,
+        "f1_always_up": f1_always_up,
+        "f1_always_down": f1_always_down,
+        "f1_random": f1_random,
+        "brier": brier,
+        "base_brier": base_brier,
+        "pass_auc": pass_auc,
+        "pass_f1": pass_f1,
+        "pass_brier": pass_brier,
+        "undetermined": undetermined,
+        "passed": passed,
+    }
