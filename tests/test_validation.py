@@ -567,6 +567,31 @@ def test_information_coefficient_has_no_interval_when_rows_are_fewer_than_two_bl
     assert result["n"] == 30 and result["valid"] == 0.0 and not result["significant"]
 
 
+def test_information_coefficient_gives_interval_from_exactly_two_blocks():
+    """block=20이면 39행은 구간이 없고(n < block으로 바꾸면 잡힌다), 정확히 40행부터 구간이 나온다."""
+    from coffee.validation import information_coefficient
+
+    rng = np.random.default_rng(5)
+    feature, target = rng.normal(size=40), rng.normal(size=40)
+    short = information_coefficient(feature[:39], target[:39], block=20)
+    assert np.isfinite(short["ic"]) and np.isnan(short["low"]) and np.isnan(short["high"])
+    assert short["valid"] == 0.0 and not short["significant"]
+    full = information_coefficient(feature, target, block=20)
+    assert np.isfinite(full["low"]) and np.isfinite(full["high"])
+
+
+def test_information_coefficient_has_no_interval_when_no_resample_is_valid(monkeypatch):
+    from coffee import validation
+
+    # 모든 재표본이 상수인 자연스러운 입력은 만들 수 없어, 계약이 정한 _block_samples를 같은 행만 담은 재표본으로 바꾼다.
+    monkeypatch.setattr(validation, "_block_samples",
+                        lambda n, block, size, seed: [np.zeros(n, dtype=int)] * size)
+    result = validation.information_coefficient(np.arange(39.0), np.arange(39.0), block=10)
+    assert result["ic"] == pytest.approx(1.0)
+    assert np.isnan(result["low"]) and np.isnan(result["high"])
+    assert result["valid"] == 0.0 and not result["significant"]
+
+
 def test_information_coefficient_skips_constant_resamples():
     """피처에 0이 아닌 값이 하나뿐이면 그 행을 뽑지 않은 재표본은 상수다. 그 표본을 빼고 구간을 낸다."""
     from coffee.validation import information_coefficient
