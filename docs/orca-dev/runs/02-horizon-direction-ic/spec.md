@@ -52,7 +52,7 @@
 6. 노트북 13과 14의 탐색 부분은 2019-12-31 이하로 자른 원자료로 만든 데이터셋만 쓴다. 노트북마다 입력 관측일의 최댓값과 통계·평가에 쓴 행의 기준일·목표일 최댓값이 출력돼 있고 모두 2019-12-31 이하다. (확인: 노트북의 자료 범위 출력과 `assert`)
 7. 리허설 구간을 `coffee.validation.open_period`로 한 번 열었다. `notebooks/period_openings.jsonl`에 `period`가 `rehearsal`이고 `run`이 `02-horizon-direction-ic`인 줄이 정확히 하나 있고, `sealed`인 줄은 없다. 연 후보는 노트북 14가 탐색 결과에서 규칙대로 출력한 후보와 같다. 리허설의 입력은 2021-12-31 이하로 자른 원자료다. (확인: 기록 파일, 노트북 14의 출력)
 8. 노트북 13과 14는 처음부터 끝까지 오류 없이 다시 실행된다. 다시 실행해도 리허설을 또 열지 않고 기록 파일의 줄 수가 그대로다. (확인: nbconvert 실행 전후의 `wc -l notebooks/period_openings.jsonl`)
-9. 운영 경로의 코드가 바뀌지 않았다. `git diff --stat main -- frontend model_artifacts configs coffee/pipeline.py coffee/api.py coffee/db.py coffee/models.py coffee/features.py coffee/evaluate.py coffee/portfolio.py coffee/sources.py coffee/news.py coffee/jev.py`의 출력이 비어 있고, 운영 경로(`pipeline.py`, `api.py`, `portfolio.py`)는 이 Run이 고친 `coffee.dataset`과 `coffee.validation`을 import하지 않는다. (확인: diff, `grep -n "dataset\|validation" coffee/pipeline.py coffee/api.py coffee/portfolio.py`에 import 줄이 없음)
+9. 운영 경로의 코드가 바뀌지 않았다. `git diff --stat main -- frontend model_artifacts configs coffee/pipeline.py coffee/api.py coffee/db.py coffee/models.py coffee/features.py coffee/evaluate.py coffee/portfolio.py coffee/sources.py coffee/news.py coffee/jev.py`의 출력이 비어 있고, 운영 경로(`pipeline.py`, `api.py`, `portfolio.py`)는 이 Run이 고친 `coffee.dataset`과 `coffee.validation`을 import하지 않는다. (확인: diff, `grep -n "coffee\.dataset\|\.dataset \|coffee\.validation\|\.validation " coffee/pipeline.py coffee/api.py coffee/portfolio.py`의 빈 출력)
 10. `PY -m pytest`가 통과하고 테스트 수가 줄지 않았다(지금 179개 수집). `git diff --stat main -- notebooks/0*.ipynb notebooks/1[0-2]*.ipynb`의 출력이 비어 있다. (확인: 명령 출력)
 11. `docs/development_log.md`에 이 Run의 결과와 결정이 새 항목으로 있다. 가설마다 판정과 근거 수치, 시험한 후보 수, 리허설 결과가 있고, 결점이나 발견은 누가 찾았는지(사용자, Orchestrator, Worker, 리뷰 AI) 사실대로 적혀 있다. `docs/architecture.md`의 연구 경로 절에 IC 함수, `build`의 인자, 노트북 13·14가 적혀 있다. (확인: 두 파일의 내용)
 
@@ -77,8 +77,8 @@
 | 판정 | `binary_verdict` 그대로. 후보 수 기록 (사용자) |
 | 계산 전 등록 | 노트북 첫 셀에 적고 먼저 커밋 (사용자) |
 | 계획 리뷰 | Reviewer(Codex) 사용량이 없어 지금은 리뷰 없이 계획만 쓴다 (사용자). 구현 전에 받을지는 Q6 |
-| Q1 예측 주기 후보 | **추천(미확정):** 5, 10, 20, 40, 60, 120거래일. 1주에서 6개월까지이고 미개봉 원두의 보관 기간(1년) 안이다. 120일은 탐색 구간의 겹치지 않는 표본이 약 16개라 구간이 넓다는 점을 표에 적는다 |
-| Q2 방향 예측의 후보 | **추천(미확정):** 모델 2(`LogisticModel` C=0.1, `LightGBMClassifier` 기본값) × 피처 묶음 2(기본, 확장) × 주기 6 = 24개. 설정 탐색 없음 |
+| Q1 예측 주기 후보 | **추천(미확정):** 5, 10, 20, 40, 60, 120거래일. 1주에서 6개월까지이고 미개봉 원두의 보관 기간(1년) 안이다. 120일은 탐색 구간의 겹치지 않는 표본이 약 16개라 구간이 넓다는 점을 표에 적는다. 리허설 구간(2년)에서는 겹치지 않는 표본이 3개쯤이라 120일 후보가 리허설에 올라가면 판정의 힘이 거의 없다(리뷰 AI의 지적) |
+| Q2 방향 예측의 후보 | **추천(미확정):** 모델 2(`LogisticModel` C=0.1, `LightGBMClassifier` 기본값) × 피처 묶음 2(기본, 확장) × 주기 6 = 24개. 설정 탐색 없음. 알아 둘 전례: 이전 설계의 노트북 03(`return_direction_results.json`)에서 축소하지 않은 Logistic·LightGBM 분류 9개 조합이 모두 Brier에서 기본 비율에 졌다. 타깃과 가격 보정이 달라졌지만 이번에도 24개가 모두 Brier 조건에서 탈락할 수 있다(리뷰 AI의 지적) |
 | Q3 비정상 피처 | **추천(미확정):** "유지"와 "그대로 둠" 50개만 쓴다. "변환 제안" 19개 가운데 `log_vix`와 `enso`는 변화량 피처(`vix_chg_20`, `enso_chg_3m`)가 이미 있고, 나머지 기후 17개의 변환은 남은 일로 넘긴다. "제외 제안" 6개는 뺀다 |
 | Q4 통과한 후보가 없을 때의 리허설 | **추천(미확정):** 그래도 한 번 연다. AUC 5% 분위가 가장 큰 후보를 "통과하지 못한 최선 후보"라고 사유에 적어 연다. 탐색의 부정 결과가 리허설에서도 같은지 확인하는 용도다 |
 | Q5 데이터 준비 | **추천(미확정):** 원래 저장소의 `data/sources`를 복사한다. `.env`는 복사하지 않는다(새로 수집하지 않으므로 필요 없다) |
