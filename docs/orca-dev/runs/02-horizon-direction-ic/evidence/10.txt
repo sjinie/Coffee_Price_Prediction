@@ -1,0 +1,7 @@
+$ PY -m pytest -q | tail -1
+180 passed, 17 skipped in 72.43s (0:01:12)
+$ PY -m pytest --collect-only -q | tail -1
+197 tests collected in 1.76s
+$ git diff --stat main -- notebooks/0*.ipynb notebooks/1[0-2]*.ipynb
+(출력 없음)
+HEAD: 0bd0a0a
