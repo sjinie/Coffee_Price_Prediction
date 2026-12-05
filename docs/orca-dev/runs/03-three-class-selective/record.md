@@ -1,13 +1,13 @@
 # Run 기록: 03-three-class-selective
 
-- 날짜: 2026-12-05 –
+- 날짜: 2026-12-05
 - 브랜치: Run-3
-- PR: (아직 없음)
+- PR: https://github.com/sjinie/Coffee_Price_Prediction/pull/22
 - 수준: Hard (사용자 지시로 줄인 절차는 `spec.md`의 "사용자 지시로 줄인 것")
 - 이어지는 이전 Run: docs/orca-dev/runs/02-horizon-direction-ic/record.md
 - 목표: 3분류 타깃(상승 / 보합 / 하락)과 선택적 예측의 판정을 계산 전에 정하고, 탐색 구간에서 후보 12개를 판정하고, 리허설을 한 번 연다.
-- 결과: 진행 중 (PR을 만든 뒤 "완료"로 바꾼다)
-- 마지막으로 끝난 단계: 5. 검토 (루프 2 코드 리뷰 PASS, Run 전체 검토에서 막는 문제 없음)
+- 결과: 완료
+- 마지막으로 끝난 단계: 6. 마무리 (PR을 만들었다. PR 리뷰와 병합은 Run 밖에서 사용자가 한다)
 
 ## 한 일
 
