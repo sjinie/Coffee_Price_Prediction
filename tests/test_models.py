@@ -6,7 +6,10 @@ from coffee.evaluate import usable_rows
 from coffee.features import ALL_FEATURES, FEATURE_GROUPS, build_dataset
 from coffee.models import (HAR_FEATURES, DistributionModel, DLinearModel, LightGBMClassifier, LightGBMModel,
                            LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability, ShrunkReturn,
-                           _moving_average, buy_signal, load_bundle, price_range, return_model, save_bundle)
+                           ThreeClassModel, TrendOnlyModel, _moving_average, buy_signal, load_bundle, price_range,
+                           return_model, save_bundle)
+from coffee.targets import three_class
+from coffee.validation import walk_forward
 
 
 @pytest.fixture
@@ -154,3 +157,51 @@ def test_distribution_model_starts_from_current_price_survives_bad_inputs_and_re
     model.calibrate(2 * model.residuals(data, test, y[test]))  # 표본 밖 잔차가 두 배 넓으면
     assert np.isclose(np.median(model.shape_), 0)
     assert np.all(np.diff(model.quantiles(data, test)[:, [0, 2]]) > np.diff(narrow[:, [0, 2]]))  # 범위도 넓어진다
+
+
+def make_z_data(seed=0, n=600):
+    """피처 둘과 z_4(첫 피처를 따르는 값)로 된 합성 표."""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=(n, 2))
+    z = 2 * x[:, 0] + rng.normal(size=n)
+    return pd.DataFrame({"x1": x[:, 0], "x2": x[:, 1], "z_4": z}, index=pd.bdate_range("2010-01-01", periods=n))
+
+
+@pytest.mark.parametrize("base, params", [("LogisticModel", None), ("LightGBMClassifier", {"n_estimators": 20})])
+def test_three_class_model_gives_nonnegative_probabilities_summing_to_one(base, params):
+    data = make_z_data()
+    train, test = np.arange(400), np.arange(400, 600)
+    z = data["z_4"].to_numpy()
+    out = ThreeClassModel(["x1", "x2"], 4, base, params).fit(data, train, z[train]).predict(data, test)
+    assert list(out.columns) == ["p_down", "p_flat", "p_up", "base_down", "base_flat", "base_up"]
+    probs = out[["p_down", "p_flat", "p_up"]].to_numpy()
+    assert len(out) == len(test) and (probs >= 0).all()
+    np.testing.assert_allclose(probs.sum(axis=1), 1)
+    label = three_class(z[train], 4)
+    rates = [np.mean(label == -1), np.mean(label == 0), np.mean(label == 1)]
+    np.testing.assert_allclose(out[["base_down", "base_flat", "base_up"]].to_numpy(), np.tile(rates, (len(test), 1)))
+
+
+def test_trend_only_model_ignores_flat_training_rows():
+    data = make_z_data()
+    train, test = np.arange(400), np.arange(400, 600)
+    z = data["z_4"].to_numpy()
+    flat = train[three_class(z[train], 4) == 0]
+    changed = data.copy()
+    changed.iloc[flat, :2] = np.random.default_rng(1).normal(5, 3, (len(flat), 2))
+    pred = TrendOnlyModel(["x1", "x2"], 4, "LogisticModel").fit(data, train, z[train]).predict(data, test)
+    again = TrendOnlyModel(["x1", "x2"], 4, "LogisticModel").fit(changed, train, z[train]).predict(changed, test)
+    assert len(flat) > 0 and pred.shape == (len(test),) and ((pred >= 0) & (pred <= 1)).all()
+    np.testing.assert_allclose(pred, again)
+
+
+def test_both_models_run_through_walk_forward():
+    data = make_z_data()
+    folds = [(2011, np.arange(300), np.arange(300, 450)), (2012, np.arange(450), np.arange(450, 600))]
+    config = {"features": ["x1", "x2"], "horizon": 4, "base": "LogisticModel"}
+    three = walk_forward(data, folds, ThreeClassModel, config, "z_4")
+    assert {"p_down", "p_flat", "p_up", "base_down", "base_flat", "base_up", "y", "year",
+            "train_up_rate"} <= set(three.columns)
+    assert len(three) == 300
+    trend = walk_forward(data, folds, TrendOnlyModel, config, "z_4")
+    assert "pred" in trend.columns and len(trend) == 300
