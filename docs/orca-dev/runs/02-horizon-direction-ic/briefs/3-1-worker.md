@@ -138,8 +138,8 @@ Task를 얇은 조각으로 나눠, 조각마다 구현 → 실행 → 확인 �
 - **Task 종류:** 구현하는 Task (PR #21의 독립 리뷰가 남긴 지적을 고친다)
 - **목표:** `notebooks/14_direction_by_horizon.ipynb`의 탐색 부분이, 후보 하나의 탐색 fold가 비어도 멈추지 않고 그 후보를 "판정 불가"로 기록한 뒤 나머지 후보의 판정, D1·D2, 후보 선택까지 끝낸다. 24개가 모두 판정 불가인 경우에도 끝까지 가서 등록한 순서의 후보(5거래일·`LogisticModel`·기본 묶음, "판정 불가인 후보 가운데 순서로 고른 후보")를 고른다. 두 경우를 탐색 루프부터 후보 선택까지 합성 입력으로 검증하는 셀이 있다. 실제 자료의 결과는 바뀌지 않는다.
 - **맡은 완료 기준:**
-  - 5. 노트북 14의 결과에 후보 24개 각각의 `binary_verdict` 결과와 평가 행 수가 표로 있다. 판정은 `coffee.validation.binary_verdict`를 그대로 부른 결과다. (…) 가설 D1·D2의 판정, 예측 주기 결론, 리허설에 올릴 후보가 계산 결과에서 출력되고 `notebooks/results/direction_by_horizon.json`에 있다.
-  - 8. 노트북 13과 14는 처음부터 끝까지 오류 없이 다시 실행된다. 다시 실행해도 리허설을 또 열지 않고 기록 파일의 줄 수가 그대로다.
+  - 5. 노트북 14의 결과에 후보 24개 각각의 `binary_verdict` 결과(AUC, AUC 5% 분위, macro-F1과 세 기준선, Brier와 기준선, 통과 여부)와 평가 행 수가 표로 있다. 판정은 `coffee.validation.binary_verdict`를 그대로 부른 결과다. 시험한 후보의 수(24)와 통과한 수가 적혀 있다. 가설 D1·D2의 판정, 예측 주기 결론, 리허설에 올릴 후보가 계산 결과에서 출력되고 `notebooks/results/direction_by_horizon.json`에 있다. (확인: 노트북 실행 결과, JSON, `grep binary_verdict`)
+  - 8. 노트북 13과 14는 처음부터 끝까지 오류 없이 다시 실행된다. 다시 실행해도 리허설을 또 열지 않고 기록 파일의 줄 수가 그대로다. (확인: nbconvert 실행 전후의 `wc -l notebooks/period_openings.jsonl`)
 - **수락 기준:**
   - [ ] 빈 fold의 날짜 집계: `use`(fold의 기준일·목표일 최댓값 기록)가 fold가 없을 때 예외 없이 아무것도 기록하지 않는다.
   - [ ] 빈 평가 표의 후보: `walk_forward`가 돌려준 빈 표를 `binary_verdict`에 그대로 넘겨 `undetermined=True`, `passed=False`인 줄로 판정 표에 남긴다(평가 행 수 0). 판정 표는 여전히 24줄이다.
