@@ -4,7 +4,7 @@ import pandas as pd
 
 from coffee.config import HORIZONS
 from coffee.features import trading_sessions
-from coffee.targets import SIGMA_MIN, SIGMA_SPAN, base_targets, realized_sigma
+from coffee.targets import SIGMA_MIN, SIGMA_SPAN, base_targets, realized_sigma, three_class
 
 
 def _make_adjusted(close: pd.Series, roll_days=()) -> pd.DataFrame:
@@ -235,3 +235,15 @@ def test_y_targets_use_adjusted_log_price_and_require_actual_closes():
     miss_pos = sessions.get_loc(missing_day)
     assert np.isnan(out["y_5"].iloc[miss_pos]) and np.isnan(out["z_5"].iloc[miss_pos])
     assert np.isnan(out["y_5"].iloc[miss_pos - 5]) and np.isnan(out["z_5"].iloc[miss_pos - 5])
+
+
+def test_three_class_splits_at_half_sqrt_horizon_with_edges_flat():
+    edge = 0.5 * np.sqrt(4)
+    z = np.array([edge + 1e-9, edge, 0.0, -edge, -edge - 1e-9, 3.0, -3.0])
+    np.testing.assert_array_equal(three_class(z, 4), [1, 0, 0, 0, -1, 1, -1])
+
+
+def test_three_class_keeps_nan():
+    label = three_class(pd.Series([np.nan, 2.0, np.nan]), 1)
+    assert label.dtype == float
+    assert np.isnan(label[0]) and label[1] == 1 and np.isnan(label[2])

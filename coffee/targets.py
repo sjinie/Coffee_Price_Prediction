@@ -11,6 +11,7 @@ from coffee.features import trading_sessions
 
 SIGMA_SPAN = 20   # EWMA span(거래일)
 SIGMA_MIN = 20    # σ_t를 내는 데 필요한 최소 관측 수
+FLAT_K = 0.5      # 보합 경계: |z_h| ≤ FLAT_K·√h
 
 
 def realized_sigma(ret: pd.Series) -> pd.Series:
@@ -62,3 +63,10 @@ def base_targets(adjusted: pd.DataFrame, close: pd.Series, horizons=HORIZONS) ->
     out["m_1"] = m_1
     out["target_date_m"] = target_date_m
     return out
+
+
+def three_class(z, horizon: int) -> np.ndarray:
+    """z_h의 3분류 라벨. 1(상승: z > 0.5·√h), −1(하락: z < −0.5·√h), 0(보합: 그 사이, 경계값 포함). NaN은 NaN."""
+    z = np.asarray(z, dtype=float)
+    edge = FLAT_K * np.sqrt(horizon)
+    return np.where(np.isnan(z), np.nan, np.where(z > edge, 1.0, np.where(z < -edge, -1.0, 0.0)))
