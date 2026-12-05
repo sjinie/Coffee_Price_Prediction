@@ -1,0 +1,51 @@
+# Run 전체의 영향 범위 (Coordinator, 17c9f47)
+
+## coffee.models를 import하는 곳
+coffee/pipeline.py:24:from .models import buy_signal, load_bundle
+
+## api.py, db.py의 import (pandas·torch 없이 동작해야 하는 이미지)
+coffee/api.py:5:import os
+coffee/api.py:6:from datetime import date, timedelta
+coffee/api.py:8:from fastapi import FastAPI, HTTPException, Query
+coffee/api.py:9:from fastapi.middleware.cors import CORSMiddleware
+coffee/api.py:10:from fastapi.responses import JSONResponse
+coffee/api.py:12:from . import db
+coffee/db.py:5:import os
+coffee/db.py:6:from datetime import date
+coffee/db.py:7:from pathlib import Path
+coffee/db.py:9:import psycopg
+coffee/db.py:10:from psycopg.rows import dict_row
+coffee/db.py:11:from psycopg.types.json import Jsonb
+
+## main 대비 coffee/에서 지워지거나 바뀐 줄
+-        pred = np.asarray(model.predict(data, test), dtype=float)
+-            {"y": y[test], "pred": pred, "year": year, "train_up_rate": train_up_rate},
+
+## 기존 모듈 import 확인
+import ok
+
+## 완료 기준 10의 diff (빈 출력이어야 한다)
+(끝)
+
+## data, .env가 git에 없다
+(끝)
+
+## 커밋 순서 (노트북 15)
+79db3de 2026-12-05 18:52:19 +0900 노트북 15에서 리허설 구간을 이 Run의 이름으로 한 번 열고 결과를 저장한다
+63693a9 2026-12-05 18:47:33 +0900 노트북 15에 리허설 자료·채점·기록 읽기 함수와 개봉 전 합성 확인을 더한다
+ec1da7b 2026-12-05 18:33:20 +0900 fix(notebooks): 노트북 15의 후보 표와 연도별 표가 열을 생략하지 않게 한다
+14fb5f2 2026-12-05 18:24:04 +0900 feat(notebooks): 노트북 15에서 후보 12개를 탐색 구간에서 판정하고 가설과 리허설 후보를 낸다
+d7edf0d 2026-12-05 18:16:13 +0900 docs(notebooks): 노트북 15 계산 전 등록
+
+## 개봉 기록
+1	0	notebooks/period_openings.jsonl
+02-horizon-direction-ic rehearsal 2026-12-04T17:17:35+00:00 LightGBMClassifier · 기본 묶음 · 5거래일 error= None
+03-three-class-selective rehearsal 2026-12-05T09:49:09+00:00 LightGBMClassifier · 큰 추세만 학습 · 5거래일 error= None
+
+## 전체 테스트 (17c9f47 + 문서 수정, 코드는 d84c3bb와 같다)
+........................................................................ [ 91%]
+....................                                                     [100%]
+219 passed, 17 skipped in 76.45s (0:01:16)
+
+## d84c3bb 뒤로 바뀐 파일 (문서뿐이어야 한다)
+(끝)
