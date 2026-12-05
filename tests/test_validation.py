@@ -488,3 +488,134 @@ def test_binary_verdict_drops_single_class_bootstrap_samples(monkeypatch, single
         assert np.isnan(result["auc_q05"]) and not result["pass_auc"] and not result["passed"]
     else:  # 남은 표본은 모두 원래 자료라 5% 분위가 원래 AUC와 같다
         assert np.isclose(result["auc_q05"], roc_auc_score(up, prob)) and result["passed"]
+
+
+# ---------- information_coefficient ----------
+# 아직 없는 함수라 테스트 함수 안에서 가져온다. 그래야 이 파일의 다른 테스트 수집이 깨지지 않는다.
+
+IC_KEYS = {"ic", "low", "high", "n", "valid", "significant"}
+
+
+def test_information_coefficient_is_positive_and_significant_for_same_order():
+    from coffee.validation import information_coefficient
+
+    rng = np.random.default_rng(0)
+    feature = np.arange(500, dtype=float)
+    target = feature + rng.normal(0, 50, 500)
+    result = information_coefficient(feature, target, block=20)
+    assert set(result) == IC_KEYS
+    assert np.isclose(result["ic"], pd.Series(feature).corr(pd.Series(target), method="spearman"))
+    assert result["ic"] > 0 and result["low"] > 0
+    assert result["low"] <= result["ic"] <= result["high"]
+    assert result["significant"] and result["n"] == 500 and result["valid"] == 1.0
+
+
+def test_information_coefficient_interval_contains_zero_for_unrelated_data():
+    from coffee.validation import information_coefficient
+
+    rng = np.random.default_rng(7)
+    result = information_coefficient(rng.normal(size=800), rng.normal(size=800), block=20)
+    assert result["low"] <= 0 <= result["high"]
+    assert not result["significant"]
+
+
+def test_information_coefficient_drops_rows_with_missing_feature_or_target():
+    from coffee.validation import information_coefficient
+
+    rng = np.random.default_rng(1)
+    feature, target = rng.normal(size=300), rng.normal(size=300)
+    feature[[3, 50, 120]] = np.nan
+    target[[50, 200]] = np.nan
+    keep = ~np.isnan(feature) & ~np.isnan(target)
+    result = information_coefficient(feature, target, block=10)
+    assert result["n"] == 296
+    assert_same_result(result, information_coefficient(feature[keep], target[keep], block=10))
+
+
+def test_information_coefficient_is_the_same_for_the_same_input():
+    from coffee.validation import information_coefficient
+
+    rng = np.random.default_rng(2)
+    feature, target = rng.normal(size=400), rng.normal(size=400)
+    assert_same_result(information_coefficient(feature, target, block=20),
+                       information_coefficient(feature.copy(), target.copy(), block=20))
+
+
+@pytest.mark.parametrize("feature, target", [
+    (np.arange(29.0), np.arange(29.0)),          # 행 30개 미만
+    (np.ones(100), np.arange(100.0)),            # 피처가 상수
+    (np.arange(100.0), np.full(100, 3.0)),       # 타깃이 상수
+    (np.r_[np.arange(29.0), np.full(10, np.nan)], np.arange(39.0)),  # 결측을 빼면 29행
+])
+def test_information_coefficient_is_nan_with_too_few_rows_or_constant_input(feature, target):
+    from coffee.validation import information_coefficient
+
+    result = information_coefficient(feature, target, block=5)
+    assert np.isnan(result["ic"]) and np.isnan(result["low"]) and np.isnan(result["high"])
+    assert result["valid"] == 0.0 and not result["significant"]
+
+
+def test_information_coefficient_has_no_interval_when_rows_are_fewer_than_two_blocks():
+    """30행에 block=120이면 재표본이 모두 원래 표본의 순환이라 구간이 한 점이 된다. 구간을 내지 않는다."""
+    from coffee.validation import information_coefficient
+
+    feature = np.arange(30.0)
+    target = np.random.default_rng(3).permutation(30).astype(float)
+    result = information_coefficient(feature, target, block=120)
+    assert np.isclose(result["ic"], pd.Series(feature).corr(pd.Series(target), method="spearman"))
+    assert np.isnan(result["low"]) and np.isnan(result["high"])
+    assert result["n"] == 30 and result["valid"] == 0.0 and not result["significant"]
+
+
+def test_information_coefficient_gives_interval_from_exactly_two_blocks():
+    """block=20이면 39행은 구간이 없고(n < block으로 바꾸면 잡힌다), 정확히 40행부터 구간이 나온다."""
+    from coffee.validation import information_coefficient
+
+    rng = np.random.default_rng(5)
+    feature, target = rng.normal(size=40), rng.normal(size=40)
+    short = information_coefficient(feature[:39], target[:39], block=20)
+    assert np.isfinite(short["ic"]) and np.isnan(short["low"]) and np.isnan(short["high"])
+    assert short["valid"] == 0.0 and not short["significant"]
+    full = information_coefficient(feature, target, block=20)
+    assert np.isfinite(full["low"]) and np.isfinite(full["high"])
+
+
+def test_information_coefficient_has_no_interval_when_no_resample_is_valid(monkeypatch):
+    from coffee import validation
+
+    # 모든 재표본이 상수인 자연스러운 입력은 만들 수 없어, 계약이 정한 _block_samples를 같은 행만 담은 재표본으로 바꾼다.
+    monkeypatch.setattr(validation, "_block_samples",
+                        lambda n, block, size, seed: [np.zeros(n, dtype=int)] * size)
+    result = validation.information_coefficient(np.arange(39.0), np.arange(39.0), block=10)
+    assert result["ic"] == pytest.approx(1.0)
+    assert np.isnan(result["low"]) and np.isnan(result["high"])
+    assert result["valid"] == 0.0 and not result["significant"]
+
+
+def test_information_coefficient_skips_constant_resamples():
+    """피처에 0이 아닌 값이 하나뿐이면 그 행을 뽑지 않은 재표본은 상수다. 그 표본을 빼고 구간을 낸다."""
+    from coffee.validation import information_coefficient
+
+    n, block = 60, 20
+    feature = np.zeros(n)
+    feature[0] = 1.0
+    constant = sum(0 not in rows for rows in evaluate._block_samples(n, block, N_RESAMPLE, 42))
+    assert 0 < constant < N_RESAMPLE  # 이 입력에서 상수 재표본이 실제로 생긴다
+    result = information_coefficient(feature, np.random.default_rng(4).normal(size=n), block=block)
+    assert 0 < result["valid"] < 1
+    assert np.isfinite(result["low"]) and np.isfinite(result["high"])
+
+
+@pytest.mark.parametrize("block", [0, -1])
+def test_information_coefficient_rejects_block_below_one(block):
+    from coffee.validation import information_coefficient
+
+    with pytest.raises(ValueError):
+        information_coefficient(np.arange(100.0), np.arange(100.0), block=block)
+
+
+def test_information_coefficient_rejects_different_lengths():
+    from coffee.validation import information_coefficient
+
+    with pytest.raises(ValueError):
+        information_coefficient(np.arange(100.0), np.arange(99.0), block=5)

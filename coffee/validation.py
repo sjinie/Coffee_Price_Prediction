@@ -228,3 +228,58 @@ def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
         "undetermined": undetermined,
         "passed": passed,
     }
+
+
+def _spearman(x: np.ndarray, y: np.ndarray) -> float:
+    if x.min() == x.max() or y.min() == y.max():
+        return float("nan")
+    rx = pd.Series(x).rank().to_numpy()
+    ry = pd.Series(y).rank().to_numpy()
+    return float(np.corrcoef(rx, ry)[0, 1])
+
+
+def information_coefficient(feature, target, block: int) -> dict:
+    """피처와 타깃의 Spearman 순위 상관(IC)과 원형 블록 bootstrap 95% 구간.
+
+    feature, target: 같은 길이의 1차원 값. 행의 순서가 시간 순서다. 둘 중 하나라도 NaN인 행은 뺀다.
+    block: 블록 길이(예측 주기 h). 1보다 작으면 ValueError.
+    돌려주는 값: ic, low, high(2.5%·97.5% 백분위), n(쓴 행 수), valid(상관을 계산할 수 있었던
+    재표본의 비율), significant(구간이 0을 포함하지 않음).
+    남은 행이 30개보다 적거나 한쪽이 상수면 ic·low·high는 NaN, valid는 0.0, significant는 False다.
+    남은 행이 block의 2배보다 적으면 low·high는 NaN, valid는 0.0, significant는 False다(ic는 그대로 낸다).
+    """
+    if block < 1:
+        raise ValueError(f"block은 1 이상이어야 한다: {block!r}")
+    x = np.asarray(feature, dtype=float)
+    y = np.asarray(target, dtype=float)
+    if x.ndim != 1 or y.ndim != 1 or len(x) != len(y):
+        raise ValueError("feature와 target은 같은 길이의 1차원 값이어야 한다")
+
+    keep = ~np.isnan(x) & ~np.isnan(y)
+    x, y = x[keep], y[keep]
+    n = int(len(x))
+    nan = float("nan")
+    if n < 30:
+        return {"ic": nan, "low": nan, "high": nan, "n": n, "valid": 0.0, "significant": False}
+
+    ic = _spearman(x, y)
+    if np.isnan(ic) or n < 2 * block:
+        return {"ic": ic, "low": nan, "high": nan, "n": n, "valid": 0.0, "significant": False}
+
+    boot = []
+    for idx in _block_samples(n, block, N_RESAMPLE, SEED):
+        corr = _spearman(x[idx], y[idx])
+        if not np.isnan(corr):
+            boot.append(corr)
+    if not boot:
+        return {"ic": ic, "low": nan, "high": nan, "n": n, "valid": 0.0, "significant": False}
+
+    low, high = (float(v) for v in np.percentile(boot, [2.5, 97.5]))
+    return {
+        "ic": ic,
+        "low": low,
+        "high": high,
+        "n": n,
+        "valid": float(len(boot) / N_RESAMPLE),
+        "significant": bool(low > 0.0 or high < 0.0),
+    }

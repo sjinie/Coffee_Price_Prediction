@@ -1,0 +1,14 @@
+$ wc -l notebooks/period_openings.jsonl
+       1 notebooks/period_openings.jsonl
+$ python: period, run, candidate, model, error, passed
+rehearsal 02-horizon-direction-ic LightGBMClassifier · 기본 묶음 · 5거래일 LightGBMClassifier None False 500 2020-01-02 2021-12-31 45
+$ git log --oneline -- notebooks/13_*.ipynb notebooks/14_*.ipynb
+f9acad4 fix(notebooks): 예행연습 비교가 결측 AUC를 같은 것으로 본다
+538c213 fix(notebooks): 리허설 score가 빈 평가 표에서 판정 불가를 돌려준다
+0cfd722 feat(notebook): 노트북 14 리허설 구간을 한 번 열고 I1·D2 종합 표를 더한다
+dce146b feat(notebook): 노트북 13 주기별 IC 계산·가설 판정·결과 저장
+c9da4c5 feat(notebook): 노트북 14 탐색 구간의 주기별 방향 예측 판정
+81302b1 docs(notebook): 노트북 13 계산 전 등록 셀
+d2f4201 docs(notebook): 노트북 14 계산 전 등록 셀
+$ git ls-files -- data .env
+(출력 없음)

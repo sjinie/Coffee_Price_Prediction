@@ -334,3 +334,154 @@ def test_build_leaves_the_raw_price_file_unchanged(tmp_path):
     data = build(load_sources(tmp_path, jobs=list(source_jobs()) + list(candidate_jobs())))
     assert data["log_price"].notna().any()
     assert hashlib.sha256(price_file.read_bytes()).hexdigest() == before
+
+
+# 이 Run 전의 코드(커밋 0f51bfb)로 coffee.dataset.build(make_sources())를 계산한 값
+BUILD_COLUMNS = [
+    "close", "log_price", "ret", "roll_day", "delivery_window", "ret_1",
+    "ret_5", "ret_20", "ret_60", "vol_5", "log_vol_5", "vol_20",
+    "log_vol_20", "vol_60", "log_vol_60", "ma_gap_60", "vol_ratio_5_60", "vol_ratio_20_60",
+    "brl_chg_20", "cop_chg_20", "rate_chg_20", "oil_chg_20", "freight_chg_60", "brl_chg_60",
+    "brl_chg_120", "cop_chg_60", "rate_chg_60", "oil_chg_60", "freight_chg_120", "br_sul_minas_rain_anom",
+    "br_sul_minas_spi90", "br_sul_minas_temp_anom", "br_sul_minas_heat_anom", "br_sul_minas_cold_anom", "br_cerrado_rain_anom", "br_cerrado_spi90",
+    "br_cerrado_temp_anom", "br_cerrado_heat_anom", "br_cerrado_cold_anom", "br_alta_mogiana_rain_anom", "br_alta_mogiana_spi90", "br_alta_mogiana_temp_anom",
+    "br_alta_mogiana_heat_anom", "br_alta_mogiana_cold_anom", "co_huila_rain_anom", "co_huila_spi90", "co_huila_temp_anom", "co_huila_heat_anom",
+    "co_caldas_rain_anom", "co_caldas_spi90", "co_caldas_temp_anom", "co_caldas_heat_anom", "co_antioquia_rain_anom", "co_antioquia_spi90",
+    "co_antioquia_temp_anom", "co_antioquia_heat_anom", "enso", "enso_chg_3m", "br_rain90_z", "br_temp30_z",
+    "br_heat30_z", "br_tmin7_z", "co_rain90_z", "co_temp30_z", "br_drought_days90", "co_wet_days90",
+    "br_cold_days30", "br_tmin7_z_frost", "br_rain30_z_flowering", "enso_state", "month_sin", "month_cos",
+    "biennial_sin", "biennial_cos", "cot_net_oi", "cot_net_oi_chg_4w", "dollar_chg_20", "dollar_chg_60",
+    "log_vix", "vix_chg_20", "y_5", "z_5", "target_date_5", "y_20",
+    "z_20", "target_date_20", "y_60", "z_60", "target_date_60", "sigma",
+    "m_1", "target_date_m",
+]
+# 숫자 열 → (값이 있는 행 수, 합)
+BUILD_SUMS = {
+    "close": (632, 58434.041684030926),
+    "log_price": (632, 2859.1462750844644),
+    "ret": (618, -0.3984151410390524),
+    "ret_1": (631, -0.3984151410390524),
+    "ret_5": (627, -1.9487208450224607),
+    "ret_20": (612, -6.888915849006822),
+    "ret_60": (572, -16.680572841405358),
+    "vol_5": (628, 11.9562481924573),
+    "log_vol_5": (628, -2532.684729233235),
+    "vol_20": (612, 12.205880115551313),
+    "log_vol_20": (612, -2402.826440140526),
+    "vol_60": (572, 11.518775307922937),
+    "log_vol_60": (572, -2235.6737502924716),
+    "ma_gap_60": (573, -11.200473539759408),
+    "vol_ratio_5_60": (572, 548.7494882500762),
+    "vol_ratio_20_60": (572, 571.9459619235754),
+    "brl_chg_20": (610, -0.42623477941462284),
+    "cop_chg_20": (611, -6.028701907915505),
+    "rate_chg_20": (610, -7.100343638187311),
+    "oil_chg_20": (610, 8.283600378594606),
+    "freight_chg_60": (572, -4.0647908543571925),
+    "brl_chg_60": (570, -1.875870481043632),
+    "brl_chg_120": (510, -5.40386532820724),
+    "cop_chg_60": (571, -18.084478619963768),
+    "rate_chg_60": (570, -22.481377875667015),
+    "oil_chg_60": (570, 23.623975438920983),
+    "freight_chg_120": (512, -8.564526178149336),
+    "br_sul_minas_rain_anom": (632, 3396.2254659936716),
+    "br_sul_minas_spi90": (632, 438.34733529342344),
+    "br_sul_minas_temp_anom": (632, 81.13220444634489),
+    "br_sul_minas_heat_anom": (632, 408.667046188887),
+    "br_sul_minas_cold_anom": (632, 91.4308716300462),
+    "br_cerrado_rain_anom": (632, 526.6433769926756),
+    "br_cerrado_spi90": (632, 63.40853308979737),
+    "br_cerrado_temp_anom": (632, 38.08958865475914),
+    "br_cerrado_heat_anom": (632, -525.6482861910059),
+    "br_cerrado_cold_anom": (632, -59.08539150126978),
+    "br_alta_mogiana_rain_anom": (632, -378.37981016802587),
+    "br_alta_mogiana_spi90": (632, 51.80045051022708),
+    "br_alta_mogiana_temp_anom": (632, 34.11416046857743),
+    "br_alta_mogiana_heat_anom": (632, 47.12890672175453),
+    "br_alta_mogiana_cold_anom": (632, 57.48479250915088),
+    "co_huila_rain_anom": (632, -753.0765772425718),
+    "co_huila_spi90": (632, -46.32629479567568),
+    "co_huila_temp_anom": (632, -30.22410300897034),
+    "co_huila_heat_anom": (632, -424.32031595953185),
+    "co_caldas_rain_anom": (632, -1202.8951899172803),
+    "co_caldas_spi90": (632, -139.53493716173188),
+    "co_caldas_temp_anom": (632, -23.568925453041334),
+    "co_caldas_heat_anom": (632, -382.0724948355314),
+    "co_antioquia_rain_anom": (632, -542.74592916719),
+    "co_antioquia_spi90": (632, 1.1349321677382278),
+    "co_antioquia_temp_anom": (632, 9.092479891708265),
+    "co_antioquia_heat_anom": (632, 283.6452036654483),
+    "enso": (632, 6.124606236384352),
+    "enso_chg_3m": (569, 100.00432929327846),
+    "br_rain90_z": (632, 184.14921065417133),
+    "br_temp30_z": (632, 143.12436845024928),
+    "br_heat30_z": (632, 5.104619372078247),
+    "br_tmin7_z": (632, -528.1735329524446),
+    "co_rain90_z": (632, -60.697902164713106),
+    "co_temp30_z": (632, -47.01600838354649),
+    "br_drought_days90": (632, 0.0),
+    "co_wet_days90": (632, 0.0),
+    "br_cold_days30": (632, 2063.0),
+    "br_tmin7_z_frost": (632, -180.55046082055068),
+    "br_rain30_z_flowering": (632, 59.91658393885318),
+    "enso_state": (632, 41.0),
+    "month_sin": (632, -84.30127018922194),
+    "month_cos": (632, 14.803847577293332),
+    "biennial_sin": (632, 69.14821182493193),
+    "biennial_cos": (632, 92.51922106626625),
+    "cot_net_oi": (628, 0.05062502747715758),
+    "cot_net_oi_chg_4w": (608, 0.7667552256029189),
+    "dollar_chg_20": (611, 3.715439986504074),
+    "dollar_chg_60": (571, 10.936281552408637),
+    "log_vix": (630, 1462.3193456050894),
+    "vix_chg_20": (610, -17.274714753382558),
+    "y_5": (627, -1.9487208450224607),
+    "z_5": (606, -97.21560683993752),
+    "y_20": (612, -6.888915849006822),
+    "z_20": (591, -282.2624309077195),
+    "y_60": (572, -16.68057284140536),
+    "z_60": (551, -844.8092211149574),
+    "sigma": (611, 12.194740538623378),
+    "m_1": (29, -0.13946874493607098),
+}
+# target_date_* 열 → (값이 있는 행 수, 마지막 유효 날짜)
+BUILD_TARGET_DATES = {
+    "target_date_5": (627, "2016-12-30"),
+    "target_date_20": (612, "2016-12-30"),
+    "target_date_60": (572, "2016-12-30"),
+    "target_date_m": (29, "2016-12-30"),
+}
+
+
+def test_build_output_without_horizons_is_unchanged_by_this_run():
+    """완료 기준 1: horizons를 주지 않은 build의 출력이 이 Run 전과 같다(열 이름·순서, 열마다 값 수와 합, 목표일)."""
+    from coffee.dataset import build
+
+    data = build(make_sources())
+    assert len(data) == 632
+    assert list(data.columns) == BUILD_COLUMNS
+    assert list(data.select_dtypes("number").columns) == list(BUILD_SUMS)
+    for column, (count, total) in BUILD_SUMS.items():
+        assert data[column].notna().sum() == count, column
+        assert np.isclose(data[column].sum(), total, rtol=1e-9, atol=1e-9), column
+    for column, (count, last) in BUILD_TARGET_DATES.items():
+        assert data[column].notna().sum() == count, column
+        assert data[column].dropna().iloc[-1] == pd.Timestamp(last), column
+
+
+def test_build_without_horizons_equals_build_with_default_horizons(sources):
+    from coffee.dataset import build
+
+    pd.testing.assert_frame_equal(build(sources), build(sources, horizons=HORIZONS))
+
+
+def test_build_has_target_columns_for_each_given_horizon(sources):
+    """주기 10·40을 주면 그 주기마다 y·z·target_date 열이 있고 z는 y / sigma다. 가격 피처의 창은 그대로다."""
+    from coffee.dataset import build
+
+    data = build(sources, horizons=(10, 40))
+    for h in (10, 40):
+        assert {f"y_{h}", f"z_{h}", f"target_date_{h}"} <= set(data.columns), h
+        assert data[f"y_{h}"].notna().any() and data[f"z_{h}"].notna().any(), h
+        pd.testing.assert_series_equal(data[f"z_{h}"], data[f"y_{h}"] / data["sigma"], check_names=False)
+    assert set(PRICE_COLUMNS) <= set(data.columns)

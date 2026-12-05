@@ -7,18 +7,20 @@
 import numpy as np
 import pandas as pd
 
+from .config import HORIZONS
 from .features import (RESEARCH_MIN_OBS, _price_features, candidate_features, clean_sources, climate_features,
                        climate_summary, cycle_features, macro_features, trading_sessions)
 from .rollover import adjusted_prices
 from .targets import base_targets
 
 
-def build(sources: dict) -> pd.DataFrame:
+def build(sources: dict, horizons=HORIZONS) -> pd.DataFrame:
     """거래일 하나가 한 행인 연구용 표. sources는 운영 소스와 후보 소스를 모두 담는다.
 
     열: close(원자료 종가), log_price, ret, roll_day, delivery_window(rollover.adjusted_prices),
     보정 가격으로 계산한 가격 피처(_price_features(exp(log_price), ret, RESEARCH_MIN_OBS)),
-    기존 거시·기후·기후 요약·주기 피처, CANDIDATE_FEATURES, base_targets의 열.
+    기존 거시·기후·기후 요약·주기 피처, CANDIDATE_FEATURES,
+    horizons의 값마다 y_{h}, z_{h}, target_date_{h} 열이 있는 base_targets(adjusted, close, horizons).
     """
     sources = clean_sources(sources)
     prices = sources["prices"].dropna(subset=["close"])
@@ -35,5 +37,5 @@ def build(sources: dict) -> pd.DataFrame:
         climate_summary(sources, sessions),
         cycle_features(sessions),
         candidate_features(sources, sessions),
-        base_targets(adjusted, close),
+        base_targets(adjusted, close, horizons),
     ], axis=1)

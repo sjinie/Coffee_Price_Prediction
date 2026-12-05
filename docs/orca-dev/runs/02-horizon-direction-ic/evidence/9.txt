@@ -1,0 +1,4 @@
+$ git diff --stat main -- frontend model_artifacts configs coffee/pipeline.py coffee/api.py coffee/db.py coffee/models.py coffee/features.py coffee/evaluate.py coffee/portfolio.py coffee/sources.py coffee/news.py coffee/jev.py
+(출력 없음, 종료 코드 0)
+$ grep -n "coffee\.dataset\|\.dataset \|coffee\.validation\|\.validation " coffee/pipeline.py coffee/api.py coffee/portfolio.py
+(일치 없음, 종료 코드 1)
