@@ -161,11 +161,53 @@ Task를 얇은 조각으로 나눠, 조각마다 구현 → 실행 → 확인 �
 #### 인터페이스: walk_forward
 
 ```python
+# coffee/validation.py (기존 함수. 시그니처는 그대로)
+def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.DataFrame: ...
+```
+
+- 바뀌는 것 하나: `model.predict`가 DataFrame을 돌려주면, 표에 `pred` 열 대신 그 DataFrame의 열들을 싣는다(인덱스는 평가 행의 기준일로 바꾼다). `y`, `year`, `train_up_rate`는 지금과 같다.
+- `predict`가 배열을 돌려주는 기존 모델의 결과는 바뀌지 않는다. fold가 없을 때 돌려주는 빈 표(열 `y, pred, year, train_up_rate`)도 그대로다.
 
 #### 인터페이스: direction_call, three_class_verdict
 
 ```python
+# coffee/validation.py
+def direction_call(prob) -> np.ndarray:
+    """세 확률에서 방향 예측을 낸다. prob은 (n, 3)이고 열 순서는 [하락, 보합, 상승]."""
+
+def three_class_verdict(label, prob, base, block: int) -> dict:
+    """3분류 판정(A)."""
+```
+
+- `direction_call`: 상승 확률이 다른 두 확률보다 **크면** 1, 하락 확률이 다른 두 확률보다 **크면** −1, 그 밖(보합이 가장 크거나 동률)은 0. 길이 n의 배열.
+- `three_class_verdict`의 입력: `label`은 길이 n의 실제 라벨(−1, 0, 1). `prob`과 `base`는 (n, 3)이고 열 순서는 [하락, 보합, 상승]이다. `base`는 행마다 그 fold 학습 구간의 클래스 비율이다. `block`은 블록 bootstrap의 블록 길이(예측 주기 h)다. `prob`에 [0, 1] 밖의 값이 있으면 `ValueError`.
+- 세 조건:
+  1. **AUC.** `auc`는 세 클래스 각각의 "그 클래스 대 나머지" ROC-AUC의 산술평균이다. `evaluate._block_samples(n, block, N_RESAMPLE, SEED)`의 재표본마다 같은 값을 계산하되, 세 클래스가 모두 들어 있는 재표본만 쓴다. `auc_valid`는 쓴 재표본의 비율, `auc_q05`는 그 5% 분위다. `pass_auc = auc_q05 > 0.5`.
+  2. **macro-F1.** 예측 클래스는 `direction_call(prob)`이다. `f1_macro`는 세 클래스 F1의 평균이다(실제에도 예측에도 없는 클래스의 F1은 0). 기준선은 넷: `f1_always_up`, `f1_always_flat`, `f1_always_down`(모든 행에 그 클래스), `f1_random`(행마다 `base`의 비율로 클래스를 뽑은 무작위 예측 `N_RESAMPLE`회, seed `SEED`, 그 macro-F1의 평균). `pass_f1 = f1_macro > 네 기준선의 최댓값`.
+  3. **Brier.** `brier`는 행마다 `Σ_k (p_k − 1[label = k])²`의 평균, `base_brier`는 `prob` 자리에 `base`를 넣은 값이다. `pass_brier = brier < base_brier`.
+- 판정 불가(`undetermined = True`): 평가 행에 세 클래스가 모두 있지 않거나(평가 행 0개 포함), `auc_valid < 0.5`. 이때 `auc_q05`는 NaN, `pass_auc`는 False다. 세 클래스가 모두 있지 않으면 `auc`도 NaN, `auc_valid`는 0.0이고 bootstrap을 돌리지 않는다.
+- `passed = (not undetermined) and pass_auc and pass_f1 and pass_brier`.
+- 평가 행이 0개여도 예외를 내지 않는다(지표는 NaN, `pass_*`와 `passed`는 False).
+- 돌려주는 키: `auc, auc_q05, auc_valid, f1_macro, f1_always_up, f1_always_flat, f1_always_down, f1_random, brier, base_brier, pass_auc, pass_f1, pass_brier, undetermined, passed`. 값은 Python `float`와 `bool`이다.
 
 #### 인터페이스: call_verdict
 
 ```python
+# coffee/validation.py
+def call_verdict(label, call, block: int) -> dict:
+    """방향 예측 판정(B). 예측을 내지 않은 행이 있는 예측을 판정한다."""
+```
+
+- 입력: `label`은 길이 n의 실제 라벨(−1, 0, 1). `call`은 길이 n의 방향 예측(1 상승, −1 하락, 0 예측을 내지 않음). `block`은 블록 길이(h).
+- 값의 정의(모두 평가 행 전체에서 센다):
+  - `n`: 평가 행 수. `n_calls`: `call != 0`인 행 수. `n_up_calls`: `call == 1`인 행 수. `coverage = n_calls / n`(예측을 낸 비율).
+  - `precision_up`: `call == 1`인 행 가운데 `label == 1`인 비율. `up_rate`: 모든 평가 행 가운데 `label == 1`인 비율(모든 행에 상승이라고 한 예측의 정밀도).
+  - `wrong_rate`(상승·하락 오판율): (`call == 1`이고 `label == −1`인 행 수 + `call == −1`이고 `label == 1`인 행 수) / `n_calls`.
+  - `wrong_rate_random`: 같은 수의 예측을 무작위 행에 냈을 때의 기대 오판율 = (`n_up_calls` × 하락 비율 + 하락 예측 수 × 상승 비율) / `n_calls`. 하락 비율과 상승 비율은 모든 평가 행에서 센다.
+- 두 조건(같은 `_block_samples(n, block, N_RESAMPLE, SEED)` 재표본을 쓴다. 재표본 안에서 위 값들을 다시 계산하고, 상승 예측이 하나도 없는 재표본은 버린다. `valid`는 쓴 재표본의 비율이다):
+  1. `precision_gap_q05`: 재표본마다의 `precision_up − up_rate`의 5% 분위. `pass_precision = precision_gap_q05 > 0`.
+  2. `wrong_gap_q05`: 재표본마다의 `wrong_rate_random − wrong_rate`의 5% 분위. `pass_wrong = wrong_gap_q05 > 0`.
+- 판정 불가(`undetermined = True`): `n_calls < 30`, 또는 `n_calls < 2 * block`, 또는 `n_up_calls == 0`, 또는 `valid < 0.5`. 앞의 세 경우에는 bootstrap을 돌리지 않고 `valid`는 0.0이다. 판정 불가면 두 분위는 NaN, `pass_*`는 False다.
+- `passed = (not undetermined) and pass_precision and pass_wrong`.
+- 평가 행이 0개여도, 예측이 0개여도 예외를 내지 않는다(계산할 수 없는 비율은 NaN).
+- 돌려주는 키: `n, n_calls, n_up_calls, coverage, precision_up, up_rate, wrong_rate, wrong_rate_random, precision_gap_q05, wrong_gap_q05, valid, pass_precision, pass_wrong, undetermined, passed`. 값은 Python `int`, `float`, `bool`이다.

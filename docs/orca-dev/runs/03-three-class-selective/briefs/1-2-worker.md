@@ -159,11 +159,48 @@ Task를 얇은 조각으로 나눠, 조각마다 구현 → 실행 → 확인 �
 #### 인터페이스: three_class
 
 ```python
+# coffee/targets.py
+FLAT_K = 0.5  # 보합 경계: |z_h| ≤ FLAT_K·√h
+
+def three_class(z, horizon: int) -> np.ndarray:
+    """z_h의 3분류 라벨. 1(상승: z > 0.5·√h), −1(하락: z < −0.5·√h), 0(보합: 그 사이, 경계값 포함). NaN은 NaN."""
+```
+
+- 입력 `z`: 1차원 값(배열이나 Series). 출력: 같은 길이의 float 배열.
+- `z_h`는 h거래일 수익률을 하루 변동성 σ_t로 나눈 값이라 평소 크기가 √h다. 그래서 경계가 `0.5·√h`다.
 
 #### 인터페이스: 두 모델 클래스
 
 ```python
+# coffee/models.py
+BASE_CLASSIFIERS = {"LogisticModel": LogisticModel, "LightGBMClassifier": LightGBMClassifier}
+
+class ThreeClassModel:
+    """상승 대 나머지, 하락 대 나머지 두 분류기로 세 클래스의 확률을 낸다."""
+    def __init__(self, features, horizon: int, base: str, params: dict | None = None): ...
+    def fit(self, data, rows, y): ...       # y는 z_h의 값
+    def predict(self, data, rows) -> pd.DataFrame: ...
+
+class TrendOnlyModel:
+    """보합 행을 학습에서 빼고 상승/하락만 배운다. predict()는 P(상승)을 돌려준다."""
+    def __init__(self, features, horizon: int, base: str, params: dict | None = None): ...
+    def fit(self, data, rows, y): ...       # y는 z_h의 값
+    def predict(self, data, rows) -> np.ndarray: ...
+```
+
+- `base`는 `BASE_CLASSIFIERS`의 이름이다(문자열인 이유: `open_period`가 `config`를 JSON으로 기록한다). `params`는 그 분류기의 생성자에 `features`와 함께 넘기는 값이다(예: `{"C": 0.1}`). 없는 이름이면 `KeyError`.
+- `fit(data, rows, y)` / `predict(data, rows)`는 기존 모델과 같은 모양이다. `rows`는 행 번호 배열, `y`는 그 행의 `z_h`다.
+- `ThreeClassModel.fit`: `label = three_class(y, horizon)`. 분류기 둘을 만든다. 하나는 `np.where(label == 1, 1.0, -1.0)`을, 다른 하나는 `np.where(label == -1, 1.0, -1.0)`을 타깃으로 `fit(data, rows, …)`한다(기존 분류기는 `y > 0`을 배운다). 학습 행의 클래스 비율(하락, 보합, 상승)을 기억한다.
+- `ThreeClassModel.predict`: 열이 `p_down, p_flat, p_up, base_down, base_flat, base_up`인 DataFrame(행 순서는 `rows`). `p_up`과 `p_down`은 두 분류기의 확률, `p_flat = max(0, 1 − p_up − p_down)`이고, 세 값을 그 합으로 나눠 행마다 합이 1이 되게 한다. `base_*`는 학습 행의 클래스 비율(모든 행에 같은 값)이다.
+- `TrendOnlyModel.fit`: `three_class(y, horizon) != 0`인 행만 남겨 분류기 하나를 `fit(data, rows[keep], y[keep])`한다. `predict`는 그 분류기의 `predict`를 그대로 돌려준다(1차원 P(상승)).
+- 학습 행에 클래스가 하나뿐일 때는 안에서 쓰는 분류기의 지금 동작 그대로다(`LogisticModel`은 `ValueError`를 내고 `LightGBMClassifier`는 학습된다). 방어 코드를 두지 않는다(학습 구간이 6년 이상이라 실제 자료에서 일어나지 않는다. 계획 리뷰가 탐색 구간의 모든 학습 fold에 세 클래스가 있음을 확인했고, 리허설의 학습 행은 그 행을 모두 포함한다).
 
 #### 인터페이스: walk_forward
 
 ```python
+# coffee/validation.py (기존 함수. 시그니처는 그대로)
+def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.DataFrame: ...
+```
+
+- 바뀌는 것 하나: `model.predict`가 DataFrame을 돌려주면, 표에 `pred` 열 대신 그 DataFrame의 열들을 싣는다(인덱스는 평가 행의 기준일로 바꾼다). `y`, `year`, `train_up_rate`는 지금과 같다.
+- `predict`가 배열을 돌려주는 기존 모델의 결과는 바뀌지 않는다. fold가 없을 때 돌려주는 빈 표(열 `y, pred, year, train_up_rate`)도 그대로다.
