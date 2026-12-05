@@ -375,4 +375,5 @@ PR #22의 독립 리뷰(사용자의 별도 세션, 검토 커밋 `cbf2108`, 원
 - (2026-12-05, 루프 1 재확인 `reviews/1-code-2.md`, PASS) 루프 1을 마쳤다. Task 2-1의 "알아둘 것"에 루프 1이 만든 함수와 탐색 결과를 덧붙였다.
 - (2026-12-05, 사용자) 계획 재확인에 남은 차단 지적 1건은 세 번째 계획 리뷰 없이 반영한 것으로 두고 리허설 개봉(루프 2)을 진행한다.
 - (2026-12-05, Task 2-1의 Worker의 보고, 루프 2 코드 리뷰 `reviews/2-code.md`의 사소 2) Task 2-1에 적은 사전 점검 명령의 `--ExecutePreprocessor.cwd=notebooks`는 nbconvert 7.17.1에 없는 옵션이다(경고만 내고 무시되어 커널이 사본이 있는 폴더에서 돈다). Coordinator가 확인 없이 적은 것이다. Worker는 `nbclient.NotebookClient(nb, resources={"metadata": {"path": "notebooks"}})`로 사전 점검을 했다(`decisions/2-1.md`. Run 2의 Task 2-1과 같은 방법). 위 Task 2-1의 문장과 이미 읽힌 지시서는 고치지 않는다.
+- (2026-12-05, PR #22의 리뷰 `reviews/pr-22.md`, 병합 보류) 모든 fold가 비면 `save_run` 셀의 함수 밖 `assert`에서 멈춘다. 루프 3의 Task 3-1로 고쳤다(`1526897`, `9f7f067`). 회귀 확인을 pytest가 아니라 노트북의 합성 확인 셀에 둔 이유는 "루프 3"의 머리말에 있다. Worker가 `explore_row` 전역을 없애고 `REHEARSAL["explore_passed"]`로 바꾼 것은 받아들였다(쓰는 곳이 한 곳이다). 이 루프는 Reviewer를 부르지 않았다. Coordinator가 확인한 것은 `evidence/loop3.txt`다.
 - (2026-12-05, 루프 2 코드 리뷰 `reviews/2-code.md`, PASS, 사소 2건) 사소 1(개발 기록 40번의 제목이 후보 수와 판정 수를 섞어 씀)은 Coordinator가 제목을 고쳤다. 사소 2는 바로 위 항목이다.

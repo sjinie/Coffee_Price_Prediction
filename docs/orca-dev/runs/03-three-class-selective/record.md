@@ -6,8 +6,8 @@
 - 수준: Hard (사용자 지시로 줄인 절차는 `spec.md`의 "사용자 지시로 줄인 것")
 - 이어지는 이전 Run: docs/orca-dev/runs/02-horizon-direction-ic/record.md
 - 목표: 3분류 타깃(상승 / 보합 / 하락)과 선택적 예측의 판정을 계산 전에 정하고, 탐색 구간에서 후보 12개를 판정하고, 리허설을 한 번 연다.
-- 결과: 진행 중 (PR #22의 리뷰가 병합을 보류해 루프 3에서 고친다)
-- 마지막으로 끝난 단계: 6. 마무리 뒤 PR 리뷰(`reviews/pr-22.md`)의 지적으로 루프 3의 Task 3-1을 띄웠다(`plan.md`의 "루프 3")
+- 결과: 완료 (PR #22의 리뷰 지적을 루프 3에서 고쳐 푸시했다. 재리뷰와 병합은 Run 밖)
+- 마지막으로 끝난 단계: 6. 마무리. PR 리뷰(`reviews/pr-22.md`)의 지적은 루프 3에서 고쳤다
 
 ## 한 일
 
@@ -48,6 +48,16 @@
   - 커밋 `ac5731f`는 메시지에서 `Run:`/`Task:` 줄 뒤에 `Co-Authored-By` 단락이 와서 git의 trailer 조회에 `Task:`가 잡히지 않는다(Run 2의 `0cfd722`와 같은 실수. 이력은 고쳐 쓰지 않았다). Task 2-1의 커밋 `63693a9`, `79db3de`는 제목에 Conventional Commits의 접두어가 없다.
 - **다음 루프로 넘기는 것:** 없음(마지막 루프).
 
+### 루프 3 (PR 리뷰의 지적 수정)
+
+- **한 일:** PR #22의 독립 리뷰(`reviews/pr-22.md`, 사용자 계정, 이 세션 밖)가 병합을 보류했다. 탐색의 모든 fold가 비면 노트북 15의 `save_run` 셀이 함수 밖의 `assert INPUT_END <= END and USED["기준일"]`에서 멈춰 리허설에 닿지 못한다. Task 3-1(Worker, claude-opus-5-5, 새 세션)이 고쳤다. 날짜 검사와 저장할 dict를 `checked_result`로 묶어 `save_run`과 `synthetic_run`이 같은 함수를 부르고, 리허설 절은 `rehearsal_candidate(verdicts)`와 `open_rehearsal(cand, opener)`로 나눠 `rehearsal_synthetic_run`이 `v_syn`과 대역으로 돌린다.
+- **채운 완료 기준:** 8, 9, 11을 다시 확인했다(`evidence/loop3.txt`).
+- **커밋:** `8d2453f..9f7f067`. 되돌린 Task 없음.
+- **리뷰:** Reviewer를 부르지 않았다(사용자 지시로 줄인 검증. PR의 재리뷰에 맡긴다). Coordinator의 확인: 첫 셀과 셀 순서가 그대로, 셀별 소스 diff, 변이 (a)(`checked_result`에 `assert used["기준일"]`을 넣으면 `synthetic_run`이 `AssertionError`), 전체 재실행 오류 0, 개봉 기록·결과 JSON·그림의 해시가 Task 전과 같음, pytest 219 passed / 17 skipped. 변이 (b)는 Worker의 출력(`decisions/3-1.md`)만 봤다.
+- **결정:** `decisions/3-1.md`. 회귀 확인을 pytest가 아니라 합성 확인 셀에 둔 이유는 `plan.md`의 "루프 3" 머리말.
+- **시행착오:** Worker의 두 커밋도 `Run:`/`Task:` 줄 뒤에 `Co-Authored-By` 단락이 와서 trailer 조회에 `Task:`가 잡히지 않는다(지시서에 "마지막 단락에 둔다"고 적었는데 `Co-Authored-By`와 같은 단락이어야 한다는 말이 빠졌다).
+- **확인 못 한 것:** `open_rehearsal(REHEARSAL, open_period)`가 실제 `open_period`에 전과 같은 인자를 넘기는지는 다시 열 수 없어 실행으로 확인하지 못했다. 코드 대조와, 개봉 셀의 `(candidate, model, config)`가 기존 기록과 같다는 `assert`의 통과뿐이다.
+
 ## 검토 결과
 
 | 완료 기준 | 확인 | 증거 |
@@ -59,7 +69,7 @@
 | 5. 계산 전 등록과 커밋 순서 | 확인함 | `reviews/2-code.md`, `evidence/run-wide.txt`의 "커밋 순서"(`d7edf0d`가 `14fb5f2`보다 앞) |
 | 6. 후보 12개의 판정과 집계 | 확인함 | `reviews/2-code.md`(노트북 재실행과 JSON 대조) |
 | 7. 탐색은 2019-12-31 이하 | 확인함 | `reviews/2-code.md`(관측일·기준일·목표일의 최댓값) |
-| 8. 합성 입력 확인이 개봉보다 앞 | 확인함 | `reviews/2-code.md` |
+| 8. 합성 입력 확인이 개봉보다 앞 | 확인함 | `reviews/2-code.md`. 루프 3 뒤는 `evidence/loop3.txt` |
 | 9. 리허설을 한 번 열었다 | 확인함 | `reviews/2-code.md`(재실행 전후 해시), `evidence/run-wide.txt`의 "개봉 기록" |
 | 10. 운영 경로와 지난 실험은 그대로 | 확인함 | `evidence/run-wide.txt`의 "완료 기준 10의 diff"(빈 출력) |
 | 11. 전체 테스트, 노트북 재실행 | 확인함 | `evidence/run-wide.txt`(219 passed, 17 skipped. 수집 236 ≥ 197), 노트북 재실행은 `reviews/2-code.md` |
@@ -100,10 +110,12 @@
 - 평가 행이 0개인 표를 `binary_verdict`에 넣으면 `np.mean`이 "Mean of empty slice" 경고를 낸다(판정은 맞다. Run 2부터 있던 것).
 - pandas는 20열이 넘는 표의 열을 노트북 출력에서 생략한다. 표를 JSON으로만 대조하면 놓친다.
 - 사본 노트북을 다른 폴더에서 실행할 때 `--ExecutePreprocessor.cwd`는 쓸 수 없다. `nbclient.NotebookClient(nb, resources={"metadata": {"path": "notebooks"}})`를 쓴다.
+- 노트북 15의 사본을 개봉 셀 앞까지만 실행해도 `save_run`을 지나 `notebooks/results/three_class_selective.json`을 리허설 키 없이 덮어쓴다. 사본을 실행한 뒤에는 노트북 전체를 다시 실행해 되돌린다(Task 3-1의 Worker가 찾았다).
 - `data/sources/`는 git에 없다. 이 워크트리에는 원본 체크아웃에서 복사해 두었다. 새 워크트리에서 노트북을 실행하려면 다시 복사해야 한다.
 
 ## 시행착오
 
+- **되풀이된 원인: 합성 확인이 닿지 않는 자리의 코드.** Run 2의 PR 리뷰(노트북 14의 빈 fold)와 이번 PR 리뷰(노트북 15의 저장 셀)가 같은 종류다. 검사와 계산을 함수로 묶어 합성 입력으로 돌려도, 셀 안에 함수 밖의 `assert`나 조립 코드가 한 줄이라도 남으면 그 줄은 실제 자료로만 실행된다. 두 번 모두 Run 안의 리뷰는 놓쳤고 PR 리뷰가 실제 셀에 빈 fold 자료를 넣어 찾았다.
 - **되풀이된 원인: Coordinator가 계획과 지시서에 확인하지 않은 것을 적었다.** Run 2에서는 지시서를 손으로 옮기다 세 번 어긋났다. 이번에는 스크립트로 뽑았는데 ① 스크립트 자체의 결함으로 인터페이스 절이 비었고(빈 출력을 보고도 넘겼다), ② 스크립트의 공통 문장이 리허설 Task와 모순됐고(띄우기 전에 찾음), ③ 계획에 없는 nbconvert 옵션을 적었다. 셋 다 "만든 지시서를 한 번 읽고, 적은 명령을 한 번 실행해 보면" 잡히는 것이다.
 - 계획 리뷰의 차단 지적은 이번에도 등록 문구의 빈 경우(한 클래스뿐인 표, 첫 개봉의 오류)와 Task의 실행 순서였다. "통과 0개, 판정 불가, 동률, 값 없음, 평가 행 0개"를 먼저 적었어도 "판정마다 기대 결과가 다른 입력"은 빠졌다.
 - Worker가 쓴 테스트는 통과했지만 변이 둘을 잡지 못했다(구현은 맞았다). 리뷰어가 구현을 바꿔 보고 찾았다.
@@ -117,7 +129,8 @@
   1. 사용자에게 올리는 질문: 2분류(Run 2, 0/24)와 3분류·선택적 예측(Run 3, 0/24)이 같은 피처 묶음과 같은 두 모델로 모두 기준선을 이기지 못했다. Run 4 이후의 범위(Run 1의 `spec.md` "배경")를 그대로 갈지, 타깃이 아닌 쪽(피처, 변환, 설정)을 먼저 볼지 사용자가 정한다.
   2. 리허설 구간을 몇 번까지 다시 열지의 규칙. 지금은 Run마다 한 번이라는 규칙만 있고 Run을 거듭하면 횟수가 쌓인다.
   3. 지시서와 계획의 검사: 지시서를 만든 뒤 절마다 줄 수를 출력해 빈 절이 없는지 보고(스크립트의 `assert`는 넣었다), 계획에 적는 검증 명령은 적기 전에 한 번 실행한다. 커밋 메시지의 `Run:`/`Task:` 줄은 마지막 단락에 `Co-Authored-By`와 함께 둔다.
-  4. `docs/orca-dev/roles.md`가 아직 저장소 안에 있다(예전 방식). 이번 Run은 사용자 지시로 그 파일을 그대로 썼다. git 공용 폴더로 옮길지는 사용자가 정한다.
+  4. 실험 노트북을 쓰는 Task의 수락 기준에 "`assert`와 저장·개봉 호출은 합성 확인이 부르는 함수 안에만 둔다"와 "fold가 없는 자료를 탐색 셀부터 개봉 호출의 대역까지 실제 셀로 돌린다"를 넣는다(위 시행착오의 첫 항목).
+  5. `docs/orca-dev/roles.md`가 아직 저장소 안에 있다(예전 방식). 이번 Run은 사용자 지시로 그 파일을 그대로 썼다. git 공용 폴더로 옮길지는 사용자가 정한다.
 
 ## 다음 Run이 먼저 읽을 것
 
