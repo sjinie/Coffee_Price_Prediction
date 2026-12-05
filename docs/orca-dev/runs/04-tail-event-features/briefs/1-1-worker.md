@@ -183,6 +183,7 @@ Task를 얇은 조각으로 나눠, 조각마다 구현 → 실행 → 확인 �
 - **검증 명령:**
   - `PY -m pytest tests/test_tail_features.py tests/test_dataset.py tests/test_features.py`
   - `git diff --numstat main -- coffee/features.py`
+  - `PY docs/orca-dev/runs/04-tail-event-features/evidence/tail_counts.py` (타깃 열을 읽지 않는다. 첫 세 줄이 225, 139, 433)
 - **수정 가능한 파일:**
   - `coffee/features.py`
   - `tests/test_tail_features.py`
@@ -222,18 +223,28 @@ class BundlePairModel:
 - 오류: `tail_features`는 필요한 열이 없으면 pandas의 `KeyError`가 그대로 난다. `BundlePairModel`은 `base`가 목록에 없으면 `KeyError`다. 따로 감싸지 않는다.
 - 노트북의 fold는 `explore_folds(data, BASIC + TAIL_FEATURES, f"z_{h}", f"target_date_{h}")`로 만든다. 52개가 모두 있는 행만 쓰므로 두 묶음의 학습 행과 평가 행이 같다.
 
+###### 노트북 16의 함수 계약
+
+- **`score(평가 표, 자료, 주기)`.** 탐색, 합성 확인, 리허설이 같은 함수를 부른다. 평가 표는 `walk_forward`의 결과이고, 사건의 켜짐은 자료에서 평가 표의 인덱스(기준일)로 찾는다. 돌려주는 값은 JSON으로 쓸 수 있는 dict다(`open_period`가 기록에 그대로 쓴다. 결측은 `None`).
+  - **평가 행이 0개인 표.** fold가 없으면 `walk_forward`는 열이 `y, pred, year, train_up_rate`뿐인 빈 표를 돌려준다(`p_base`, `p_tail` 열이 없다). `score`는 행 수를 먼저 보고, 0이면 확률 열을 읽지 않고 두 후보의 판정 A를 판정 불가, 사건 5개의 사건 수를 0, 판정 E를 판정 불가, 묶음 비교를 값 없음으로 돌려준다.
+- **`check_folds(folds, y)`.** 탐색 함수가 `walk_forward`를 부르기 전에 부른다. 어느 fold든 학습 행의 `y > 0`이 한 클래스뿐이면 `AssertionError`로 멈춘다(`LogisticModel`은 한 클래스로 학습하지 못한다. 방어 코드를 넣어 넘어가지 않고 멈춘다). fold가 없으면 그냥 지난다. 리허설의 학습 행은 탐색의 마지막 fold(평가 연도 2019)의 학습 행을 포함하므로(같은 피처와 타깃, 목표일의 끝만 뒤로 간다) 탐색에서 이 검사를 지나면 리허설의 학습 행에도 두 클래스가 있다.
+- **`open_rehearsal(쌍, 자료, 기록 경로, score=score)`.** 기록(`기록 경로`)에 이 Run의 리허설 줄이 없을 때만 `open_period("rehearsal", RUN, …, log_path=기록 경로)`를 한 번 부른다. `open_period`가 예외를 올리면(그때 `open_period`는 이미 오류 줄을 기록했다) `Exception`을 잡아 넘어가고, 어느 경우든 기록을 다시 읽어 이 Run의 줄을 돌려준다. 실제 실행은 `coffee.validation.OPENINGS`를, 합성 확인은 임시 파일 경로를 넘긴다. 합성 확인도 대역이 아니라 실제 `open_period`를 부른다.
+- **`rehearsal_result(기록의 줄, 탐색 판정)`.** 기록의 줄에서 결과와 문장을 만든다. `error`가 있으면 결과 없이 "리허설 결과가 없다"와 오류 이름을 낸다. 날짜 검사(평가 기준일·목표일이 2020-01-01–2021-12-31)는 이 함수 안에 있다.
+- **저장 함수 둘(탐색 결과, 리허설 결과).** 저장할 함수를 인자로 받는다. 실제 실행은 `common.save_result`, 합성 확인은 받은 값을 담아 두기만 하는 대역을 넘긴다.
+- **`synthetic_run()`.** 합성 확인 전체를 부르는 함수 하나. `assert`가 있는 함수와 저장·개봉을 부르는 함수는 모두 여기서 닿아야 한다(`nb_check.py`가 본다).
+
 ###### 극단치 피처의 정의
 
 `t`는 행(거래일), 창은 모두 그 행을 포함해 뒤로 센 거래일 수다.
 
 | 피처 | 정의 | 결측 |
 |---|---|---|
-| `big_move_n20` | `big_t = 1`(`\|ret_t\| > 2·sigma_{t−1}`일 때) 또는 `0`. 최근 20행의 `big` 합 | `ret_t`가 결측이면 `big_t = 0`. `sigma_{t−1}`이 결측이면 `big_t`가 결측이고, 창에 결측이 있으면 결측 |
+| `big_move_n20` | `big_t = 1`(`\|ret_t\| > 2·sigma_{t−1}`일 때) 또는 `0`. 최근 20행의 `big` 합 | 먼저 `sigma_{t−1}`을 본다. 결측이면 `ret_t`와 상관없이 `big_t`가 결측이다. `sigma_{t−1}`이 있고 `ret_t`가 결측이면 `big_t = 0`. 창 20행이 다 차지 않았거나 창에 `big`의 결측이 있으면 결측 |
 | `drawdown_250` | `log_price_t − max(log_price_{t−249 … t})`. 0 이하 | 창 250행이 다 차지 않았거나 결측이 있으면 결측 |
 | `cot_net_pct_3y` | 직전 756행(`t` 제외)의 `cot_net_oi` 가운데 결측이 아닌 값 중 `cot_net_oi_t`보다 작은 값의 비율(0–1) | `cot_net_oi_t`가 결측이거나 직전 756행의 결측이 아닌 값이 504개보다 적으면 결측 |
-| `br_cold_excess_21` | 최근 21행의 `max(0, −2 − br_tmin7_z_frost)` 합 | 창에 `br_tmin7_z_frost`의 결측이 있으면 결측 |
+| `br_cold_excess_21` | 최근 21행의 `max(0, −2 − br_tmin7_z_frost)` 합 | 창 21행이 다 차지 않았거나 창에 `br_tmin7_z_frost`의 결측이 있으면 결측(부분합을 내지 않는다) |
 | `br_cold_since` | `br_tmin7_z_frost ≤ −2`였던 가장 최근 행(`t` 포함)부터 지난 행 수. 그 행 자신은 0. 250에서 자른다 | 아직 그런 행이 없으면 250. `br_tmin7_z_frost`의 첫 유효값보다 앞의 행은 결측. 그 뒤의 결측 행은 꺼진 날로 보고 수를 이어 센다 |
-| `br_drought_excess_63` | 최근 63행의 `max(0, −1.5 − br_rain90_z)` 합 | 창에 `br_rain90_z`의 결측이 있으면 결측 |
+| `br_drought_excess_63` | 최근 63행의 `max(0, −1.5 − br_rain90_z)` 합 | 창 63행이 다 차지 않았거나 창에 `br_rain90_z`의 결측이 있으면 결측(부분합을 내지 않는다) |
 | `br_drought_since` | `br_rain90_z ≤ −1.5`였던 가장 최근 행부터 지난 행 수. `br_cold_since`와 같은 규칙 | `br_cold_since`와 같다 |
 
 기준값(2, 20, 250, 756, 504, −2, 21, −1.5, 63, 자르는 값 250)은 `coffee/features.py`의 모듈 상수로 한 곳에 둔다.
