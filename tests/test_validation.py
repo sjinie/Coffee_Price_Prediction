@@ -912,3 +912,36 @@ def test_call_verdict_drops_resamples_without_up_calls(monkeypatch, without_up_c
         assert np.isclose(result["precision_gap_q05"], result["precision_up"] - result["up_rate"])
         assert np.isclose(result["wrong_gap_q05"], result["wrong_rate_random"] - result["wrong_rate"])
         assert result["passed"]
+
+
+def test_three_class_f1_must_beat_the_best_baseline_not_the_worst():
+    """macro-F1이 '늘 한 클래스' 기준선(0.167)보다는 높고 무작위 기준선(약 0.333)보다는 낮으면 탈락한다."""
+    label = np.tile(CLASSES, 100)
+    # 상승·보합 행은 상승, 하락 행은 보합으로 예측한다 → macro-F1 = (2/3 + 0 + 0) / 3
+    prob = np.where((label == -1)[:, None], [0.2, 0.6, 0.2], [0.1, 0.2, 0.7])
+    result = validation.three_class_verdict(label, prob, np.full((300, 3), 1 / 3), block=5)
+    assert np.isclose(result["f1_macro"], 2 / 9)
+    assert max(result["f1_always_up"], result["f1_always_flat"], result["f1_always_down"]) < result["f1_macro"]
+    assert result["f1_macro"] < result["f1_random"]
+    assert not result["pass_f1"] and not result["passed"]
+
+
+def test_call_verdict_gaps_are_5_percent_quantiles_of_resampled_gaps():
+    label, call = call_sample()
+    precision_gaps, wrong_gaps = [], []
+    for idx in evaluate._block_samples(len(label), 20, N_RESAMPLE, validation.SEED):
+        sample_label, sample_call = label[idx], call[idx]
+        up_calls, down_calls = sample_call == 1, sample_call == -1
+        if not up_calls.any():
+            continue
+        up_rate, down_rate = np.mean(sample_label == 1), np.mean(sample_label == -1)
+        n_calls = up_calls.sum() + down_calls.sum()
+        wrong = np.sum(up_calls & (sample_label == -1)) + np.sum(down_calls & (sample_label == 1))
+        precision_gaps.append(np.mean(sample_label[up_calls] == 1) - up_rate)
+        wrong_gaps.append((up_calls.sum() * down_rate + down_calls.sum() * up_rate - wrong) / n_calls)
+    result = validation.call_verdict(label, call, block=20)
+    assert np.isclose(result["precision_gap_q05"], np.percentile(precision_gaps, 5))
+    assert np.isclose(result["wrong_gap_q05"], np.percentile(wrong_gaps, 5))
+    # 5% 분위는 95% 분위와 실제로 다르다(분위 수준을 바꾸면 위 비교가 실패한다)
+    assert np.percentile(precision_gaps, 5) < np.percentile(precision_gaps, 95) - 0.01
+    assert np.percentile(wrong_gaps, 5) < np.percentile(wrong_gaps, 95) - 0.01
