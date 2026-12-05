@@ -327,6 +327,35 @@ data/sources/*.parquet ─(date ≤ 2019-12-31로 자름)→ dataset.build(sourc
 
 마지막 루프의 리뷰가 완료 기준 10, 11을 Run 전체로 확인한다.
 
+### 루프 3: PR 리뷰의 지적 수정
+
+PR #22의 독립 리뷰(사용자의 별도 세션, 검토 커밋 `cbf2108`, 원문 `reviews/pr-22.md`)가 병합을 보류했다. 계획한 루프 수(2)를 넘지만 사용자가 수정 조건을 직접 정했다("빈 결과도 저장할 수 있도록 수정하고, 모든 fold가 빈 경우를 회귀 테스트로 확인"). 회귀 확인은 pytest가 아니라 노트북의 합성 확인 셀에 둔다. 노트북 셀은 `matplotlib`를 import하는데 CI의 pytest 환경에는 `matplotlib`가 없어, 셀을 실행하는 pytest는 CI에서 건너뛰게 된다. Run 2의 같은 종류의 지적(노트북 14)도 합성 확인 셀로 고쳤다. 이 루프는 Reviewer를 따로 부르지 않고 Coordinator의 기계적 검사와 PR의 재리뷰로 확인한다(사용자 지시로 줄인 검증).
+
+#### Task 3-1: 빈 fold에서도 결과 저장을 지나 리허설 개봉 호출에 닿는다
+
+- **담당:** Worker (claude-opus-5-5)
+- **설명:** 노트북 15의 결과 저장 셀(`save_run`)은 탐색에 쓴 행이 하나도 없으면(모든 후보의 fold가 빔) `assert INPUT_END <= END and USED["기준일"]`에서 `AssertionError`로 멈춰 리허설 절에 닿지 못한다. 첫 셀의 등록은 "12개가 모두 판정 불가여도 리허설은 한 번 연다"이다. 이 경우에도 저장을 지나 개봉 호출에 닿게 고치고, 그 경로를 합성 확인 셀이 같은 함수로 돌리게 한다.
+- **맡은 완료 기준:** 8, 9, 11
+- **수락 기준:**
+  - [ ] 탐색 결과의 날짜 검사(`INPUT_END <= END`, `check_dates`)와 저장할 dict 만들기가 `define` 셀의 함수 하나에 있고, `save_run` 셀은 그 함수가 돌려준 것을 저장한다(검사가 저장보다 먼저다). 쓴 행의 날짜 목록이 비어도 검사를 통과한다. 쓴 행이 있을 때의 상한 검사(기준일·목표일이 2019-12-31 이하)는 그대로다. `save_run` 셀에 함수 밖의 `assert`가 남지 않는다.
+  - [ ] `synthetic_run` 셀이 fold가 없는 자료의 판정 표(`v_syn`, `pairs_syn`, `years_syn`, `used_syn`)를 **그 같은 함수**에 넣어 예외 없이 dict를 받고 `json.dumps`로 직렬화한다.
+  - [ ] 리허설 절에서 "탐색 판정 표에서 리허설 후보를 정하는 것"(후보 이름, 모델 클래스, config, 타깃 열, 탐색의 판정 B)과 "후보 하나로 개봉 함수를 부르는 것"이 각각 함수이고, 개봉하는 함수는 개봉 함수(실제로는 `open_period`)를 인자로 받는다. `rehearsal_open` 셀은 기록에 이 Run의 줄이 없을 때만 그 함수에 실제 `open_period`를 넘긴다(지금의 조건 그대로).
+  - [ ] `rehearsal_synthetic_run` 셀이 그 두 함수를 `v_syn`(12개가 모두 판정 불가인 판정 표)과 호출 인자만 기록하는 대역으로 돌려 다음을 `assert`한다. 대역이 정확히 한 번 불린다. `candidate`가 `LogisticModel · 3분류 학습 · 5거래일`이고 `model_class`가 `ThreeClassModel`이며 config의 `base`가 `LogisticModel`, `horizon`이 5다. 대역이 받은 `score`에 평가 행이 0개인 표를 넣으면 예외 없이 두 판정 모두 판정 불가다. 대역은 파일에 쓰지 않는다.
+  - [ ] 수정을 되돌리면 합성 확인이 실패한다. (a) 날짜 검사 함수에 `assert used["기준일"]`을 넣으면 `synthetic_run` 셀이 실패한다. (b) 후보를 정하는 함수가 판정 표를 무시하고 실제 후보(`LightGBMClassifier`·큰 추세만 학습·5거래일)를 돌려주게 바꾸면 `rehearsal_synthetic_run` 셀이 실패한다. 두 실패 출력을 결정 기록에 붙인다. 변이는 저장소 밖 사본에서 하고(개봉 셀 앞까지만 실행), 커밋하지 않는다.
+  - [ ] 노트북 15를 처음부터 끝까지 다시 실행한 뒤 `notebooks/results/three_class_selective.json`과 `notebooks/period_openings.jsonl`이 실행 전과 바이트 단위로 같다. 실제 `open_period`는 불리지 않는다(이 Run의 기록이 이미 있다).
+- **지켜야 할 것:**
+  - 첫 셀(`registration`)은 한 글자도 고치지 않는다. 판정 규칙, 후보, 순서, 문턱, 채점은 바꾸지 않는다. 실제 자료의 출력 수치가 달라지면 안 된다.
+  - 실제 리허설을 다시 열지 않는다. 노트북을 실행하기 전에 `notebooks/period_openings.jsonl`이 두 줄이고 둘째 줄의 `run`이 `03-three-class-selective`인지 확인한다. 아니면 실행하지 말고 멈춰서 묻는다. 그 파일을 지우거나 옮기거나 다른 이름으로 바꾸지 않는다.
+  - 합성 확인에서 실제 `open_period`를 부르지 않는다. 대역은 인자를 리스트에 담기만 한다.
+  - 고치는 범위는 위 수락 기준에 필요한 만큼이다. 새 클래스, 새 모듈, 새 파일, 설정 옵션을 만들지 않는다. 뒤의 셀이 쓰는 이름(`CANDIDATE`, `CLASS_R`, `CONFIG_R` 등)은 그대로 두고 함수의 결과에서 채워도 된다. `coffee/` 아래와 `tests/`는 고치지 않는다(고쳐야 한다고 판단하면 멈추고 묻는다).
+  - 노트북은 처음부터 끝까지 다시 실행한 상태(출력 포함)로 커밋한다. 커밋 제목은 Conventional Commits 형식(`fix(notebooks): …`)이다. `Run:`, `Task:` 줄은 메시지의 마지막 단락에 둔다.
+- **알아둘 것:** PR 리뷰 원문은 `docs/orca-dev/runs/03-three-class-selective/reviews/pr-22.md`다. `check_dates`와 `three_class_result`는 이미 빈 입력을 처리하고 `synthetic_run` 셀이 둘을 따로 돌린다. 빠진 것은 `save_run` 셀 안의 인라인 `assert`다(합성 확인이 닿지 않는 자리). `rehearsal_setup` 셀은 후보 준비를 전역 이름(`H_R`, `MODEL_R`, `MODE_R`, `CLASS_R`, `CONFIG_R`, `TARGET_R`, `TARGET_DATE_R`, `explore_row`, `CANDIDATE`, `REASON`)으로 하고 `rehearsal_score(table)`가 `MODE_R`, `H_R`, `data_r`를 전역에서 읽는다. `rehearsal_open` 셀은 개봉 뒤 `(opening["candidate"], opening["model"], opening["config"]) == (CANDIDATE, CLASS_R.__name__, CONFIG_R)`를 `assert`한다. 사본 노트북을 다른 폴더에서 실행할 때 nbconvert의 `--ExecutePreprocessor.cwd`는 없는 옵션이다. `nbclient.NotebookClient(nb, resources={"metadata": {"path": "notebooks"}})`를 쓴다(`decisions/2-1.md`). 사본에는 `rehearsal_open` 셀과 그 뒤를 넣지 않는다. `data/sources/`는 이 워크트리에 있다(git에는 없다).
+- **검증 명령:** `PY -m jupyter nbconvert --to notebook --execute --inplace notebooks/15_three_class_selective.ipynb` (오류 없음), `git status --short notebooks/results notebooks/period_openings.jsonl` (빈 출력), `PY -m pytest` (219 passed, 17 skipped)
+- **수정 가능한 파일:** `notebooks/15_three_class_selective.ipynb`, `docs/images/15_three_class_selective.png`(다시 실행해 바이트가 달라질 때만)
+- **선행 Task:** 없음
+- **분야:** 없음
+- **크기:** S
+
 ## 위험과 대응
 
 | 위험 | 영향 | 대응 |
