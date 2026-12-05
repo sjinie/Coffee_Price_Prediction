@@ -297,13 +297,14 @@ data/sources/*.parquet ─(date ≤ 2019-12-31로 자름)→ dataset.build(sourc
   - [ ] 개봉 셀은 "이 Run의 리허설 기록이 있으면 읽고 없을 때만 연다"이고 `open_period`의 예외를 잡지 않는다. 기록에서 리허설 결과를 정하는 부분은 함수이고, 실제 호출보다 앞의 셀이 그 함수를 합성 기록 셋(이 Run의 줄이 없음, 정상 줄 하나, 오류 줄 하나)으로, 채점 함수를 리허설 자료 모양의 합성 표 둘(0행, 한 클래스)로 `assert`한다. 오류 줄에서는 "리허설 결과가 없다"가 나온다.
   - [ ] 개봉 뒤 `notebooks/period_openings.jsonl`에 줄 하나만 늘었고, 노트북을 한 번 더 실행해도 그 파일과 결과 JSON이 바이트 단위로 같다.
 - **지켜야 할 것:**
-  - 실제 개봉은 한 번이다. 개봉 셀까지의 셀을 먼저 실행해 합성 확인이 통과하는 것을 본 뒤에 노트북 전체를 실행한다. 개봉이 오류로 끝나면 다시 열지 않고, 기록 파일을 고치지 않고, 멈춰서 보고한다.
+  - 실제 개봉은 한 번이고 순서는 셋이다. ① 사전 점검: 개봉 셀의 **바로 앞 셀까지만** 담은 노트북 사본(개봉 셀과 그 뒤는 넣지 않는다)을 저장소 밖 임시 위치에 만들어 `--ExecutePreprocessor.cwd=notebooks`로 실행한다. 사본에 `open_period(` 호출이 없는 것을 `grep`으로 확인한 뒤 실행하고, 합성 확인 셀이 통과하고 `git diff --stat main -- notebooks/period_openings.jsonl`이 비어 있는 것을 본다. ② 개봉: 노트북 전체를 검증 명령의 nbconvert로 실행한다. 이 실행이 유일한 개봉이다. ③ 재실행: 같은 명령을 한 번 더 실행해 기록과 결과 JSON이 그대로인지 본다.
+  - 개봉(②)이 오류로 끝나면 기록 파일을 고치지 않고 그 자리에서 멈춰, 오류와 기록에 생긴 줄을 조율 담당에게 질문으로 보내고 기다린다. 조율 담당이 기록을 확인하고 답한 뒤에, 같은 Worker가 이 Task 안에서 노트북을 다시 실행해(기록의 오류 줄을 읽는 분기) "리허설 결과가 없다"와 결과 JSON을 남기고 ③을 한다. 어느 경우에도 `open_period`를 다시 부르지 않는다.
   - 합성 확인은 `open_period`를 부르지 않는다. `notebooks/period_openings.jsonl`의 Run 2 줄을 지우거나 고치지 않는다. 파일을 지운 채로 노트북을 실행하지 않는다.
   - 첫 셀과 탐색 부분의 셀은 고치지 않는다(결과 JSON에 리허설 결과를 더하는 저장은 리허설 절에서 한다). 리허설 결과의 문장은 등록한 표에서 판정 B를 기준으로 계산해 출력한다. 손으로 적지 않는다.
   - 리허설 구간의 자료로 다른 후보를 평가하거나, 설정을 바꿔 다시 보지 않는다. 봉인 구간(2022년 이후)의 자료는 읽은 직후 버린다.
   - 결과 JSON에 담을 것: 후보(모델, 학습 방식, 주기, 고른 이유의 종류), 개봉 시각은 기록 파일에서 읽은 값, 리허설의 판정 A와 판정 B의 모든 키, 평가 행 수와 기준일·목표일 범위, 등록한 표의 문장, "Run 2가 이 구간을 한 번 봤다"는 사실.
 - **알아둘 것:** `notebooks/14_direction_by_horizon.ipynb`의 리허설 절(자료 자르기, `read_openings`, 개봉 셀, 재실행 때 읽기)이 같은 구조의 앞선 예다. `open_period`는 `score`가 예외를 내도 기록에 오류 줄을 남기고, 같은 Run 이름으로 다시 부르면 `RuntimeError`를 낸다.
-- **검증 명령:** 개봉 전 `git diff --stat main -- notebooks/period_openings.jsonl` (빈 출력) → `PY -m jupyter nbconvert --to notebook --execute --inplace notebooks/15_three_class_selective.ipynb` → `git diff --numstat main -- notebooks/period_openings.jsonl` (`1	0`으로 시작) → `shasum notebooks/period_openings.jsonl notebooks/results/three_class_selective.json` → 같은 nbconvert 명령을 한 번 더 → 같은 `shasum` (두 해시가 그대로) → `PY -m pytest`
+- **검증 명령:** ① 사전 점검의 사본 실행(오류 없음)과 `git diff --stat main -- notebooks/period_openings.jsonl` (빈 출력) → ② `PY -m jupyter nbconvert --to notebook --execute --inplace notebooks/15_three_class_selective.ipynb` → `git diff --numstat main -- notebooks/period_openings.jsonl` (`1	0`으로 시작) → `shasum notebooks/period_openings.jsonl notebooks/results/three_class_selective.json` → ③ 같은 nbconvert 명령을 한 번 더 → 같은 `shasum` (두 해시가 그대로) → `PY -m pytest`
 - **수정 가능한 파일:** `notebooks/15_three_class_selective.ipynb`, `notebooks/results/three_class_selective.json`, `notebooks/period_openings.jsonl`, `docs/images/15_*.png`
 - **선행 Task:** 루프 1의 리뷰 PASS
 - **분야:** 없음
@@ -339,3 +340,5 @@ data/sources/*.parquet ─(date ≤ 2019-12-31로 자름)→ dataset.build(sourc
 
 - (2026-12-05, 사용자) 인터뷰의 추천 답으로 확정하고 구현을 시작한다. 과한 구현과 검증 방어를 줄인다. 줄인 항목은 명세의 "사용자 지시로 줄인 것"에 있다.
 - (2026-12-05, 계획 리뷰 `reviews/0-plan.md`, FAIL 차단 3건) 반영한 것: ① 완료 기준 8과 등록 문구, Task 1-3의 수락 기준에 "한 클래스뿐인 표"의 모양과 판정별 기대 결과를 적었다. ② 등록 문구에 첫 개봉이 오류로 끝났을 때의 경로(그 실행은 멈추고, 다시 실행하면 기록을 읽어 문장을 남긴다)를 적었다. ③ 루프 2를 윤곽에서 Task 2-1, 2-2(수락 기준과 검증 명령 포함)로 바꿨다. 사소 2건(한 클래스 학습 때 두 분류기의 동작이 다르다는 것, "0.6개"가 기댓값이라는 것)도 문장을 고쳤다. 인터페이스의 시그니처와 정의는 바뀌지 않았다. Task 1-1, 1-2의 지시서는 고치기 전의 계획(커밋 `a18169e`)에서 만든 것이고, 그 두 Task에 걸리는 문장 가운데 바뀐 것은 "두 모델 클래스" 절의 한 클래스 학습 문장 하나다(구현할 것은 그대로 "방어 코드를 두지 않는다").
+- (2026-12-05, 계획 재확인 `reviews/0-plan-2.md`, FAIL 차단 1건) 이전 지적 1·3은 해결, 2는 등록 문구는 맞고 Task 2-1의 실행 순서가 두 가지로 읽힌다는 지적이 남았다. Task 2-1에 사전 점검이 어디서 끝나는지(개봉 셀의 바로 앞 셀까지, 사본으로)와 개봉이 오류로 끝났을 때 누가 언제 다시 실행하는지(조율 담당의 답 뒤에 같은 Worker가 같은 Task에서)를 적었다. 리뷰 한도(두 번)를 다 썼으므로 세 번째 계획 리뷰는 받지 않는다. 남은 지적은 루프 2의 Task 2-1에만 걸리므로 Task 1-3은 시작하고, 루프 2는 사용자가 이 처리를 확인한 뒤에 띄운다.
+- (2026-12-05, Worker 2의 보고) Task 1-1, 1-2 지시서의 "인터페이스" 절이 비어 있었다. 지시서를 계획에서 뽑는 Coordinator의 스크립트가 코드 블록 안의 `# coffee/…` 주석을 제목으로 읽어 절을 첫 줄에서 잘랐다. 두 Worker는 `plan.md`의 "경계와 인터페이스" 절을 직접 읽어 구현했다. 이미 읽힌 두 지시서는 고쳐 쓰지 않는다. 스크립트를 고쳤고 Task 1-3부터는 고친 스크립트로 만든다.
