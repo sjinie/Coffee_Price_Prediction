@@ -321,6 +321,70 @@ def three_class_verdict(label, prob, base, block: int) -> dict:
     }
 
 
+def _ratio(count, total) -> float:
+    return float(count / total) if total else float("nan")
+
+
+def _call_rates(label: np.ndarray, call: np.ndarray) -> dict:
+    """방향 예측의 정밀도·오판율과 그 기준값. 계산할 수 없는 비율은 NaN."""
+    up, down = label == 1, label == -1
+    n_calls, n_up_calls = int(np.sum(call != 0)), int(np.sum(call == 1))
+    up_rate, down_rate = _ratio(up.sum(), len(label)), _ratio(down.sum(), len(label))
+    wrong = np.sum((call == 1) & down) + np.sum((call == -1) & up)
+    return {
+        "precision_up": _ratio(np.sum((call == 1) & up), n_up_calls),
+        "up_rate": up_rate,
+        "wrong_rate": _ratio(wrong, n_calls),
+        # 같은 수의 상승·하락 예측을 무작위 행에 냈을 때의 기대 오판율
+        "wrong_rate_random": _ratio(n_up_calls * down_rate + (n_calls - n_up_calls) * up_rate, n_calls),
+    }
+
+
+def call_verdict(label, call, block: int) -> dict:
+    """방향 예측 판정(B). 예측을 내지 않은 행이 있는 예측을 판정한다.
+
+    label: 실제 라벨(−1, 0, 1). call: 방향 예측(1 상승, −1 하락, 0 예측을 내지 않음).
+    block은 블록 bootstrap의 블록 길이(예측 주기 h)다.
+    """
+    label = np.asarray(label)
+    call = np.asarray(call)
+    n = len(label)
+    n_calls, n_up_calls = int(np.sum(call != 0)), int(np.sum(call == 1))
+    rates = _call_rates(label, call)
+
+    precision_gaps, wrong_gaps = [], []
+    if n_calls >= 30 and n_calls >= 2 * block and n_up_calls > 0:
+        for idx in _block_samples(n, block, N_RESAMPLE, SEED):
+            if np.any(call[idx] == 1):
+                sample = _call_rates(label[idx], call[idx])
+                precision_gaps.append(sample["precision_up"] - sample["up_rate"])
+                wrong_gaps.append(sample["wrong_rate_random"] - sample["wrong_rate"])
+    valid = float(len(precision_gaps) / N_RESAMPLE)  # bootstrap을 돌리지 않았으면 0.0
+    undetermined = valid < 0.5
+    if undetermined:
+        precision_gap_q05 = wrong_gap_q05 = float("nan")
+    else:
+        precision_gap_q05 = float(np.percentile(precision_gaps, 5))
+        wrong_gap_q05 = float(np.percentile(wrong_gaps, 5))
+    pass_precision = bool(precision_gap_q05 > 0)  # NaN이면 False
+    pass_wrong = bool(wrong_gap_q05 > 0)
+
+    return {
+        "n": n,
+        "n_calls": n_calls,
+        "n_up_calls": n_up_calls,
+        "coverage": _ratio(n_calls, n),
+        **rates,
+        "precision_gap_q05": precision_gap_q05,
+        "wrong_gap_q05": wrong_gap_q05,
+        "valid": valid,
+        "pass_precision": pass_precision,
+        "pass_wrong": pass_wrong,
+        "undetermined": undetermined,
+        "passed": bool((not undetermined) and pass_precision and pass_wrong),
+    }
+
+
 def _spearman(x: np.ndarray, y: np.ndarray) -> float:
     if x.min() == x.max() or y.min() == y.max():
         return float("nan")
