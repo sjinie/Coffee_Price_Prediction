@@ -234,6 +234,93 @@ def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
     }
 
 
+CLASSES = np.array([-1, 0, 1])  # 3분류 확률 열의 순서: [하락, 보합, 상승]
+
+
+def direction_call(prob) -> np.ndarray:
+    """세 확률에서 방향 예측을 낸다. prob은 (n, 3)이고 열 순서는 [하락, 보합, 상승].
+
+    상승 확률이 다른 두 확률보다 크면 1, 하락 확률이 다른 두 확률보다 크면 −1, 그 밖(보합이 가장 크거나 동률)은 0.
+    """
+    p = np.asarray(prob, dtype=float)
+    down, flat, up = p[:, 0], p[:, 1], p[:, 2]
+    return np.where((up > down) & (up > flat), 1, np.where((down > up) & (down > flat), -1, 0))
+
+
+def _macro_f1_3(label: np.ndarray, pred: np.ndarray) -> np.ndarray:
+    """마지막 축을 기준으로 세 클래스 F1의 평균. 실제에도 예측에도 없는 클래스의 F1은 0."""
+    scores = []
+    for k in CLASSES:
+        actual, predicted = label == k, pred == k
+        tp = (actual & predicted).sum(axis=-1)
+        denom = actual.sum(axis=-1) + predicted.sum(axis=-1)
+        scores.append(np.where(denom > 0, 2 * tp / np.maximum(denom, 1), 0.0))
+    return sum(scores) / 3
+
+
+def three_class_verdict(label, prob, base, block: int) -> dict:
+    """3분류 판정(A).
+
+    label: 실제 라벨(−1, 0, 1). prob, base: (n, 3)이고 열 순서는 [하락, 보합, 상승].
+    base는 행마다 그 fold 학습 구간의 클래스 비율이다. block은 블록 bootstrap의 블록 길이(예측 주기 h)다.
+    """
+    label = np.asarray(label)
+    prob = np.asarray(prob, dtype=float)
+    base = np.asarray(base, dtype=float)
+    if not np.all((prob >= 0.0) & (prob <= 1.0)):
+        raise ValueError("prob은 [0, 1] 범위여야 한다")
+    n = len(label)
+    nan = float("nan")
+    onehot = (label[:, None] == CLASSES).astype(float)
+
+    def mean_auc(rows) -> float:
+        return float(np.mean([roc_auc_score(onehot[rows, k], prob[rows, k]) for k in range(3)]))
+
+    if onehot.any(axis=0).all():
+        auc = mean_auc(slice(None))
+        boot_aucs = [mean_auc(idx) for idx in _block_samples(n, block, N_RESAMPLE, SEED)
+                     if onehot[idx].any(axis=0).all()]
+        auc_valid = float(len(boot_aucs) / N_RESAMPLE)
+        undetermined = auc_valid < 0.5
+        auc_q05 = nan if undetermined else float(np.percentile(boot_aucs, 5))
+    else:
+        auc, auc_valid, auc_q05, undetermined = nan, 0.0, nan, True
+    pass_auc = bool(auc_q05 > 0.5)  # NaN이면 False
+
+    if n:
+        f1_macro = float(_macro_f1_3(label, direction_call(prob)))
+        f1_always_up, f1_always_flat, f1_always_down = (float(_macro_f1_3(label, np.full(n, k))) for k in (1, 0, -1))
+        # 행마다 base의 비율로 클래스를 뽑는다: 균등 난수가 누적 비율의 경계 몇 개를 넘었는지가 클래스 번호다
+        draws = np.random.default_rng(SEED).random((N_RESAMPLE, n))
+        random_pred = CLASSES[(draws[..., None] >= np.cumsum(base, axis=1)[:, :2]).sum(axis=-1)]
+        f1_random = float(_macro_f1_3(label, random_pred).mean())
+        brier = float(np.mean(((prob - onehot) ** 2).sum(axis=1)))
+        base_brier = float(np.mean(((base - onehot) ** 2).sum(axis=1)))
+    else:
+        f1_macro = f1_always_up = f1_always_flat = f1_always_down = f1_random = brier = base_brier = nan
+    pass_f1 = bool(f1_macro > max(f1_always_up, f1_always_flat, f1_always_down, f1_random))
+    pass_brier = bool(brier < base_brier)
+
+    passed = bool((not undetermined) and pass_auc and pass_f1 and pass_brier)
+    return {
+        "auc": auc,
+        "auc_q05": auc_q05,
+        "auc_valid": auc_valid,
+        "f1_macro": f1_macro,
+        "f1_always_up": f1_always_up,
+        "f1_always_flat": f1_always_flat,
+        "f1_always_down": f1_always_down,
+        "f1_random": f1_random,
+        "brier": brier,
+        "base_brier": base_brier,
+        "pass_auc": pass_auc,
+        "pass_f1": pass_f1,
+        "pass_brier": pass_brier,
+        "undetermined": undetermined,
+        "passed": passed,
+    }
+
+
 def _spearman(x: np.ndarray, y: np.ndarray) -> float:
     if x.min() == x.max() or y.min() == y.max():
         return float("nan")
