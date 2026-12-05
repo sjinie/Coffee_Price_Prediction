@@ -619,3 +619,22 @@ def test_information_coefficient_rejects_different_lengths():
 
     with pytest.raises(ValueError):
         information_coefficient(np.arange(100.0), np.arange(99.0), block=5)
+
+
+# ---------- walk_forward: predict가 표를 돌려줄 때 ----------
+
+def test_walk_forward_puts_dataframe_prediction_columns_in_place_of_pred():
+    class TableModel(make_model_class()):
+        def predict(self, data, rows):
+            super().predict(data, rows)
+            return pd.DataFrame({"p_up": np.full(len(rows), 0.6), "p_down": np.asarray(rows, float)})
+
+    data = make_data()
+    folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
+    table = walk_forward(data, folds, TableModel, {}, TARGET)
+
+    assert list(table.columns) == ["y", "p_up", "p_down", "year", "train_up_rate"]
+    test_rows = np.concatenate([test for _, _, test in folds])
+    assert table.index.equals(data.index[test_rows])  # 인덱스는 평가 행의 기준일(행 순서 그대로)
+    assert np.allclose(table["p_up"], 0.6) and np.allclose(table["p_down"], test_rows)
+    assert np.allclose(table["y"], data[TARGET].to_numpy()[test_rows])

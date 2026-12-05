@@ -57,16 +57,20 @@ def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.Data
     모델은 기존 모델들과 같은 fit(data, rows, y) / predict(data, rows)를 가진다.
     돌려주는 표(평가 행마다 한 줄, 인덱스는 기준일): y(타깃의 실제 값), pred(예측),
     year(평가 연도), train_up_rate(그 fold 학습 행에서 타깃이 0보다 큰 비율).
+    predict가 DataFrame을 돌려주면 pred 열 대신 그 DataFrame의 열들을 싣는다.
     """
     y = data[target].to_numpy()
     parts = []
     for year, train, test in folds:
         model = model_class(**copy.deepcopy(config))
         model.fit(data, train, y[train])
-        pred = np.asarray(model.predict(data, test), dtype=float)
+        pred = model.predict(data, test)
+        # 표를 돌려주는 모델(3분류 확률 등)은 pred 자리에 그 열들을 싣는다
+        columns = ({name: pred[name].to_numpy() for name in pred.columns} if isinstance(pred, pd.DataFrame)
+                   else {"pred": np.asarray(pred, dtype=float)})
         train_up_rate = float(np.mean(y[train] > 0))
         parts.append(pd.DataFrame(
-            {"y": y[test], "pred": pred, "year": year, "train_up_rate": train_up_rate},
+            {"y": y[test], **columns, "year": year, "train_up_rate": train_up_rate},
             index=data.index[test],
         ))
     if not parts:
