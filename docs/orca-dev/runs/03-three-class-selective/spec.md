@@ -42,7 +42,7 @@
 5. 노트북 15의 첫 셀에 가설, 후보, 판정 규칙이 `plan.md`의 "계산 전 등록"과 글자 그대로 적혀 있고, 그 셀만 담은 커밋이 결과를 담은 커밋보다 앞선다. (확인: `git log --oneline -- notebooks/15_*.ipynb`, 첫 셀과 `plan.md`의 대조)
 6. 노트북 15의 결과에 후보 12개 각각의 판정(3분류 학습 후보는 `three_class_verdict`, 큰 추세만 학습 후보는 `binary_verdict`, 모든 후보의 `call_verdict`)과 평가 행 수, 예측을 낸 비율이 표로 있다. 시험한 후보의 수(12)와 판정의 수(24), 판정별 통과 수, "AUC 조건은 통과하고 Brier 조건에서만 탈락한 후보의 수", 연도별 지표 표(판정 없음), 가설 T1·S1·N1의 판정, 리허설에 올릴 후보가 계산 결과에서 출력되고 `notebooks/results/three_class_selective.json`에 있다. (확인: 노트북 실행 결과, JSON)
 7. 노트북 15의 탐색 부분은 2019-12-31 이하로 자른 원자료로 만든 데이터셋만 쓴다. 입력 관측일의 최댓값과 학습·평가에 쓴 행의 기준일·목표일 최댓값이 출력돼 있고 모두 2019-12-31 이하다. (확인: 노트북의 자료 범위 출력과 `assert`)
-8. 노트북 15에 탐색 루프와 리허설 채점이 쓰는 것과 같은 함수를 합성 입력(평가 행이 0개인 표, 한 클래스뿐인 표, fold가 없는 자료)으로 돌리는 셀이 실제 `open_period` 호출보다 앞에 있고, 세 입력 모두 예외 없이 판정 불가·탈락이 된다. (확인: 노트북 실행 결과, 셀의 순서)
+8. 노트북 15에 탐색 루프와 리허설 채점이 쓰는 것과 같은 함수를 합성 입력(평가 행이 0개인 표, 한 클래스뿐인 표, fold가 없는 자료)으로 돌리는 셀이 실제 `open_period` 호출보다 앞에 있고, 세 입력 모두 예외 없이 끝나며 어느 판정도 통과가 아니다(`passed`가 거짓). 평가 행이 0개인 표와 fold가 없는 자료는 두 판정이 모두 판정 불가다. 한 클래스뿐인 표는 모든 행의 `z_h`가 `2·√h`이고(3분류 라벨이 모두 상승이고 `z_h > 0`도 모두 참이다) 모든 행에 상승을 예측하는 표이며, 판정 A(`three_class_verdict`와 `binary_verdict` 둘 다)는 판정 불가이고 판정 B는 탈락이다. (확인: 노트북 실행 결과, 셀의 순서)
 9. 리허설 구간을 이 Run의 이름으로 한 번 열었다. `notebooks/period_openings.jsonl`에 `run`이 `03-three-class-selective`이고 `period`가 `rehearsal`인 줄이 정확히 하나 있고, `sealed`인 줄은 없고, Run 2의 줄은 `main`의 것과 바이트 단위로 같다. 노트북 15를 다시 실행해도 줄이 늘지 않고 결과 JSON이 같다. (확인: 기록 파일, `git diff main -- notebooks/period_openings.jsonl`이 줄 하나의 추가만 보인다, 재실행 전후 비교)
 10. 운영 경로와 지난 실험이 바뀌지 않았다. `git diff --stat main -- model_artifacts coffee/pipeline.py coffee/api.py coffee/db.py coffee/features.py coffee/dataset.py frontend 'notebooks/0*.ipynb' 'notebooks/1[0-4]*.ipynb' notebooks/results/direction_by_horizon.json notebooks/results/ic_by_horizon.json`의 출력이 비어 있다. (확인: 명령 출력)
 11. `PY -m pytest`가 통과한다. 수집한 테스트 수가 Run 전(197개: 180 passed, 17 skipped)보다 줄지 않았다. 노트북 15는 처음부터 끝까지 오류 없이 다시 실행된다. (확인: 명령 출력, `PY -m jupyter nbconvert --to notebook --execute`)
@@ -75,4 +75,5 @@
 | Run 2에서 넘어온 세 가지 | 따로 다루지 않는다. 연도별 지표를 판정 없이 표로 내는 것만 한다 |
 | 후보와 설정 탐색의 범위 | 12개(모델 2 × 학습 방식 2 × 주기 3), 기본 묶음, 설정 고정 |
 | 리허설 | 결과와 무관하게 후보 하나로 한 번 연다. 후보를 고르는 주 판정은 B다 |
+| 계획 리뷰 뒤에 고친 것 (2026-12-05) | 완료 기준 8의 "한 클래스뿐인 표"를 판정별 기대 결과와 함께 다시 적었다(`reviews/0-plan.md` 차단 1. 처음 문장은 세 입력 모두 "판정 불가·탈락"이라고만 했고, 3분류로는 한 클래스여도 `z_h > 0`으로는 두 클래스인 표에서 `binary_verdict`가 통과할 수 있었다). Coordinator가 고쳤고 사용자의 재승인은 받지 않았다 |
 | 수준과 역할 | Hard. Worker 둘은 claude-opus-5-5 medium, Reviewer는 codex gpt-6.2-sol medium. Role 명세는 저장소 안 `docs/orca-dev/roles.md`를 쓰고 사용자가 이번 Run에 지정한 값이 그 위에 온다. Gemini quota가 없어 Researcher·Utility가 필요하면 codex gpt-6-luna를 쓴다 |
