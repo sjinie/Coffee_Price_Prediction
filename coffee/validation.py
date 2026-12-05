@@ -438,3 +438,15 @@ def information_coefficient(feature, target, block: int) -> dict:
         "valid": float(len(boot) / N_RESAMPLE),
         "significant": bool(low > 0.0 or high < 0.0),
     }
+
+
+def count_events(positions, gap: int) -> int:
+    """켜진 날의 위치(거래일 축에서의 정수 위치)에서 서로 떨어진 사건의 수.
+
+    이웃한 두 위치 사이의 꺼진 날 수(차이 − 1)가 gap 이상이면 다른 사건이다. 빈 입력은 0.
+    순서가 섞인 입력은 정렬해서 센다.
+    """
+    pos = np.sort(np.asarray(positions, dtype=int))
+    if len(pos) == 0:
+        return 0
+    return int(1 + np.sum(np.diff(pos) - 1 >= gap))
