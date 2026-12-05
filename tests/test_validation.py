@@ -619,3 +619,329 @@ def test_information_coefficient_rejects_different_lengths():
 
     with pytest.raises(ValueError):
         information_coefficient(np.arange(100.0), np.arange(99.0), block=5)
+
+
+# ---------- walk_forward: predict가 표를 돌려줄 때 ----------
+
+def test_walk_forward_puts_dataframe_prediction_columns_in_place_of_pred():
+    class TableModel(make_model_class()):
+        def predict(self, data, rows):
+            super().predict(data, rows)
+            return pd.DataFrame({"p_up": np.full(len(rows), 0.6), "p_down": np.asarray(rows, float)})
+
+    data = make_data()
+    folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
+    table = walk_forward(data, folds, TableModel, {}, TARGET)
+
+    assert list(table.columns) == ["y", "p_up", "p_down", "year", "train_up_rate"]
+    test_rows = np.concatenate([test for _, _, test in folds])
+    assert table.index.equals(data.index[test_rows])  # 인덱스는 평가 행의 기준일(행 순서 그대로)
+    assert np.allclose(table["p_up"], 0.6) and np.allclose(table["p_down"], test_rows)
+    assert np.allclose(table["y"], data[TARGET].to_numpy()[test_rows])
+
+
+# ---------- 3분류 판정(A) ----------
+# 아직 없는 함수라 validation 모듈의 속성으로 부른다. 그래야 다른 테스트 수집이 깨지지 않는다.
+
+CLASSES = np.array([-1, 0, 1])  # prob·base의 열 순서: [하락, 보합, 상승]
+THREE_CLASS_KEYS = {"auc", "auc_q05", "auc_valid", "f1_macro", "f1_always_up", "f1_always_flat", "f1_always_down",
+                    "f1_random", "brier", "base_brier", "pass_auc", "pass_f1", "pass_brier", "undetermined", "passed"}
+
+
+def three_class_sample(n=750, seed=1):
+    """signal_sample과 같은 방식: 실제 클래스의 확률을 높이고 잡음을 더한다."""
+    rng = np.random.default_rng(seed)
+    label = rng.choice(CLASSES, n)
+    onehot = (label[:, None] == CLASSES).astype(float)
+    prob = np.clip(1 / 3 + 0.3 * (onehot - 1 / 3) + rng.normal(0, 0.1, (n, 3)), 0.01, None)
+    return label, prob / prob.sum(axis=1, keepdims=True)
+
+
+def macro_f1_3(label, pred) -> np.ndarray:
+    """마지막 축 기준 세 클래스 F1의 평균. 실제에도 예측에도 없는 클래스의 F1은 0."""
+    scores = []
+    for k in CLASSES:
+        actual, predicted = label == k, pred == k
+        tp = (actual & predicted).sum(-1)
+        denominator = actual.sum(-1) + predicted.sum(-1)
+        scores.append(np.where(denominator > 0, 2 * tp / np.maximum(denominator, 1), 0.0))
+    return sum(scores) / 3
+
+
+def spy_block_samples(monkeypatch):
+    calls, real = [], evaluate._block_samples
+
+    def fake(n, block, n_boot, seed):
+        calls.append((n, block, n_boot, seed))
+        return real(n, block, n_boot, seed)
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake)
+    return calls
+
+
+@pytest.mark.parametrize("prob, call", [
+    ([0.2, 0.3, 0.5], 1),
+    ([0.5, 0.3, 0.2], -1),
+    ([0.3, 0.4, 0.3], 0),   # 보합이 가장 크다
+    ([0.4, 0.2, 0.4], 0),   # 상승과 하락이 동률
+    ([0.2, 0.4, 0.4], 0),   # 상승과 보합이 동률
+    ([0.4, 0.4, 0.2], 0),   # 하락과 보합이 동률
+])
+def test_direction_call_needs_strictly_largest_probability(prob, call):
+    assert list(validation.direction_call(np.array([prob]))) == [call]
+
+
+def test_three_class_verdict_rejects_random_probabilities():
+    rng = np.random.default_rng(2)
+    label, prob = rng.choice(CLASSES, 750), rng.dirichlet(np.ones(3), 750)
+    result = validation.three_class_verdict(label, prob, np.full((750, 3), 1 / 3), block=20)
+    assert not result["undetermined"]
+    assert not result["pass_auc"] and not result["pass_brier"] and not result["passed"]
+
+
+def test_three_class_verdict_passes_planted_signal(monkeypatch):
+    calls = spy_block_samples(monkeypatch)
+    label, prob = three_class_sample()
+    base = np.tile([0.3, 0.3, 0.4], (len(label), 1))
+    result = validation.three_class_verdict(label, prob, base, block=20)
+    assert set(result) == THREE_CLASS_KEYS
+    assert all(type(value) in (float, bool) for value in result.values())
+    assert result["pass_auc"] and result["pass_f1"] and result["pass_brier"]
+    assert result["passed"] and not result["undetermined"]
+    assert calls == [(len(label), 20, N_RESAMPLE, validation.SEED)]
+
+    # 각 값의 정의
+    onehot = (label[:, None] == CLASSES).astype(float)
+    assert np.isclose(result["auc"], np.mean([roc_auc_score(onehot[:, k], prob[:, k]) for k in range(3)]))
+    assert result["auc_q05"] > 0.5 and result["auc_valid"] == 1.0
+    assert np.isclose(result["f1_macro"], macro_f1_3(label, validation.direction_call(prob)))
+    for name, k in (("f1_always_down", -1), ("f1_always_flat", 0), ("f1_always_up", 1)):
+        assert np.isclose(result[name], macro_f1_3(label, np.full(len(label), k))), name
+    assert np.isclose(result["brier"], np.mean(((prob - onehot) ** 2).sum(axis=1)))
+    assert np.isclose(result["base_brier"], np.mean(((base - onehot) ** 2).sum(axis=1)))
+
+
+def test_three_class_random_baseline_draws_classes_at_training_rate():
+    rng = np.random.default_rng(3)
+    label, prob = rng.choice(CLASSES, 500), rng.dirichlet(np.ones(3), 500)
+    base = np.tile([0.2, 0.2, 0.6], (500, 1))
+    result = validation.three_class_verdict(label, prob, base, block=5)
+    # 학습 비율 [0.2, 0.2, 0.6]으로 뽑은 무작위 예측의 macro-F1 기댓값(시행 20,000번)
+    draws = CLASSES[np.random.default_rng(99).choice(3, (20_000, 500), p=[0.2, 0.2, 0.6])]
+    assert abs(result["f1_random"] - macro_f1_3(label, draws).mean()) < 0.003
+
+
+def test_three_class_verdict_is_reproducible():
+    label, prob = three_class_sample()
+    base = np.full((len(label), 3), 1 / 3)
+    assert_same_result(validation.three_class_verdict(label, prob, base, block=20),
+                       validation.three_class_verdict(label, prob, base, block=20))
+
+
+@pytest.mark.parametrize("bad", [1.1, -0.1])
+def test_three_class_verdict_rejects_probability_outside_unit_interval(bad):
+    label, prob = three_class_sample(n=200)
+    prob = prob.copy()
+    prob[0, 1] = bad
+    with pytest.raises(ValueError):
+        validation.three_class_verdict(label, prob, np.full((200, 3), 1 / 3), block=5)
+
+
+@pytest.mark.parametrize("n, classes", [(0, CLASSES), (200, [-1, 1]), (200, [0])])
+def test_three_class_verdict_is_undetermined_without_all_three_classes(monkeypatch, n, classes):
+    calls = spy_block_samples(monkeypatch)
+    rng = np.random.default_rng(4)
+    label, prob = rng.choice(classes, n), rng.dirichlet(np.ones(3), n)
+    result = validation.three_class_verdict(label, prob, np.full((n, 3), 1 / 3), block=5)
+    assert result["undetermined"] and not result["passed"] and not result["pass_auc"]
+    assert np.isnan(result["auc"]) and np.isnan(result["auc_q05"]) and result["auc_valid"] == 0.0
+    assert calls == []  # bootstrap을 돌리지 않는다
+    if n == 0:
+        assert not result["pass_f1"] and not result["pass_brier"]
+        assert all(np.isnan(result[key]) for key in ("f1_macro", "f1_random", "brier", "base_brier"))
+
+
+@pytest.mark.parametrize("missing_three, undetermined", [(501, True), (500, False)])
+def test_three_class_verdict_drops_resamples_without_all_three_classes(monkeypatch, missing_three, undetermined):
+    """세 클래스가 모두 들지 않은 재표본은 빼고, 남은 재표본이 절반보다 적으면 판정 불가다."""
+    def fake(n, block, n_boot, seed):
+        for i in range(n_boot):
+            yield np.zeros(n, int) if i < missing_three else np.arange(n)  # 0번 행 하나만 → 한 클래스
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake)
+    label, prob = three_class_sample(n=200)
+    result = validation.three_class_verdict(label, prob, np.full((200, 3), 1 / 3), block=5)
+    assert np.isclose(result["auc_valid"], 1 - missing_three / 1000)
+    assert result["undetermined"] == undetermined
+    if undetermined:
+        assert np.isnan(result["auc_q05"]) and not result["pass_auc"] and not result["passed"]
+    else:  # 남은 재표본은 모두 원래 자료라 5% 분위가 원래 AUC와 같다
+        assert np.isclose(result["auc_q05"], result["auc"]) and result["passed"]
+
+
+# ---------- 방향 예측 판정(B) ----------
+
+CALL_KEYS = {"n", "n_calls", "n_up_calls", "coverage", "precision_up", "up_rate", "wrong_rate", "wrong_rate_random",
+             "precision_gap_q05", "wrong_gap_q05", "valid", "pass_precision", "pass_wrong", "undetermined", "passed"}
+
+
+def call_sample(n=750, seed=1):
+    """signal_sample과 같은 방식: 40% 행에서만 예측을 내고, 실제 방향을 90% 맞힌다(보합이면 아무 방향)."""
+    rng = np.random.default_rng(seed)
+    label = rng.choice(CLASSES, n)
+    direction = np.where(label != 0, label, rng.choice([-1, 1], n))
+    direction = np.where(rng.random(n) < 0.9, direction, -direction)
+    return label, np.where(rng.random(n) < 0.4, direction, 0)
+
+
+def assert_call_undetermined_without_bootstrap(result, calls):
+    assert result["undetermined"] and not result["passed"]
+    assert not result["pass_precision"] and not result["pass_wrong"]
+    assert np.isnan(result["precision_gap_q05"]) and np.isnan(result["wrong_gap_q05"])
+    assert result["valid"] == 0.0 and calls == []
+
+
+def test_call_verdict_rejects_random_calls():
+    rng = np.random.default_rng(2)
+    label, call = rng.choice(CLASSES, 750), rng.choice(CLASSES, 750)
+    result = validation.call_verdict(label, call, block=20)
+    assert not result["undetermined"]
+    assert not result["passed"]
+
+
+def test_call_verdict_passes_planted_signal(monkeypatch):
+    calls = spy_block_samples(monkeypatch)
+    label, call = call_sample()
+    result = validation.call_verdict(label, call, block=20)
+    assert set(result) == CALL_KEYS
+    assert result["pass_precision"] and result["pass_wrong"]
+    assert result["passed"] and not result["undetermined"] and result["valid"] == 1.0
+    assert calls == [(len(label), 20, N_RESAMPLE, validation.SEED)]
+
+
+def test_call_verdict_values_follow_their_definitions():
+    label = np.array([1, 1, -1, 0, -1, 1])
+    call = np.array([1, -1, 1, 0, 0, 1])
+    result = validation.call_verdict(label, call, block=1)
+    assert (result["n"], result["n_calls"], result["n_up_calls"]) == (6, 4, 3)
+    assert all(type(result[key]) is int for key in ("n", "n_calls", "n_up_calls"))
+    assert all(type(value) in (int, float, bool) for value in result.values())
+    assert np.isclose(result["coverage"], 4 / 6)
+    assert np.isclose(result["precision_up"], 2 / 3) and np.isclose(result["up_rate"], 3 / 6)
+    assert np.isclose(result["wrong_rate"], 2 / 4)  # 상승 예측·실제 하락 1개 + 하락 예측·실제 상승 1개
+    assert np.isclose(result["wrong_rate_random"], (3 * 2 / 6 + 1 * 3 / 6) / 4)
+    assert result["undetermined"]  # 예측 4개 < 30
+
+
+def test_call_verdict_is_reproducible():
+    label, call = call_sample()
+    assert_same_result(validation.call_verdict(label, call, block=20), validation.call_verdict(label, call, block=20))
+
+
+@pytest.mark.parametrize("n_calls, undetermined", [(29, True), (30, False)])
+def test_call_verdict_needs_30_calls(monkeypatch, n_calls, undetermined):
+    calls = spy_block_samples(monkeypatch)
+    label = np.random.default_rng(5).choice(CLASSES, 200)
+    call = np.zeros(200, int)
+    call[:n_calls] = 1
+    result = validation.call_verdict(label, call, block=5)  # 2·block = 10이라 이 조건만 걸린다
+    assert result["n_calls"] == n_calls
+    if undetermined:
+        assert_call_undetermined_without_bootstrap(result, calls)
+    else:
+        assert not result["undetermined"] and result["valid"] >= 0.5 and len(calls) == 1
+
+
+@pytest.mark.parametrize("n_calls, undetermined", [(39, True), (40, False)])
+def test_call_verdict_needs_two_blocks_of_calls(monkeypatch, n_calls, undetermined):
+    calls = spy_block_samples(monkeypatch)
+    label = np.random.default_rng(6).choice(CLASSES, 400)
+    call = np.zeros(400, int)
+    call[:n_calls] = 1
+    result = validation.call_verdict(label, call, block=20)  # 예측이 30개 이상이라 2·block 조건만 걸린다
+    if undetermined:
+        assert_call_undetermined_without_bootstrap(result, calls)
+    else:
+        assert not result["undetermined"] and result["valid"] >= 0.5 and len(calls) == 1
+
+
+def test_call_verdict_is_undetermined_without_up_calls(monkeypatch):
+    calls = spy_block_samples(monkeypatch)
+    label = np.random.default_rng(7).choice(CLASSES, 200)
+    call = np.zeros(200, int)
+    call[:50] = -1
+    result = validation.call_verdict(label, call, block=5)
+    assert result["n_calls"] == 50 and result["n_up_calls"] == 0
+    assert np.isnan(result["precision_up"])
+    assert_call_undetermined_without_bootstrap(result, calls)
+
+
+@pytest.mark.parametrize("label, call", [
+    (np.array([], int), np.array([], int)),  # 평가 행 0개
+    (np.array([1, -1, 0, 1]), np.zeros(4, int)),  # 예측 0개
+])
+def test_call_verdict_is_undetermined_without_rows_or_calls(monkeypatch, label, call):
+    calls = spy_block_samples(monkeypatch)
+    result = validation.call_verdict(label, call, block=5)
+    assert set(result) == CALL_KEYS and result["n"] == len(label) and result["n_calls"] == 0
+    assert np.isnan(result["precision_up"]) and np.isnan(result["wrong_rate"])
+    assert np.isnan(result["wrong_rate_random"])
+    assert_call_undetermined_without_bootstrap(result, calls)
+
+
+@pytest.mark.parametrize("without_up_calls, undetermined", [(501, True), (500, False)])
+def test_call_verdict_drops_resamples_without_up_calls(monkeypatch, without_up_calls, undetermined):
+    """상승 예측이 없는 재표본은 빼고, 남은 재표본이 절반보다 적으면 판정 불가다."""
+    def fake(n, block, n_boot, seed):
+        for i in range(n_boot):
+            yield np.zeros(n, int) if i < without_up_calls else np.arange(n)  # 0번 행(예측 없음) 하나만
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake)
+    label, call = call_sample()
+    call[0] = 0
+    result = validation.call_verdict(label, call, block=20)
+    assert np.isclose(result["valid"], 1 - without_up_calls / 1000)
+    assert result["undetermined"] == undetermined
+    if undetermined:
+        assert np.isnan(result["precision_gap_q05"]) and np.isnan(result["wrong_gap_q05"])
+        assert not result["pass_precision"] and not result["pass_wrong"] and not result["passed"]
+    else:  # 남은 재표본은 모두 원래 자료라 5% 분위가 원래 값의 차이와 같다
+        assert np.isclose(result["precision_gap_q05"], result["precision_up"] - result["up_rate"])
+        assert np.isclose(result["wrong_gap_q05"], result["wrong_rate_random"] - result["wrong_rate"])
+        assert result["passed"]
+
+
+def test_three_class_f1_must_beat_the_best_baseline_not_the_worst():
+    """macro-F1이 '늘 한 클래스' 기준선(0.167)보다는 높고 무작위 기준선(약 0.333)보다는 낮으면 탈락한다."""
+    label = np.tile(CLASSES, 100)
+    # 상승·보합 행은 상승, 하락 행은 보합으로 예측한다 → macro-F1 = (2/3 + 0 + 0) / 3
+    prob = np.where((label == -1)[:, None], [0.2, 0.6, 0.2], [0.1, 0.2, 0.7])
+    result = validation.three_class_verdict(label, prob, np.full((300, 3), 1 / 3), block=5)
+    assert np.isclose(result["f1_macro"], 2 / 9)
+    assert max(result["f1_always_up"], result["f1_always_flat"], result["f1_always_down"]) < result["f1_macro"]
+    assert result["f1_macro"] < result["f1_random"]
+    assert not result["pass_f1"] and not result["passed"]
+
+
+def test_call_verdict_gaps_are_5_percent_quantiles_of_resampled_gaps():
+    label, call = call_sample()
+    precision_gaps, wrong_gaps = [], []
+    for idx in evaluate._block_samples(len(label), 20, N_RESAMPLE, validation.SEED):
+        sample_label, sample_call = label[idx], call[idx]
+        up_calls, down_calls = sample_call == 1, sample_call == -1
+        if not up_calls.any():
+            continue
+        up_rate, down_rate = np.mean(sample_label == 1), np.mean(sample_label == -1)
+        n_calls = up_calls.sum() + down_calls.sum()
+        wrong = np.sum(up_calls & (sample_label == -1)) + np.sum(down_calls & (sample_label == 1))
+        precision_gaps.append(np.mean(sample_label[up_calls] == 1) - up_rate)
+        wrong_gaps.append((up_calls.sum() * down_rate + down_calls.sum() * up_rate - wrong) / n_calls)
+    result = validation.call_verdict(label, call, block=20)
+    assert np.isclose(result["precision_gap_q05"], np.percentile(precision_gaps, 5))
+    assert np.isclose(result["wrong_gap_q05"], np.percentile(wrong_gaps, 5))
+    # 5% 분위는 95% 분위와 실제로 다르다(분위 수준을 바꾸면 위 비교가 실패한다)
+    assert np.percentile(precision_gaps, 5) < np.percentile(precision_gaps, 95) - 0.01
+    assert np.percentile(wrong_gaps, 5) < np.percentile(wrong_gaps, 95) - 0.01

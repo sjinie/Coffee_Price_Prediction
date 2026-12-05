@@ -1,0 +1,27 @@
+# 루프 3 (PR #22 리뷰의 지적 수정) 확인 (Coordinator, 9f7f067)
+
+## 변이 (a): checked_result에 assert used["기준일"]을 되돌려 넣는다 (사본은 synthetic_run 셀까지)
+원본: 통과
+변이 (a): 실패: AssertionError
+
+## 노트북 15 전체 재실행 (출력은 저장소 밖)
+[NbConvertApp] Converting notebook notebooks/15_three_class_selective.ipynb to notebook
+[NbConvertApp] Writing 220372 bytes to /private/tmp/claude-501/-Users-sj-orca-workspaces-Coffee-Price-Prediction-Run-3/ef65d3b5-99b8-4c9b-9126-70a3f7f54047/scratchpad/rerun3/15_three_class_selective.ipynb
+exit=0
+코드 셀 13 오류 셀 0
+[synthetic_run] te-packages/numpy/_core/fromnumeric.py:3824: RuntimeWarning: Mean of empty slice /   return _methods._mean(a, axis=axis, dtype=dtype, / /Users/sj/.virtualenvs/coffee-price-prediction/lib/python3.12/site-packages/numpy/_core/_methods.py:142: RuntimeWarning: invalid value encountered in scalar divide /   ret = ret.dtype.type(ret / rcount) / 입력 관측일 최댓값 2019-12-31 / 학습·평가에 쓴 행이 없다 / 합성 확인 통과: 빈 표·한 클래스 표·fold 없는 자료·순서 규칙
+[rehearsal_synthetic_run] e(ret / rcount) / /Users/sj/.virtualenvs/coffee-price-prediction/lib/python3.12/site-packages/numpy/_core/fromnumeric.py:3824: RuntimeWarning: Mean of empty slice /   return _methods._mean(a, axis=axis, dtype=dtype, / /Users/sj/.virtualenvs/coffee-price-prediction/lib/python3.12/site-packages/numpy/_core/_methods.py:142: RuntimeWarning: invalid value encountered in scalar divide /   ret = ret.dtype.type(ret / rcount)
+[rehearsal_open] 개봉 기록: 2026-12-05T09:49:09+00:00, LightGBMClassifier · 큰 추세만 학습 · 5거래일, 오류 None, 기록 줄 수 2
+
+## 재실행 전후 해시 (실행 전 값은 Task 3-1을 띄우기 전에 적어 둔 것)
+notebooks/period_openings.jsonl: OK
+notebooks/results/three_class_selective.json: OK
+docs/images/15_three_class_selective.png: OK
+
+## 개봉 기록, 작업 트리
+1	0	notebooks/period_openings.jsonl
+?? docs/orca-dev/runs/03-three-class-selective/evidence/loop3.txt
+(끝)
+
+## 전체 테스트
+219 passed, 17 skipped in 75.20s (0:01:15)

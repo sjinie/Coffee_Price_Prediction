@@ -57,16 +57,20 @@ def walk_forward(data, folds, model_class, config: dict, target: str) -> pd.Data
     모델은 기존 모델들과 같은 fit(data, rows, y) / predict(data, rows)를 가진다.
     돌려주는 표(평가 행마다 한 줄, 인덱스는 기준일): y(타깃의 실제 값), pred(예측),
     year(평가 연도), train_up_rate(그 fold 학습 행에서 타깃이 0보다 큰 비율).
+    predict가 DataFrame을 돌려주면 pred 열 대신 그 DataFrame의 열들을 싣는다.
     """
     y = data[target].to_numpy()
     parts = []
     for year, train, test in folds:
         model = model_class(**copy.deepcopy(config))
         model.fit(data, train, y[train])
-        pred = np.asarray(model.predict(data, test), dtype=float)
+        pred = model.predict(data, test)
+        # 표를 돌려주는 모델(3분류 확률 등)은 pred 자리에 그 열들을 싣는다
+        columns = ({name: pred[name].to_numpy() for name in pred.columns} if isinstance(pred, pd.DataFrame)
+                   else {"pred": np.asarray(pred, dtype=float)})
         train_up_rate = float(np.mean(y[train] > 0))
         parts.append(pd.DataFrame(
-            {"y": y[test], "pred": pred, "year": year, "train_up_rate": train_up_rate},
+            {"y": y[test], **columns, "year": year, "train_up_rate": train_up_rate},
             index=data.index[test],
         ))
     if not parts:
@@ -227,6 +231,157 @@ def binary_verdict(up, prob_up, base_rate, block: int) -> dict:
         "pass_brier": pass_brier,
         "undetermined": undetermined,
         "passed": passed,
+    }
+
+
+CLASSES = np.array([-1, 0, 1])  # 3분류 확률 열의 순서: [하락, 보합, 상승]
+
+
+def direction_call(prob) -> np.ndarray:
+    """세 확률에서 방향 예측을 낸다. prob은 (n, 3)이고 열 순서는 [하락, 보합, 상승].
+
+    상승 확률이 다른 두 확률보다 크면 1, 하락 확률이 다른 두 확률보다 크면 −1, 그 밖(보합이 가장 크거나 동률)은 0.
+    """
+    p = np.asarray(prob, dtype=float)
+    down, flat, up = p[:, 0], p[:, 1], p[:, 2]
+    return np.where((up > down) & (up > flat), 1, np.where((down > up) & (down > flat), -1, 0))
+
+
+def _macro_f1_3(label: np.ndarray, pred: np.ndarray) -> np.ndarray:
+    """마지막 축을 기준으로 세 클래스 F1의 평균. 실제에도 예측에도 없는 클래스의 F1은 0."""
+    scores = []
+    for k in CLASSES:
+        actual, predicted = label == k, pred == k
+        tp = (actual & predicted).sum(axis=-1)
+        denom = actual.sum(axis=-1) + predicted.sum(axis=-1)
+        scores.append(np.where(denom > 0, 2 * tp / np.maximum(denom, 1), 0.0))
+    return sum(scores) / 3
+
+
+def three_class_verdict(label, prob, base, block: int) -> dict:
+    """3분류 판정(A).
+
+    label: 실제 라벨(−1, 0, 1). prob, base: (n, 3)이고 열 순서는 [하락, 보합, 상승].
+    base는 행마다 그 fold 학습 구간의 클래스 비율이다. block은 블록 bootstrap의 블록 길이(예측 주기 h)다.
+    """
+    label = np.asarray(label)
+    prob = np.asarray(prob, dtype=float)
+    base = np.asarray(base, dtype=float)
+    if not np.all((prob >= 0.0) & (prob <= 1.0)):
+        raise ValueError("prob은 [0, 1] 범위여야 한다")
+    n = len(label)
+    nan = float("nan")
+    onehot = (label[:, None] == CLASSES).astype(float)
+
+    def mean_auc(rows) -> float:
+        return float(np.mean([roc_auc_score(onehot[rows, k], prob[rows, k]) for k in range(3)]))
+
+    if onehot.any(axis=0).all():
+        auc = mean_auc(slice(None))
+        boot_aucs = [mean_auc(idx) for idx in _block_samples(n, block, N_RESAMPLE, SEED)
+                     if onehot[idx].any(axis=0).all()]
+        auc_valid = float(len(boot_aucs) / N_RESAMPLE)
+        undetermined = auc_valid < 0.5
+        auc_q05 = nan if undetermined else float(np.percentile(boot_aucs, 5))
+    else:
+        auc, auc_valid, auc_q05, undetermined = nan, 0.0, nan, True
+    pass_auc = bool(auc_q05 > 0.5)  # NaN이면 False
+
+    if n:
+        f1_macro = float(_macro_f1_3(label, direction_call(prob)))
+        f1_always_up, f1_always_flat, f1_always_down = (float(_macro_f1_3(label, np.full(n, k))) for k in (1, 0, -1))
+        # 행마다 base의 비율로 클래스를 뽑는다: 균등 난수가 누적 비율의 경계 몇 개를 넘었는지가 클래스 번호다
+        draws = np.random.default_rng(SEED).random((N_RESAMPLE, n))
+        random_pred = CLASSES[(draws[..., None] >= np.cumsum(base, axis=1)[:, :2]).sum(axis=-1)]
+        f1_random = float(_macro_f1_3(label, random_pred).mean())
+        brier = float(np.mean(((prob - onehot) ** 2).sum(axis=1)))
+        base_brier = float(np.mean(((base - onehot) ** 2).sum(axis=1)))
+    else:
+        f1_macro = f1_always_up = f1_always_flat = f1_always_down = f1_random = brier = base_brier = nan
+    pass_f1 = bool(f1_macro > max(f1_always_up, f1_always_flat, f1_always_down, f1_random))
+    pass_brier = bool(brier < base_brier)
+
+    passed = bool((not undetermined) and pass_auc and pass_f1 and pass_brier)
+    return {
+        "auc": auc,
+        "auc_q05": auc_q05,
+        "auc_valid": auc_valid,
+        "f1_macro": f1_macro,
+        "f1_always_up": f1_always_up,
+        "f1_always_flat": f1_always_flat,
+        "f1_always_down": f1_always_down,
+        "f1_random": f1_random,
+        "brier": brier,
+        "base_brier": base_brier,
+        "pass_auc": pass_auc,
+        "pass_f1": pass_f1,
+        "pass_brier": pass_brier,
+        "undetermined": undetermined,
+        "passed": passed,
+    }
+
+
+def _ratio(count, total) -> float:
+    return float(count / total) if total else float("nan")
+
+
+def _call_rates(label: np.ndarray, call: np.ndarray) -> dict:
+    """방향 예측의 정밀도·오판율과 그 기준값. 계산할 수 없는 비율은 NaN."""
+    up, down = label == 1, label == -1
+    n_calls, n_up_calls = int(np.sum(call != 0)), int(np.sum(call == 1))
+    up_rate, down_rate = _ratio(up.sum(), len(label)), _ratio(down.sum(), len(label))
+    wrong = np.sum((call == 1) & down) + np.sum((call == -1) & up)
+    return {
+        "precision_up": _ratio(np.sum((call == 1) & up), n_up_calls),
+        "up_rate": up_rate,
+        "wrong_rate": _ratio(wrong, n_calls),
+        # 같은 수의 상승·하락 예측을 무작위 행에 냈을 때의 기대 오판율
+        "wrong_rate_random": _ratio(n_up_calls * down_rate + (n_calls - n_up_calls) * up_rate, n_calls),
+    }
+
+
+def call_verdict(label, call, block: int) -> dict:
+    """방향 예측 판정(B). 예측을 내지 않은 행이 있는 예측을 판정한다.
+
+    label: 실제 라벨(−1, 0, 1). call: 방향 예측(1 상승, −1 하락, 0 예측을 내지 않음).
+    block은 블록 bootstrap의 블록 길이(예측 주기 h)다.
+    """
+    label = np.asarray(label)
+    call = np.asarray(call)
+    n = len(label)
+    n_calls, n_up_calls = int(np.sum(call != 0)), int(np.sum(call == 1))
+    rates = _call_rates(label, call)
+
+    precision_gaps, wrong_gaps = [], []
+    if n_calls >= 30 and n_calls >= 2 * block and n_up_calls > 0:
+        for idx in _block_samples(n, block, N_RESAMPLE, SEED):
+            if np.any(call[idx] == 1):
+                sample = _call_rates(label[idx], call[idx])
+                precision_gaps.append(sample["precision_up"] - sample["up_rate"])
+                wrong_gaps.append(sample["wrong_rate_random"] - sample["wrong_rate"])
+    valid = float(len(precision_gaps) / N_RESAMPLE)  # bootstrap을 돌리지 않았으면 0.0
+    undetermined = valid < 0.5
+    if undetermined:
+        precision_gap_q05 = wrong_gap_q05 = float("nan")
+    else:
+        precision_gap_q05 = float(np.percentile(precision_gaps, 5))
+        wrong_gap_q05 = float(np.percentile(wrong_gaps, 5))
+    pass_precision = bool(precision_gap_q05 > 0)  # NaN이면 False
+    pass_wrong = bool(wrong_gap_q05 > 0)
+
+    return {
+        "n": n,
+        "n_calls": n_calls,
+        "n_up_calls": n_up_calls,
+        "coverage": _ratio(n_calls, n),
+        **rates,
+        "precision_gap_q05": precision_gap_q05,
+        "wrong_gap_q05": wrong_gap_q05,
+        "valid": valid,
+        "pass_precision": pass_precision,
+        "pass_wrong": pass_wrong,
+        "undetermined": undetermined,
+        "passed": bool((not undetermined) and pass_precision and pass_wrong),
     }
 
 

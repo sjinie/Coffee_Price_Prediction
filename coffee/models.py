@@ -14,12 +14,14 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 from scipy.special import ndtr
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .evaluate import LOOKBACK, crps_normal
+from .targets import three_class
 
 
 class Naive:
@@ -251,6 +253,48 @@ class LightGBMClassifier:
 
     def predict(self, data, rows):
         return self.model_.predict_proba(self._x(data, rows))[:, 1]
+
+
+BASE_CLASSIFIERS = {"LogisticModel": LogisticModel, "LightGBMClassifier": LightGBMClassifier}
+
+
+class ThreeClassModel:
+    """상승 대 나머지, 하락 대 나머지 두 분류기로 세 클래스의 확률을 낸다."""
+
+    def __init__(self, features, horizon: int, base: str, params: dict | None = None):
+        self.features, self.horizon = list(features), horizon
+        self.base, self.params = BASE_CLASSIFIERS[base], params or {}
+
+    def fit(self, data, rows, y):
+        label = three_class(y, self.horizon)
+        # 기존 분류기는 y > 0을 배우므로 표시할 클래스를 1, 나머지를 −1로 넘긴다
+        self.up_ = self.base(self.features, **self.params).fit(data, rows, np.where(label == 1, 1.0, -1.0))
+        self.down_ = self.base(self.features, **self.params).fit(data, rows, np.where(label == -1, 1.0, -1.0))
+        self.rates_ = [np.mean(label == -1), np.mean(label == 0), np.mean(label == 1)]
+        return self
+
+    def predict(self, data, rows) -> pd.DataFrame:
+        p_up, p_down = self.up_.predict(data, rows), self.down_.predict(data, rows)
+        probs = np.column_stack([p_down, np.maximum(0, 1 - p_up - p_down), p_up])
+        probs /= probs.sum(axis=1, keepdims=True)
+        return pd.DataFrame(np.hstack([probs, np.broadcast_to(self.rates_, probs.shape)]),
+                            columns=["p_down", "p_flat", "p_up", "base_down", "base_flat", "base_up"])
+
+
+class TrendOnlyModel:
+    """보합 행을 학습에서 빼고 상승/하락만 배운다. predict()는 P(상승)을 돌려준다."""
+
+    def __init__(self, features, horizon: int, base: str, params: dict | None = None):
+        self.features, self.horizon = list(features), horizon
+        self.base, self.params = BASE_CLASSIFIERS[base], params or {}
+
+    def fit(self, data, rows, y):
+        keep = three_class(y, self.horizon) != 0
+        self.model_ = self.base(self.features, **self.params).fit(data, rows[keep], np.asarray(y)[keep])
+        return self
+
+    def predict(self, data, rows) -> np.ndarray:
+        return self.model_.predict(data, rows)
 
 
 class ShrunkProbability:
