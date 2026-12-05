@@ -3,9 +3,10 @@
 쓰는 법: PY nb_check.py <노트북 경로>
 - 셀의 최상위에 assert, if, for, while, try가 있으면 실패.
 - assert 문, save_result 호출, open_period 호출이 def 본문 밖에 있으면 실패.
-  def의 기본 인자와 데코레이터는 정의할 때 실행되므로 본문 밖으로 본다.
-- assert 문이나 save_result·open_period 호출을 가진 함수는 synthetic_run에서 (이름으로 따라가) 닿아야 한다.
-  함수를 인자로 넘기는 것도 닿는 것으로 본다. synthetic_run이 없으면 실패.
+  def의 기본 인자, 데코레이터, 어노테이션은 정의할 때 실행되므로 본문 밖으로 본다.
+- assert 문이나 save_result·open_period 호출을 가진 함수는 synthetic_run에서 호출을 따라가 닿아야 한다.
+  호출의 인자로 넘기는 것도 닿는 것으로 본다(이름만 읽는 것은 아니다). synthetic_run이 없으면 실패.
+  실제로 불렸는지는 이 스크립트가 아니라 노트북의 합성 확인이 본다.
 문제가 없으면 OK를 출력하고 종료 코드 0, 있으면 셀 번호와 줄을 출력하고 1.
 """
 import ast
@@ -27,6 +28,9 @@ def outside_def(node):
         if isinstance(child, DEFS):
             at_definition = child.args.defaults + [d for d in child.args.kw_defaults if d is not None]
             at_definition += getattr(child, "decorator_list", [])
+            every = child.args.posonlyargs + child.args.args + child.args.kwonlyargs + [child.args.vararg, child.args.kwarg]
+            at_definition += [a.annotation for a in every if a is not None and a.annotation is not None]
+            at_definition += [child.returns] if getattr(child, "returns", None) is not None else []
             for expression in at_definition:
                 yield expression
                 yield from outside_def(expression)
@@ -62,7 +66,7 @@ def problems(path):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions[node.name] = node
 
-    # synthetic_run에서 이름으로 닿는 함수
+    # synthetic_run에서 호출로 닿는 함수
     reached, queue = set(), ["synthetic_run"]
     while queue:
         name = queue.pop()
@@ -70,10 +74,9 @@ def problems(path):
             continue
         reached.add(name)
         for node in ast.walk(functions[name]):
-            if isinstance(node, ast.Name):
-                queue.append(node.id)
-            elif isinstance(node, ast.Attribute):
-                queue.append(node.attr)
+            if isinstance(node, ast.Call):  # 부른 함수와, 인자로 넘긴 함수
+                for used in [node.func] + node.args + [k.value for k in node.keywords]:
+                    queue.append(getattr(used, "attr", getattr(used, "id", "")))
     if "synthetic_run" not in functions:
         found.append("synthetic_run 함수가 없다")
     for name, node in functions.items():
