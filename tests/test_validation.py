@@ -779,3 +779,136 @@ def test_three_class_verdict_drops_resamples_without_all_three_classes(monkeypat
         assert np.isnan(result["auc_q05"]) and not result["pass_auc"] and not result["passed"]
     else:  # 남은 재표본은 모두 원래 자료라 5% 분위가 원래 AUC와 같다
         assert np.isclose(result["auc_q05"], result["auc"]) and result["passed"]
+
+
+# ---------- 방향 예측 판정(B) ----------
+
+CALL_KEYS = {"n", "n_calls", "n_up_calls", "coverage", "precision_up", "up_rate", "wrong_rate", "wrong_rate_random",
+             "precision_gap_q05", "wrong_gap_q05", "valid", "pass_precision", "pass_wrong", "undetermined", "passed"}
+
+
+def call_sample(n=750, seed=1):
+    """signal_sample과 같은 방식: 40% 행에서만 예측을 내고, 실제 방향을 90% 맞힌다(보합이면 아무 방향)."""
+    rng = np.random.default_rng(seed)
+    label = rng.choice(CLASSES, n)
+    direction = np.where(label != 0, label, rng.choice([-1, 1], n))
+    direction = np.where(rng.random(n) < 0.9, direction, -direction)
+    return label, np.where(rng.random(n) < 0.4, direction, 0)
+
+
+def assert_call_undetermined_without_bootstrap(result, calls):
+    assert result["undetermined"] and not result["passed"]
+    assert not result["pass_precision"] and not result["pass_wrong"]
+    assert np.isnan(result["precision_gap_q05"]) and np.isnan(result["wrong_gap_q05"])
+    assert result["valid"] == 0.0 and calls == []
+
+
+def test_call_verdict_rejects_random_calls():
+    rng = np.random.default_rng(2)
+    label, call = rng.choice(CLASSES, 750), rng.choice(CLASSES, 750)
+    result = validation.call_verdict(label, call, block=20)
+    assert not result["undetermined"]
+    assert not result["passed"]
+
+
+def test_call_verdict_passes_planted_signal(monkeypatch):
+    calls = spy_block_samples(monkeypatch)
+    label, call = call_sample()
+    result = validation.call_verdict(label, call, block=20)
+    assert set(result) == CALL_KEYS
+    assert result["pass_precision"] and result["pass_wrong"]
+    assert result["passed"] and not result["undetermined"] and result["valid"] == 1.0
+    assert calls == [(len(label), 20, N_RESAMPLE, validation.SEED)]
+
+
+def test_call_verdict_values_follow_their_definitions():
+    label = np.array([1, 1, -1, 0, -1, 1])
+    call = np.array([1, -1, 1, 0, 0, 1])
+    result = validation.call_verdict(label, call, block=1)
+    assert (result["n"], result["n_calls"], result["n_up_calls"]) == (6, 4, 3)
+    assert all(type(result[key]) is int for key in ("n", "n_calls", "n_up_calls"))
+    assert all(type(value) in (int, float, bool) for value in result.values())
+    assert np.isclose(result["coverage"], 4 / 6)
+    assert np.isclose(result["precision_up"], 2 / 3) and np.isclose(result["up_rate"], 3 / 6)
+    assert np.isclose(result["wrong_rate"], 2 / 4)  # 상승 예측·실제 하락 1개 + 하락 예측·실제 상승 1개
+    assert np.isclose(result["wrong_rate_random"], (3 * 2 / 6 + 1 * 3 / 6) / 4)
+    assert result["undetermined"]  # 예측 4개 < 30
+
+
+def test_call_verdict_is_reproducible():
+    label, call = call_sample()
+    assert_same_result(validation.call_verdict(label, call, block=20), validation.call_verdict(label, call, block=20))
+
+
+@pytest.mark.parametrize("n_calls, undetermined", [(29, True), (30, False)])
+def test_call_verdict_needs_30_calls(monkeypatch, n_calls, undetermined):
+    calls = spy_block_samples(monkeypatch)
+    label = np.random.default_rng(5).choice(CLASSES, 200)
+    call = np.zeros(200, int)
+    call[:n_calls] = 1
+    result = validation.call_verdict(label, call, block=5)  # 2·block = 10이라 이 조건만 걸린다
+    assert result["n_calls"] == n_calls
+    if undetermined:
+        assert_call_undetermined_without_bootstrap(result, calls)
+    else:
+        assert not result["undetermined"] and result["valid"] >= 0.5 and len(calls) == 1
+
+
+@pytest.mark.parametrize("n_calls, undetermined", [(39, True), (40, False)])
+def test_call_verdict_needs_two_blocks_of_calls(monkeypatch, n_calls, undetermined):
+    calls = spy_block_samples(monkeypatch)
+    label = np.random.default_rng(6).choice(CLASSES, 400)
+    call = np.zeros(400, int)
+    call[:n_calls] = 1
+    result = validation.call_verdict(label, call, block=20)  # 예측이 30개 이상이라 2·block 조건만 걸린다
+    if undetermined:
+        assert_call_undetermined_without_bootstrap(result, calls)
+    else:
+        assert not result["undetermined"] and result["valid"] >= 0.5 and len(calls) == 1
+
+
+def test_call_verdict_is_undetermined_without_up_calls(monkeypatch):
+    calls = spy_block_samples(monkeypatch)
+    label = np.random.default_rng(7).choice(CLASSES, 200)
+    call = np.zeros(200, int)
+    call[:50] = -1
+    result = validation.call_verdict(label, call, block=5)
+    assert result["n_calls"] == 50 and result["n_up_calls"] == 0
+    assert np.isnan(result["precision_up"])
+    assert_call_undetermined_without_bootstrap(result, calls)
+
+
+@pytest.mark.parametrize("label, call", [
+    (np.array([], int), np.array([], int)),  # 평가 행 0개
+    (np.array([1, -1, 0, 1]), np.zeros(4, int)),  # 예측 0개
+])
+def test_call_verdict_is_undetermined_without_rows_or_calls(monkeypatch, label, call):
+    calls = spy_block_samples(monkeypatch)
+    result = validation.call_verdict(label, call, block=5)
+    assert set(result) == CALL_KEYS and result["n"] == len(label) and result["n_calls"] == 0
+    assert np.isnan(result["precision_up"]) and np.isnan(result["wrong_rate"])
+    assert np.isnan(result["wrong_rate_random"])
+    assert_call_undetermined_without_bootstrap(result, calls)
+
+
+@pytest.mark.parametrize("without_up_calls, undetermined", [(501, True), (500, False)])
+def test_call_verdict_drops_resamples_without_up_calls(monkeypatch, without_up_calls, undetermined):
+    """상승 예측이 없는 재표본은 빼고, 남은 재표본이 절반보다 적으면 판정 불가다."""
+    def fake(n, block, n_boot, seed):
+        for i in range(n_boot):
+            yield np.zeros(n, int) if i < without_up_calls else np.arange(n)  # 0번 행(예측 없음) 하나만
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake)
+    label, call = call_sample()
+    call[0] = 0
+    result = validation.call_verdict(label, call, block=20)
+    assert np.isclose(result["valid"], 1 - without_up_calls / 1000)
+    assert result["undetermined"] == undetermined
+    if undetermined:
+        assert np.isnan(result["precision_gap_q05"]) and np.isnan(result["wrong_gap_q05"])
+        assert not result["pass_precision"] and not result["pass_wrong"] and not result["passed"]
+    else:  # 남은 재표본은 모두 원래 자료라 5% 분위가 원래 값의 차이와 같다
+        assert np.isclose(result["precision_gap_q05"], result["precision_up"] - result["up_rate"])
+        assert np.isclose(result["wrong_gap_q05"], result["wrong_rate_random"] - result["wrong_rate"])
+        assert result["passed"]
