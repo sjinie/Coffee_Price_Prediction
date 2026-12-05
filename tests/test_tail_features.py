@@ -180,7 +180,7 @@ def test_later_rows_never_change_earlier_values():
         "br_tmin7_z_frost": rng.normal(-1, 1.5, n), "br_rain90_z": rng.normal(-0.5, 1, n),
     }
     for values in columns.values():
-        values[rng.choice(n, 20, replace=False)] = NAN
+        values[rng.choice(200, 20, replace=False)] = NAN  # 결측은 앞쪽에만: 250행 창이 뒤에서 다 찬다
     before = tail_features(make_frame(n, **columns))
     changed = {name: values.copy() for name, values in columns.items()}
     for values in changed.values():

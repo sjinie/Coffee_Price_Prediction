@@ -462,3 +462,58 @@ def add_news(data: pd.DataFrame, articles: pd.DataFrame | None, mode: str) -> pd
     if articles is None or articles.empty:
         return data.assign(news_score=0.0)
     return data.assign(news_score=daily_news(articles, data.index, mode)["news_score"].fillna(0.0))
+
+
+# 극단치 피처(Run 4). 기준값은 바꿔 보지 않는 실험이라 인자로 열지 않고 여기 한 곳에 둔다.
+TAIL_FEATURES = ["big_move_n20", "drawdown_250", "cot_net_pct_3y", "br_cold_excess_21", "br_cold_since",
+                 "br_drought_excess_63", "br_drought_since"]
+BIG_MOVE_SIGMA = 2        # |ret_t| > 2·sigma_{t−1}이면 큰 움직임
+BIG_MOVE_WINDOW = 20
+DRAWDOWN_WINDOW = 250
+COT_PCT_WINDOW = 756      # 직전 약 3년
+COT_PCT_MIN_OBS = 504     # 직전 창에서 결측이 아닌 값이 이보다 적으면 결측
+COLD_Z = -2
+COLD_WINDOW = 21
+DROUGHT_Z = -1.5
+DROUGHT_WINDOW = 63
+SINCE_CAP = 250
+
+
+def _cot_percentile(cot: pd.Series) -> pd.Series:
+    """직전 COT_PCT_WINDOW행(오늘 제외)의 결측 아닌 값 가운데 오늘 값보다 작은 값의 비율."""
+    values = cot.to_numpy(float)
+    out = np.full(len(values), np.nan)
+    for t in range(len(values)):
+        past = values[max(0, t - COT_PCT_WINDOW):t]
+        past = past[~np.isnan(past)]
+        if not np.isnan(values[t]) and len(past) >= COT_PCT_MIN_OBS:
+            out[t] = np.mean(past < values[t])
+    return pd.Series(out, index=cot.index)
+
+
+def _rows_since(z: pd.Series, threshold: float) -> pd.Series:
+    """z ≤ threshold였던 가장 최근 행부터 지난 행 수(SINCE_CAP에서 자름). 첫 유효값 앞은 결측."""
+    position = np.arange(len(z))
+    last_hit = pd.Series(np.where(z <= threshold, position, np.nan), index=z.index).ffill()
+    since = (position - last_hit).clip(upper=SINCE_CAP).fillna(SINCE_CAP)
+    return since.where(z.notna().cummax())
+
+
+def tail_features(frame: pd.DataFrame) -> pd.DataFrame:
+    """극단치 피처 7개(TAIL_FEATURES의 순서와 이름). frame은 거래일이 한 행인 표이고
+    열 ret, log_price, sigma, cot_net_oi, br_tmin7_z_frost, br_rain90_z를 가진다(dataset.build의 결과).
+    돌려주는 표의 인덱스는 frame과 같다. 모든 값은 그 행과 그 앞 행의 입력만으로 계산한다."""
+    prev_sigma = frame["sigma"].shift(1)
+    # 수익률 결측은 0(비교가 False), 전날 sigma 결측은 결측
+    big = (frame["ret"].abs() > BIG_MOVE_SIGMA * prev_sigma).astype(float).where(prev_sigma.notna())
+    log_price = frame["log_price"]
+    frost, rain = frame["br_tmin7_z_frost"], frame["br_rain90_z"]
+    return pd.DataFrame({
+        "big_move_n20": big.rolling(BIG_MOVE_WINDOW, min_periods=BIG_MOVE_WINDOW).sum(),
+        "drawdown_250": log_price - log_price.rolling(DRAWDOWN_WINDOW, min_periods=DRAWDOWN_WINDOW).max(),
+        "cot_net_pct_3y": _cot_percentile(frame["cot_net_oi"]),
+        "br_cold_excess_21": (COLD_Z - frost).clip(lower=0).rolling(COLD_WINDOW, min_periods=COLD_WINDOW).sum(),
+        "br_cold_since": _rows_since(frost, COLD_Z),
+        "br_drought_excess_63": (DROUGHT_Z - rain).clip(lower=0).rolling(DROUGHT_WINDOW, min_periods=DROUGHT_WINDOW).sum(),
+        "br_drought_since": _rows_since(rain, DROUGHT_Z),
+    }, index=frame.index)
