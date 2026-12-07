@@ -234,3 +234,97 @@ def test_bundle_pair_model_runs_through_walk_forward(base, params):
     table = walk_forward(data, folds, BundlePairModel, config, "z_4")
     assert {"p_base", "p_tail", "y", "year", "train_up_rate"} <= set(table.columns) and len(table) == 300
     assert table[["p_base", "p_tail"]].notna().all().all()
+
+
+# --- PooledPairModel (Run 5) ---
+# 아직 없는 클래스라 테스트 함수 안에서 가져온다. 그래야 이 파일의 다른 테스트 수집이 깨지지 않는다.
+
+POOLED_ASSETS = ["KC", "SB", "CC"]
+
+
+def make_pooled_data(seed=0, start="2005-06-01", end="2013-12-31"):
+    """build_pooled의 모양을 흉내 낸 합성 표: 같은 날짜가 자산 수만큼 겹치고, 같은 날짜 안에서는 자산 순서다.
+
+    KC의 z_4는 x1을 따르고 다른 자산은 x1의 반대로 움직인다. 그래서 KC만 배운 분류기와 모두를 배운
+    분류기의 예측이 갈린다. 자산마다 z_4를 다르게 옮겨 상승 비율도 다르게 한다.
+    """
+    dates = pd.bdate_range(start, end)
+    rng = np.random.default_rng(seed)
+    parts = []
+    for slope, shift, asset in zip([2.0, -2.0, -1.0], [0.0, 0.8, -0.8], POOLED_ASSETS):
+        x = rng.normal(size=(len(dates), 2))
+        z = slope * x[:, 0] + shift + rng.normal(size=len(dates))
+        parts.append(pd.DataFrame({"asset": asset, "x1": x[:, 0], "x2": x[:, 1], "z_4": z,
+                                   "target_date_4": pd.Series(dates).shift(-4).to_numpy(),
+                                   "order": POOLED_ASSETS.index(asset)}, index=dates))
+    data = pd.concat(parts).rename_axis("date").sort_values(["date", "order"], kind="stable").drop(columns="order")
+    data.iloc[-4 * len(POOLED_ASSETS):, data.columns.get_loc("z_4")] = np.nan  # 목표일이 없는 마지막 행
+    return data
+
+
+def pooled_split(data):
+    dates = data.index
+    train = np.flatnonzero(dates < "2010-01-01")
+    test = np.flatnonzero((dates >= "2010-01-01") & (dates < "2011-01-01"))
+    return train, test
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_pooled_pair_model_matches_classifier_trained_on_kc_rows_and_on_all_rows(base, params):
+    from coffee.models import PooledPairModel
+
+    data = make_pooled_data()
+    train, test = pooled_split(data)
+    z = data["z_4"].to_numpy()
+    kc = train[data["asset"].to_numpy()[train] == "KC"]
+    classifier = {"LogisticModel": LogisticModel, "LightGBMClassifier": LightGBMClassifier}[base]
+    out = PooledPairModel(["x1", "x2"], base, params).fit(data, train, z[train]).predict(data, test)
+    single = classifier(["x1", "x2"], **(params or {})).fit(data, kc, z[kc]).predict(data, test)
+    pooled = classifier(["x1", "x2"], **(params or {})).fit(data, train, z[train]).predict(data, test)
+    assert isinstance(out, pd.DataFrame) and len(out) == len(test)
+    assert list(out.columns) == ["asset", "p_single", "p_pooled", "base"]
+    np.testing.assert_allclose(out["p_single"], single)
+    np.testing.assert_allclose(out["p_pooled"], pooled)
+    assert not np.allclose(single, pooled)  # 두 분류기가 실제로 다른 예측을 내야 위 비교가 무언가를 확인한다
+
+
+def test_pooled_pair_model_gives_each_row_its_asset_and_that_assets_training_up_rate():
+    from coffee.models import PooledPairModel
+
+    data = make_pooled_data()
+    train, test = pooled_split(data)
+    z = data["z_4"].to_numpy()
+    asset = data["asset"].to_numpy()
+    out = PooledPairModel(["x1", "x2"], "LogisticModel").fit(data, train, z[train]).predict(data, test)
+    assert list(out["asset"]) == list(asset[test])
+    rates = {name: float(np.mean(z[train][asset[train] == name] > 0)) for name in POOLED_ASSETS}
+    assert len(set(rates.values())) == len(POOLED_ASSETS)  # 자산마다 비율이 달라야 자산별 기준선을 확인한다
+    np.testing.assert_allclose(out["base"], [rates[name] for name in asset[test]])
+
+
+def test_pooled_pair_model_rejects_evaluation_asset_missing_from_training_rows():
+    from coffee.models import PooledPairModel
+
+    data = make_pooled_data()
+    train, test = pooled_split(data)
+    z = data["z_4"].to_numpy()
+    train = train[data["asset"].to_numpy()[train] != "CC"]  # 평가 행에는 CC가 있다
+    model = PooledPairModel(["x1", "x2"], "LogisticModel").fit(data, train, z[train])
+    with pytest.raises(KeyError):
+        model.predict(data, test)
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_pooled_pair_model_runs_through_explore_folds_and_walk_forward(base, params):
+    from coffee.models import PooledPairModel
+    from coffee.validation import explore_folds
+
+    data = make_pooled_data()
+    folds = explore_folds(data, ["x1", "x2"], "z_4", "target_date_4")
+    assert [year for year, _, _ in folds] == [2012, 2013]
+    config = {"features": ["x1", "x2"], "base": base, "params": params}
+    table = walk_forward(data, folds, PooledPairModel, config, "z_4")
+    assert {"asset", "p_single", "p_pooled", "base", "y", "year", "train_up_rate"} <= set(table.columns)
+    assert len(table) == sum(len(test) for _, _, test in folds)
+    assert table[["p_single", "p_pooled", "base"]].notna().all().all()
+    assert set(table["asset"]) == set(POOLED_ASSETS)

@@ -960,3 +960,88 @@ def test_count_events_splits_only_when_off_days_reach_gap():
 
 def test_count_events_sorts_shuffled_positions():
     assert validation.count_events([19, 10, 14], gap=4) == 2
+
+
+# ---------- date_block_verdict (Run 5) ----------
+# 아직 없는 함수라 테스트 함수 안에서 가져온다(모듈 속성으로 읽는다).
+
+def pooled_sample(n_dates=300, per_date=3, seed=4):
+    """날짜마다 서로 다른 행이 per_date개 있는 신호 표본. 날짜는 오름차순이고 같은 날짜 행은 붙어 있다."""
+    up, prob = signal_sample(n=n_dates * per_date, seed=seed)
+    dates = pd.bdate_range("2012-01-02", periods=n_dates).repeat(per_date)
+    base = np.tile(np.linspace(0.45, 0.6, per_date), n_dates)
+    return dates, up, prob, base
+
+
+def test_date_block_verdict_returns_the_same_keys_as_binary_verdict():
+    dates, up, prob, base = pooled_sample()
+    result = validation.date_block_verdict(dates, up, prob, base, block=20)
+    assert list(result) == list(binary_verdict(up, prob, base, block=20))
+
+
+@pytest.mark.parametrize("k", [2, 5])
+def test_date_block_verdict_resamples_whole_dates(k):
+    """날짜마다 같은 행을 k번 겹치면, 날짜를 통째로 뽑는 bootstrap은 겹치지 않은 한 벌의 행 bootstrap과 같다."""
+    up, prob = signal_sample(n=300, seed=5)
+    up, prob = up.copy(), prob.copy()
+    prob[up == 1] -= 0.3  # AUC 하한이 0.5 근처에 오게 신호를 약하게 한다
+    prob = np.clip(prob, 0.01, 0.99)
+    base = np.full(300, 0.55)
+    dates = pd.bdate_range("2012-01-02", periods=300)
+    once = binary_verdict(up, prob, base, block=10)
+    repeated = validation.date_block_verdict(dates.repeat(k), np.repeat(up, k), np.repeat(prob, k),
+                                             np.repeat(base, k), block=10)
+    assert not once["undetermined"]
+    assert np.isclose(repeated["auc_q05"], once["auc_q05"])
+    assert repeated["auc_valid"] == once["auc_valid"] and repeated["pass_auc"] == once["pass_auc"]
+    # 행 단위로 뽑았다면 표본 크기가 k배라 하한이 달라진다
+    by_row = binary_verdict(np.repeat(up, k), np.repeat(prob, k), np.repeat(base, k), block=10)
+    assert not np.isclose(by_row["auc_q05"], once["auc_q05"])
+
+
+def test_date_block_verdict_draws_blocks_over_distinct_dates(monkeypatch):
+    calls, real = [], evaluate._block_samples
+
+    def fake(n, block, n_boot, seed):
+        calls.append((n, block, n_boot, seed))
+        return real(n, block, n_boot, seed)
+
+    monkeypatch.setattr(evaluate, "_block_samples", fake)
+    monkeypatch.setattr(validation, "_block_samples", fake)
+    dates, up, prob, base = pooled_sample(n_dates=300, per_date=3)
+    validation.date_block_verdict(dates, up, prob, base, block=20)
+    assert (300, 20, N_RESAMPLE, validation.SEED) in calls
+
+
+def test_date_block_verdict_keeps_binary_verdict_point_values():
+    dates, up, prob, base = pooled_sample()
+    result = validation.date_block_verdict(dates, up, prob, base, block=20)
+    expected = binary_verdict(up, prob, base, block=20)
+    for key in ("auc", "f1_macro", "f1_always_up", "f1_always_down", "f1_random", "brier", "base_brier",
+                "pass_f1", "pass_brier"):
+        assert np.isclose(result[key], expected[key]), key
+
+
+def test_date_block_verdict_ignores_row_order():
+    dates, up, prob, base = pooled_sample()
+    order = np.random.default_rng(6).permutation(len(up))
+    first = validation.date_block_verdict(dates, up, prob, base, block=20)
+    shuffled = validation.date_block_verdict(dates[order], up[order], prob[order], base[order], block=20)
+    assert not first["undetermined"]
+    assert np.isclose(shuffled["auc_q05"], first["auc_q05"]) and shuffled["auc_valid"] == first["auc_valid"]
+
+
+def test_date_block_verdict_is_undetermined_with_one_class():
+    dates = pd.bdate_range("2012-01-02", periods=100).repeat(2)
+    result = validation.date_block_verdict(dates, np.ones(200, int), np.linspace(0.1, 0.9, 200),
+                                           np.full(200, 0.5), block=5)
+    assert result["undetermined"] and np.isnan(result["auc_q05"])
+    assert not result["pass_auc"] and not result["passed"]
+
+
+def test_date_block_verdict_is_undetermined_without_rows():
+    result = validation.date_block_verdict(pd.DatetimeIndex([]), np.array([], int), np.array([], float),
+                                           np.array([], float), block=5)
+    assert list(result) == list(binary_verdict(*signal_sample(n=50), np.full(50, 0.5), block=5))
+    assert result["undetermined"] and np.isnan(result["auc_q05"])
+    assert not result["pass_auc"] and not result["passed"]
