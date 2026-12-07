@@ -39,7 +39,7 @@ def _asset_table(sources: dict, asset: str, horizons) -> pd.DataFrame:
 
     features = _price_features(np.exp(adjusted["log_price"]), adjusted["ret"], RESEARCH_MIN_OBS)
     features["ret_250"] = adjusted["log_price"] - adjusted["log_price"].shift(250)
-    volume = indexed["volume"].reindex(sessions).astype(float)
+    volume = sources[prices_key].set_index("date")["volume"].reindex(sessions).astype(float)  # 종가가 없는 날의 거래량도 쓴다
     volume = volume.where(volume > 0)  # 0 이하는 값이 없는 날로 본다
     features["volume_chg"] = np.log(volume.rolling(5, min_periods=3).mean() / volume.rolling(60, min_periods=40).mean())
 
