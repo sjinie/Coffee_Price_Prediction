@@ -3,11 +3,14 @@ import pandas as pd
 import pytest
 
 from coffee.evaluate import usable_rows
-from coffee.features import ALL_FEATURES, FEATURE_GROUPS, build_dataset
-from coffee.models import (HAR_FEATURES, BundlePairModel, DistributionModel, DLinearModel, LightGBMClassifier, LightGBMModel,
+from coffee.features import (ALL_FEATURES, BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES,
+                             COMPRESSED_CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
+                             ECONOMIC_SIGN_PRIORS, FEATURE_GROUPS, build_dataset)
+from coffee.models import (HAR_FEATURES, BundlePairModel, CatBoostModel, DistributionModel, DLinearModel,
+                           ForecastCombinationModel, HorizonDistributionModel, LightGBMClassifier, LightGBMModel,
                            LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability, ShrunkReturn,
-                           ThreeClassModel, TrendOnlyModel, _moving_average, buy_signal, load_bundle, price_range,
-                           return_model, save_bundle)
+                           TargetScaledModel, ThreeClassModel, TrendOnlyModel, _moving_average, buy_signal, load_bundle,
+                           price_range, return_model, save_bundle)
 from coffee.targets import three_class
 from coffee.validation import walk_forward
 
@@ -15,24 +18,24 @@ from coffee.validation import walk_forward
 @pytest.fixture
 def dataset(sources):
     data = build_dataset(sources)
-    train = usable_rows(data, ALL_FEATURES, 5, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
-    test = usable_rows(data, ALL_FEATURES, 5, "2016-01-01", "2016-06-30")
+    train = usable_rows(data, ALL_FEATURES, 20, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
+    test = usable_rows(data, ALL_FEATURES, 20, "2016-01-01", "2016-06-30")
     return data, train, test
 
 
 def test_every_model_fits_and_predicts_one_value_per_row(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
+    y = data["y_20"].to_numpy()[train]
     features = FEATURE_GROUPS["price"] + FEATURE_GROUPS["macro"]
-    for model in (Naive(), Momentum(5), RidgeModel(features), LightGBMModel(features, n_estimators=20),
-                  DLinearModel(FEATURE_GROUPS["price"]), ScaledReturn(RidgeModel(features), 5)):
+    for model in (Naive(), Momentum(20), RidgeModel(features), LightGBMModel(features, n_estimators=20),
+                  DLinearModel(FEATURE_GROUPS["price"]), ScaledReturn(RidgeModel(features), 20)):
         predictions = model.fit(data, train, y).predict(data, test)
         assert predictions.shape == (len(test),) and np.isfinite(predictions).all()
 
 
 def test_classifiers_return_probabilities(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
+    y = data["y_20"].to_numpy()[train]
     for model in (LogisticModel(FEATURE_GROUPS["price"]), LightGBMClassifier(FEATURE_GROUPS["price"], n_estimators=20)):
         prob = model.fit(data, train, y).predict(data, test)
         assert ((prob >= 0) & (prob <= 1)).all()
@@ -40,33 +43,33 @@ def test_classifiers_return_probabilities(dataset):
 
 def test_scaled_return_restores_original_units(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
-    scale = data["vol_60"].to_numpy()[test] * np.sqrt(5)
-    inner = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, y / (data["vol_60"].to_numpy()[train] * np.sqrt(5)))
-    wrapped = ScaledReturn(RidgeModel(FEATURE_GROUPS["price"]), 5).fit(data, train, y)
+    y = data["y_20"].to_numpy()[train]
+    scale = data["vol_60"].to_numpy()[test] * np.sqrt(20)
+    inner = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, y / (data["vol_60"].to_numpy()[train] * np.sqrt(20)))
+    wrapped = ScaledReturn(RidgeModel(FEATURE_GROUPS["price"]), 20).fit(data, train, y)
     assert np.allclose(wrapped.predict(data, test), inner.predict(data, test) * scale)
 
 
 def test_har_scale_is_fitted_on_training_rows(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
-    model = return_model("Ridge", FEATURE_GROUPS["price"], 5, scale="har").fit(data, train, y)
-    target = data["v_5"].to_numpy()
+    y = data["y_20"].to_numpy()[train]
+    model = return_model("Ridge", FEATURE_GROUPS["price"], 20, scale="har").fit(data, train, y)
+    target = data["v_20"].to_numpy()
     known = train[~np.isnan(target[train])]
-    har = RidgeModel(HAR_FEATURES, alpha=1).fit(data, known, target[known])  # 학습 행의 앞으로 5일 변동성
-    expected = model.model.predict(data, test) * np.exp(har.predict(data, test)) * np.sqrt(5)
+    har = RidgeModel(HAR_FEATURES, alpha=1).fit(data, known, target[known])  # 학습 행의 앞으로 20일 변동성
+    expected = model.model.predict(data, test) * np.exp(har.predict(data, test)) * np.sqrt(20)
     assert np.allclose(model.predict(data, test), expected)
     assert set(HAR_FEATURES) <= set(model.features)  # 파이프라인이 HAR 입력이 있는 행만 예측하도록
 
 
 def test_shrunk_return_and_tuned_settings(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
-    base = return_model("Ridge", FEATURE_GROUPS["price"], 5).fit(data, train, y)
+    y = data["y_20"].to_numpy()[train]
+    base = return_model("Ridge", FEATURE_GROUPS["price"], 20).fit(data, train, y)
     assert base.model.alpha == 100  # 인자가 없으면 03의 설정 그대로
-    shrunk = ShrunkReturn(return_model("Ridge", FEATURE_GROUPS["price"], 5), 0.3).fit(data, train, y)
+    shrunk = ShrunkReturn(return_model("Ridge", FEATURE_GROUPS["price"], 20), 0.3).fit(data, train, y)
     assert np.allclose(shrunk.predict(data, test), 0.3 * base.predict(data, test))
-    tuned = return_model("LightGBM", FEATURE_GROUPS["price"], 5, params={"num_leaves": 3})
+    tuned = return_model("LightGBM", FEATURE_GROUPS["price"], 20, params={"num_leaves": 3})
     assert tuned.model.params["num_leaves"] == 3 and tuned.model.params["n_estimators"] == 150
 
 
@@ -79,21 +82,61 @@ def test_moving_average_keeps_length_and_trend_plus_rest_restores_window():
 
 def test_saved_bundle_predicts_the_same_and_rejects_changed_files(dataset, tmp_path):
     data, train, test = dataset
-    model = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, data["y_5"].to_numpy()[train])
-    save_bundle(tmp_path, {5: model}, {"version": "test", "horizons": {"5": {"signal_precision": float("nan")}}})
+    model = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, data["y_20"].to_numpy()[train])
+    save_bundle(tmp_path, {20: model}, {"version": "test", "horizons": {"20": {"signal_precision": float("nan")}}})
     loaded, metadata = load_bundle(tmp_path)
     assert metadata["version"] == "test"
-    assert metadata["horizons"]["5"]["signal_precision"] is None  # NaN은 null로(DB jsonb·브라우저가 받는 JSON)
+    assert metadata["horizons"]["20"]["signal_precision"] is None  # NaN은 null로(DB jsonb·브라우저가 받는 JSON)
     assert "NaN" not in (tmp_path / "metadata.json").read_text(encoding="utf-8")
-    assert np.array_equal(loaded[5].predict(data, test), model.predict(data, test))
-    (tmp_path / "h5.joblib").write_bytes(b"changed")
+    assert np.array_equal(loaded[20].predict(data, test), model.predict(data, test))
+    (tmp_path / "h20.joblib").write_bytes(b"changed")
     with pytest.raises(ValueError, match="해시"):
         load_bundle(tmp_path)
 
 
+def test_horizon_distribution_model_round_trip_and_nan_resilience(sources, tmp_path):
+    from coffee.dataset import build_serving_dataset
+
+    ops = {k: v for k, v in sources.items() if not k.startswith("candidate_")}
+    data = build_serving_dataset(ops)
+    train = usable_rows(data, COMPRESSED_SERVING_FEATURES, 60, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
+    test = usable_rows(data, COMPRESSED_SERVING_FEATURES, 60, "2016-01-01", "2016-06-30")
+
+    m20 = HorizonDistributionModel(
+        ForecastCombinationModel(COMPRESSED_CLIMATE_CYCLE_FEATURES, horizon=20, method="mean",
+                                 sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=100.0),
+        horizon=20,
+    ).fit(data, train, data["y_20"].to_numpy()[train])
+    m60 = HorizonDistributionModel(
+        TargetScaledModel(CatBoostModel(COMPRESSED_SERVING_FEATURES, iterations=20, depth=3, l2_leaf_reg=30.0),
+                          horizon=60, winsor_q=0.02, inner_shrink=False, center_target=True),
+        horizon=60,
+    ).fit(data, train, data["y_60"].to_numpy()[train])
+
+    for m in (m20, m60):
+        low, mid, high = m.quantiles(data, test).T
+        assert np.all(low <= mid) and np.all(mid <= high)
+        prob = m.prob_up(data, test)
+        decided = prob != 0.5
+        assert np.array_equal((prob > 0.5)[decided], (mid > 0)[decided])
+        assert (m.spread(data, test) > 0).all()
+        assert (m.crps(data, test, data[f"y_{m.horizon}"].to_numpy()[test]) > 0).all()
+
+    spoiled = data.copy()
+    spoiled.loc[spoiled.index[test[0]], "br_rain90_z_ma60"] = np.nan
+    spoiled.loc[spoiled.index[test[0]], "sigma"] = np.nan
+    q_spoiled = m60.quantiles(spoiled, test[:2])
+    assert np.isfinite(q_spoiled).all()
+
+    save_bundle(tmp_path, {20: m20, 60: m60}, {"version": "test-20-60"})
+    loaded, _ = load_bundle(tmp_path)
+    np.testing.assert_allclose(loaded[20].quantiles(data, test), m20.quantiles(data, test))
+    np.testing.assert_allclose(loaded[60].quantiles(data, test), m60.quantiles(data, test))
+
+
 def test_shrunk_probability_moves_toward_training_up_rate(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
+    y = data["y_20"].to_numpy()[train]
     inner = LogisticModel(FEATURE_GROUPS["price"]).fit(data, train, y).predict(data, test)
     for weight in (0.0, 0.25, 1.0):
         model = ShrunkProbability(LogisticModel(FEATURE_GROUPS["price"]), weight).fit(data, train, y)

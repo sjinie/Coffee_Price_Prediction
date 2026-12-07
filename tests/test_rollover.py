@@ -154,16 +154,16 @@ def test_missing_close_keeps_previous_log_price_and_uses_last_known_close():
 
 def test_roll_day_does_not_make_horizon_returns_missing():
     """완료 기준 2(b): 교체일 때문에 h거래일 보정 수익률이 결측이 되지 않는다."""
-    sessions = trading_sessions("2020-01-01", "2020-12-31")
+    sessions = trading_sessions("2020-01-01", "2021-12-31")
     close, roll_days = _synthetic_close(sessions)
     adj = adjusted_prices(close)
 
     assert adj["log_price"].notna().all()
+    roll_pos = sessions.get_loc(roll_days[4])  # 가운데 교체일: 앞뒤로 120거래일 이상 여유가 있다
     for h in HORIZONS:
         horizon_ret = adj["log_price"].shift(-h) - adj["log_price"]
         # 자료 끝 h일을 제외한 모든 행(교체일을 사이에 두거나, 기준일·목표일이 교체일인 행 포함)에 결측이 없다
         assert horizon_ret.iloc[:-h].notna().all()
-        roll_pos = sessions.get_loc(roll_days[1])  # 5월 교체일: 앞뒤로 60거래일 이상 여유가 있다
         assert np.isfinite(horizon_ret.iloc[roll_pos])          # 기준일이 교체일
         assert np.isfinite(horizon_ret.iloc[roll_pos - h])      # 목표일이 교체일
         assert np.isfinite(horizon_ret.iloc[roll_pos - h // 2]) # 구간 안에 교체일 포함

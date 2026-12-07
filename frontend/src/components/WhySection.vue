@@ -56,16 +56,19 @@ const stale = computed(() => props.model?.model_version && props.model.model_ver
 // 그림 축과 숫자 형식
 const pct = digits => v => `${formatSigned(v, digits)}%`
 const plain = digits => v => `${v.toFixed(digits)}%`
-const PERIODS = [['dev', '개발', 'muted'], ['holdout', '보류', 'amber'], ['forward', '2026년', 'cyan']]
+const PERIODS = [['dev', '탐색', 'muted'], ['holdout', '리허설', 'amber']]
 const periodSeries = PERIODS.map(([key, name, color]) => ({ key, name, color }))
 const P = RESEARCH.periods
 const R = RESEARCH.results
 
-// 문제 정의: 2005년부터 h거래일 뒤 가격이 움직인 폭
-// coffee.portfolio가 모델 목표 y_h와 같은 거래 세션 달력으로 계산한다(종가가 없는 쌍은 빼고, 간격을 늘리지 않는다)
+// 문제 정의: 2005년부터 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
+// coffee.portfolio가 모델 목표 y_h(월물 교체 점프 제거)와 같은 거래 세션 달력으로 계산한다
 const moveRows = HORIZONS.map(h => ({ label: `${h}일`, values: RESEARCH.moves[h] }))
-// 피처 선택: 07 단계별 기여(개발 구간)
-const ladderRows = R.ladder.steps.map((step, i) => ({ label: step, values: Object.fromEntries(HORIZONS.map(h => [`h${h}`, R.ladder.dev[h][i]])) }))
+// 피처·방법론 단계별 기여 (ΔRMSE% vs Naive)
+const ladderRows = R.ablation.steps.map((step, i) => ({
+  label: step,
+  values: Object.fromEntries(HORIZONS.map(h => [`h${h}`, R.ablation[h][i]])),
+}))
 // 결과·의사결정: 모델 metadata의 구간별 성적
 const byPeriod = (h, field, scale = 1) => Object.fromEntries(PERIODS.map(([key]) => {
   const value = metadata.value?.distribution?.horizons?.[h]?.[key]?.[field]
@@ -77,11 +80,15 @@ const signalRows = computed(() => PERIODS.map(([key, name]) => {
   const value = field => (isNumber(item?.[field]) ? item[field] * 100 : null)
   return { label: name, values: { precision: value('signal_precision'), always: value('signal_up_rate') } }
 }))
-const PURCHASE_LABELS = { '개발 Test': '개발', '재사용 확인': '보류', '2026년': '2026년' }
-const purchaseRows = R.purchase.map(row => ({ label: PURCHASE_LABELS[row.period] ?? row.period, values: row }))
+const hasSignals = computed(() => signalRows.value.some(row => isNumber(row.values.precision)))
+const purchaseRows = R.purchase.map(row => ({ label: `${row.horizon}일`, values: row }))
+const returnStageRows = HORIZONS.map(h => ({
+  label: `${h}일`,
+  values: { before: R.ablation[h][0], after: R.ablation[h][2] },
+}))
 const evaluationNotes = {
   ...NOTES.evaluation,
-  method: `${P.train_start.slice(0, 4)}년부터 학습하고 ${P.development.join('–')}년을 한 해씩 예측하며 후보와 판단 규칙을 정했다. 모델 설정은 평가 연도마다 그 이전 해들의 성적으로 다시 골랐고, ${P.holdout.join('–')}년은 이 규칙으로 한 번만 평가했다. ${P.forward_start.slice(0, 4)}년은 동결한 모델의 사후 확인이다. 목표일이 학습 구간을 넘는 행은 학습에서 뺐다.`,
+  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색 구간(${P.development.join('–')}년)을 한 해씩 walk-forward로 평가해 후보를 고정했다. 리허설 구간(${P.holdout.join('–')}년)은 고정 대표 후보만 1회 검증했고, 2022–2026년 봉인 구간은 열지 않았다. 최종 서빙 모델은 ${P.forward_start.slice(0, 4)}년부터 실시간 예측을 기록한다.`,
 }
 </script>
 
@@ -94,9 +101,9 @@ const evaluationNotes = {
       <WhyChapter side="문제 정의" :finding="FINDINGS.problem" :notes="NOTES.problem">
         <figure v-if="priceState === 'ready'"><LongPrice :prices="allPrices" /><figcaption class="cap">KC=F 주간 종가(센트/파운드), 2005년부터.</figcaption></figure>
         <p v-else class="cap" role="status">{{ PRICE_TEXT[priceState] }} <button v-if="priceState === 'error'" class="text-button" type="button" @click="emit('retry-prices')">다시 시도</button></p>
-        <DotPlot :rows="moveRows" :domain="[-20, 30]" :format="pct(0)" label="지평별 h거래일 뒤 가격 변화의 하위 10%, 중앙값, 상위 10%"
+        <DotPlot :rows="moveRows" :domain="[-40, 60]" :format="pct(0)" label="지평별 h거래일 뒤 가격 변화의 하위 10%, 중앙값, 상위 10%"
           :series="[{ key: 'q10', name: '하위 10%', color: 'cyan' }, { key: 'q50', name: '중앙값', color: 'ink' }, { key: 'q90', name: '상위 10%', color: 'amber' }]">
-          2005년부터 모든 거래일에서 잰 h거래일 뒤 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}의 날에 가격이 10% 넘게 움직였다.
+          2005년부터 모든 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
         </DotPlot>
       </WhyChapter>
 
@@ -132,12 +139,12 @@ const evaluationNotes = {
       <WhyChapter side="피처 선택" :finding="FINDINGS.features" :notes="NOTES.features">
         <figure>
           <FeatureUnits :groups="RESEARCH.feature_groups" :metadata="metadata" />
-          <figcaption class="cap">칸 하나가 피처 하나다(20거래일 모델, 모델 metadata에서 읽는다). 피처 67개는 분포의 중심(방향)과 폭(변동폭)에 함께, 변동성(별도) 3개(HAR 입력)는 폭에만 들어간다. 얼마나 쓸지는 벌점이 정한다.</figcaption>
+          <figcaption class="cap">칸 하나가 다중공선성을 해소한 압축 서빙 피처 36개(`COMPRESSED_SERVING_FEATURES`) 중 하나다(실제 사용 피처는 모델 metadata에서 읽는다).</figcaption>
         </figure>
-        <DotPlot :rows="ladderRows" :domain="[-1, 3]" :format="pct(1)" :tick-format="pct(0)" :label-width="132"
-          label="단계별로 피처를 더했을 때 기준선 대비 개발 구간 CRPS"
+        <DotPlot :rows="ladderRows" :domain="[-4, 10]" :format="pct(1)" :tick-format="pct(0)" :label-width="148"
+          label="단계별로 피처와 통계 방법론을 더했을 때 Naive 대비 RMSE 변화"
           :series="HORIZONS.map((h, i) => ({ key: `h${h}`, name: `${h}일`, color: ['muted', 'amber', 'cyan'][i] }))">
-          현재가 유지 + HAR 폭(기준선) 대비 개발 구간 CRPS. 위에서 아래로 한 단계씩 더했다. 0보다 왼쪽이면 기준선보다 실제 가격에 가까웠다(노트북 07).
+          Naive(수익률 0) 대비 회귀 RMSE 변화(%). 0보다 왼쪽이면 Naive보다 예측 오차가 작다(노트북 18–21).
         </DotPlot>
       </WhyChapter>
 
@@ -149,21 +156,21 @@ const evaluationNotes = {
           </figure>
           <dl class="facts-list"><div v-for="f in NEWS_FACTS" :key="f.term"><dt>{{ f.term }}</dt><dd>{{ f.text }}</dd></div></dl>
         </div>
-        <DotPlot :rows="HORIZONS.map(h => ({ label: `${h}일`, values: R.news_ablation[h] }))" :domain="[-1, 1]" :format="pct(2)" :tick-format="pct(1)"
-          label="분포 모델에서 뉴스만 빼고 다시 계산한 CRPS 변화" :series="periodSeries.slice(1)">
-          분포 모델에서 뉴스 점수만 빼고 다시 계산했을 때의 CRPS 변화. 0보다 오른쪽이면 뺀 쪽이 나빴다(뉴스가 도왔다). 개발 구간({{ P.development.join('-') }})에는 기사가 없어 비교하지 않는다.
+        <DotPlot v-if="Object.keys(R.news_ablation).length" :rows="HORIZONS.filter(h => R.news_ablation[h]).map(h => ({ label: `${h}일`, values: R.news_ablation[h] }))" :domain="[-1, 1]" :format="pct(2)" :tick-format="pct(1)"
+          label="이전 5·20·60 분포 모델에서 뉴스만 빼고 다시 계산한 CRPS 변화" :series="[['holdout', '2022–2025 참고', 'amber'], ['forward', '2026 참고', 'cyan']].map(([key, name, color]) => ({ key, name, color }))">
+          이전 5·20·60 분포 모델(07)에서 뉴스 점수를 뺐을 때의 CRPS 변화(%). 0.25% 안쪽이라 20·60·120일 새 모델 입력에서는 제외하고 참고 패널로만 표시한다.
         </DotPlot>
       </WhyChapter>
 
       <WhyChapter side="평가" :finding="FINDINGS.evaluation" :notes="evaluationNotes">
         <div class="split">
           <figure>
-            <ul class="keys"><li><i class="key sq train" />학습</li><li><i class="key sq dev" />개발 평가</li><li><i class="key sq holdout" />보류 평가, 한 번만</li><li><i class="key sq forward" />사후 확인</li></ul>
+            <ul class="keys"><li><i class="key sq train" />학습</li><li><i class="key sq dev" />탐색 평가</li><li><i class="key sq holdout" />리허설 평가, 1회</li><li><i class="key sq forward" />실시간 기록</li></ul>
             <WalkForward :periods="P" />
           </figure>
           <dl class="facts-list">
             <div><dt>분포의 점수</dt><dd>CRPS, 예측 분포 전체와 실제 가격의 거리</dd></div>
-            <div><dt>분포의 기준선</dt><dd>현재가 유지 + HAR 변동성 폭</dd></div>
+            <div><dt>분포의 기준선</dt><dd>현재가 유지(μ=0) + HAR 변동성 폭</dd></div>
             <div><dt>방향의 기준선</dt><dd>학습 구간의 상승 비율</dd></div>
           </dl>
         </div>
@@ -175,28 +182,28 @@ const evaluationNotes = {
 
       <WhyChapter side="결과" :finding="FINDINGS.results" :notes="NOTES.results">
         <figure>
-          <ul class="keys"><li><i class="key sq dev" />개발 {{ P.development.join('-') }}</li><li><i class="key sq holdout" />보류 {{ P.holdout.join('-') }}</li></ul>
+          <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }}</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }}</li></ul>
           <CrpsBars :metadata="metadata" />
-          <figcaption class="cap">현재가 유지 + HAR 변동성 폭(기준선) 대비 CRPS. 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠고, 오른쪽이면 멀었다. 개발 구간의 차이는 20일만 우연을 넘었다(나쁜 쪽).</figcaption>
+          <figcaption class="cap">현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다.</figcaption>
         </figure>
         <div class="pair">
-          <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 90]" :reference="80" :format="plain(0)"
+          <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 100]" :reference="80" :format="plain(0)"
             label="지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
             80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
           </DotPlot>
-          <DotPlot :rows="metricRows('auc', 1)" :domain="[0.4, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
+          <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
             label="지평별 상승 확률의 AUC" :series="periodSeries">
-            상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2026년은 기준일이 서로 겹쳐 몇 번의 큰 움직임에 좌우된다.
+            상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2020–2021년 리허설은 급등장(120일 상승 78.4%)으로 방향 순위가 크게 흔들렸다.
           </DotPlot>
         </div>
       </WhyChapter>
 
       <WhyChapter side="시행착오" :finding="FINDINGS.fixes" :notes="NOTES.fixes">
         <div class="pair">
-          <DotPlot :rows="HORIZONS.map(h => ({ label: `${h}일`, values: R.return_stages[h] }))" :domain="[-2, 6]" :format="pct(1)" :tick-format="pct(0)"
-            label="수익률 모델 재설계 전후의 현재가 유지 대비 개발 구간 RMSE"
-            :series="[{ key: 'before', name: '03 수익률 모델', color: 'muted' }, { key: 'after', name: '03b 재설계', color: 'amber' }]">
-            예측이 너무 컸다: 현재가 유지 대비 개발 구간 RMSE(같은 평가 행). 0보다 오른쪽이면 현재가 유지보다 오차가 컸다.
+          <DotPlot :rows="returnStageRows" :domain="[-4, 10]" :format="pct(1)" :tick-format="pct(0)"
+            label="피처 확장·통계 방법론 적용 전후의 Naive 대비 탐색 구간 RMSE 변화"
+            :series="[{ key: 'before', name: '1_기본45 트리', color: 'muted' }, { key: 'after', name: '통계방법론 대표(탐색)', color: 'amber' }]">
+            비중심화 원시 트리(1_기본45)와 통계 방법론(CT-Mean · TS_CatBoost 중심화) 적용 후의 Naive 대비 탐색 구간 RMSE(%). 0보다 왼쪽일수록 오차가 작다.
           </DotPlot>
           <CopSpike :fx="RESEARCH.fx_cop">
             환율 오류 시세: Yahoo 페소 환율(COP/USD). 흐린 선이 원자료, 흰 선이 이상치 규칙을 거친 값이다. 이 기간에 원자료가 하루 만에 크게 떨어졌다 돌아온 {{ RESEARCH.fx_cop.replaced.length }}일을 직전 값으로 바꿨다.
@@ -209,15 +216,16 @@ const evaluationNotes = {
 
       <WhyChapter side="의사결정" :finding="FINDINGS.decision" :notes="NOTES.decision">
         <div class="pair">
-          <DotPlot :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
-            label="20거래일 신호의 적중률과 같은 날 늘 구매했을 때의 적중률"
+          <DotPlot v-if="hasSignals" :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
+            label="매수 신호의 적중률과 같은 날 늘 구매했을 때의 적중률"
             :series="[{ key: 'precision', name: '신호 적중률', color: 'amber' }, { key: 'always', name: '같은 날 늘 구매', color: 'muted' }]">
-            20거래일 매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률(그날들의 상승 비율).
+            매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
           </DotPlot>
-          <DotPlot :rows="purchaseRows" :domain="[-7, 1]" :format="pct(2)" :tick-format="pct(0)" :label-width="64"
-            label="20거래일 구매 시뮬레이션, 정기 구매 대비 구매가 차이"
-            :series="[{ key: 'model', name: '신호대로', color: 'amber' }, { key: 'random', name: '무작위', color: 'muted' }, { key: 'oracle', name: '미래를 알 때', color: 'cyan' }]">
-            20거래일마다 한 번 산다고 할 때, 미루기 신호면 20거래일 뒤에 사고 아니면 바로 산 평균 구매가를 정기 구매와 비교했다. 왼쪽일수록 싸게 샀다. 무작위는 반은 지금, 반은 나중에 산 경우다.
+          <p v-else class="cap">리허설(`2020–2021`) 6개 대표 후보가 모두 통계적 유의성 기준을 통과하지 못해, 세 지평 모두 매수 기준을 `없음(보류)`으로 두고 가격 범위와 변동성 위험만 제공합니다.</p>
+          <DotPlot :rows="purchaseRows" :domain="[-3, 9]" :format="pct(2)" :tick-format="pct(0)" :label-width="56"
+            label="카페 원두 재고 구매 시뮬레이션, 정기 구매 대비 절감률"
+            :series="[{ key: 'explore', name: '탐색(2012–2019)', color: 'amber' }, { key: 'rehearsal', name: '리허설(2020–2021)', color: 'muted' }]">
+            예측 수익률이 양이면 선매수, 음이면 이연하는 카페 재고 구매 시뮬레이션(threshold=0)의 정기 구매 대비 절감률(%). 0보다 오른쪽이 비용 절감이다.
           </DotPlot>
         </div>
         <DecisionSpec :forecast="forecast" :metadata="metadata" />

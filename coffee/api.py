@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from . import db
 
-HORIZONS = (5, 20, 60)  # schema.sql의 CHECK와 같다 (API 이미지에는 config가 쓰는 pandas가 없다)
+HORIZONS = (20, 60, 120)  # schema.sql의 서빙 지평과 맞춘다 (API 이미지에는 config가 쓰는 pandas가 없다)
 
 REGIONS = ("br_sul_minas", "br_cerrado", "br_alta_mogiana", "co_huila", "co_caldas", "co_antioquia")
 

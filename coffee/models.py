@@ -8,6 +8,7 @@
 창 입력 모델(DLinear)은 각 행 직전 LOOKBACK 거래일을 함께 본다. LSTM은 torch가 필요해
 서비스 패키지에 넣지 않고 노트북(03)에서만 정의한다.
 """
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -559,3 +560,1327 @@ def load_bundle(directory: Path) -> tuple[dict[int, object], dict]:
             raise ValueError(f"모델 파일 해시가 metadata와 다릅니다: {name}")
         models[int(name.removeprefix("h").removesuffix(".joblib"))] = joblib.load(path)
     return models, metadata
+
+
+# --- 20·60·120거래일 재편 및 연구용 모델 (Run 6+) ---
+
+
+def _fit_scaler(raw: np.ndarray, clip: float | None = CLIP) -> tuple[np.ndarray, np.ndarray]:
+    """학습 행 입력의 열별 평균·표준편차를 구한다. 상수·전부 결측 열은 표준편차 1로 둔다."""
+    with np.errstate(invalid="ignore"):
+        center = np.nanmean(raw, axis=0)
+        spread = np.nanstd(raw, axis=0)
+    center = np.where(np.isfinite(center), center, 0.0)
+    spread = np.where(np.isfinite(spread) & (spread > 0), spread, 1.0)
+    return center, spread
+
+
+def _transform_scaled(raw: np.ndarray, center: np.ndarray, spread: np.ndarray,
+                      clip: float | None = CLIP) -> np.ndarray:
+    """표준화 후 ±clip에서 자르고, 남은 결측은 학습 평균(0)으로 채운다."""
+    scaled = (raw - center) / spread
+    if clip is not None:
+        scaled = np.clip(scaled, -clip, clip)
+    return np.nan_to_num(scaled, nan=0.0)
+
+
+def _make_windows(values: np.ndarray, rows: np.ndarray, lookback: int) -> np.ndarray:
+    """(len(rows), lookback, n_features) 창 배열. 앞쪽 창이 짧으면 0으로 채운다."""
+    n_feat = values.shape[1]
+    windows = np.zeros((len(rows), lookback, n_feat), dtype=float)
+    for i, row in enumerate(rows):
+        start = max(0, int(row) - lookback + 1)
+        chunk = values[start:int(row) + 1]
+        windows[i, lookback - len(chunk):] = chunk
+    return windows
+
+
+def _inner_year_folds(data: pd.DataFrame, rows: np.ndarray,
+                      target_date_col: str | None = None, horizon: int | None = None) -> list[tuple[np.ndarray, np.ndarray]]:
+    """학습 행 rows 안에서만 누수 없이 나누는 안쪽 연도별(또는 시간순) expanding fold.
+
+    돌려주는 각 튜플은 rows 배열 내부의 인덱스 (train_pos, val_pos)다.
+    """
+    rows = np.asarray(rows, dtype=int)
+    if len(rows) < 30:
+        return []
+    td_col = target_date_col or (f"target_date_{horizon}" if horizon is not None else None)
+    has_td = td_col is not None and td_col in data.columns
+    if isinstance(data.index, pd.DatetimeIndex):
+        origin = data.index[rows]
+        years = np.sort(origin.year.unique())
+        if len(years) >= 4:
+            tdate = pd.to_datetime(data[td_col]).to_numpy()[rows] if has_td else None
+            min_hist = 3 if len(years) >= 5 else 2
+            start_yr = int(years[max(min_hist, len(years) // 3)])
+            folds = []
+            for yr in years:
+                if yr < start_yr:
+                    continue
+                tr_mask = origin.year < yr
+                if tdate is not None:
+                    tr_mask &= tdate <= np.datetime64(f"{yr - 1}-12-31")
+                te_mask = origin.year == yr
+                if tr_mask.sum() >= 20 and te_mask.sum() >= 5:
+                    folds.append((np.flatnonzero(tr_mask), np.flatnonzero(te_mask)))
+            if folds:
+                return folds
+
+    order = np.argsort(rows)
+    n = len(order)
+    gap = int(horizon) if horizon is not None else 0
+    cuts = [n // 3, (2 * n) // 3, n]
+    folds = []
+    for k in range(2):
+        tr_end = max(0, cuts[k] - gap)
+        if tr_end >= 20 and (cuts[k + 1] - cuts[k]) >= 5:
+            folds.append((order[:tr_end], order[cuts[k]:cuts[k + 1]]))
+    return folds
+
+
+class RandomForestModel:
+    """랜덤 포레스트 회귀. 얕은 깊이와 큰 잎 최소 표본으로 중첩 타깃 과적합을 줄인다."""
+    name = "RandomForest"
+
+    def __init__(self, features, n_estimators: int = 300, max_depth: int | None = 4,
+                 min_samples_leaf: int = 80, max_features: str | float = "sqrt", seed: int = 42):
+        self.features = list(features)
+        self.params = dict(n_estimators=n_estimators, max_depth=max_depth, min_samples_leaf=min_samples_leaf,
+                           max_features=max_features, random_state=seed, n_jobs=1)
+
+    def _x(self, data, rows):
+        return data[self.features].to_numpy(float)[rows]
+
+    def fit(self, data, rows, y):
+        from sklearn.ensemble import RandomForestRegressor
+
+        self.model_ = RandomForestRegressor(**self.params).fit(self._x(data, rows), y)
+        self.feature_importances_ = self.model_.feature_importances_
+        return self
+
+    def predict(self, data, rows):
+        return self.model_.predict(self._x(data, rows))
+
+
+class RandomForestClassifierModel:
+    """랜덤 포레스트 2분류. predict()는 P(상승)을 돌려준다."""
+    name = "RandomForest분류"
+
+    def __init__(self, features, n_estimators: int = 300, max_depth: int | None = 4,
+                 min_samples_leaf: int = 80, max_features: str | float = "sqrt", seed: int = 42):
+        self.features = list(features)
+        self.params = dict(n_estimators=n_estimators, max_depth=max_depth, min_samples_leaf=min_samples_leaf,
+                           max_features=max_features, random_state=seed, n_jobs=1)
+
+    def _x(self, data, rows):
+        return data[self.features].to_numpy(float)[rows]
+
+    def fit(self, data, rows, y):
+        from sklearn.ensemble import RandomForestClassifier
+
+        y_bin = (np.asarray(y) > 0).astype(int)
+        self.model_ = RandomForestClassifier(**self.params).fit(self._x(data, rows), y_bin)
+        self.feature_importances_ = self.model_.feature_importances_
+        return self
+
+    def predict(self, data, rows):
+        classes = list(self.model_.classes_)
+        if len(classes) == 1:
+            return np.full(len(rows), float(classes[0]))
+        return self.model_.predict_proba(self._x(data, rows))[:, classes.index(1)]
+
+
+class CatBoostModel:
+    """CatBoost 회귀. catboost는 fit() 안에서만 지연 import해 서빙·기본 의존성을 건드리지 않는다."""
+    name = "CatBoost"
+
+    def __init__(self, features, iterations: int = 300, learning_rate: float = 0.03,
+                 depth: int = 4, l2_leaf_reg: float = 25.0, loss_function: str = "RMSE", seed: int = 42):
+        self.features = list(features)
+        self.params = dict(iterations=iterations, learning_rate=learning_rate, depth=depth,
+                           l2_leaf_reg=l2_leaf_reg, loss_function=loss_function,
+                           random_seed=seed, thread_count=1, verbose=0, allow_writing_files=False)
+
+    def _x(self, data, rows):
+        return data[self.features].to_numpy(float)[rows]
+
+    def fit(self, data, rows, y):
+        from catboost import CatBoostRegressor
+
+        self.model_ = CatBoostRegressor(**self.params).fit(self._x(data, rows), y)
+        self.feature_importances_ = np.asarray(self.model_.get_feature_importance(), dtype=float)
+        return self
+
+    def predict(self, data, rows):
+        return np.asarray(self.model_.predict(self._x(data, rows)), dtype=float)
+
+
+class CatBoostClassifierModel:
+    """CatBoost 2분류. catboost는 fit() 안에서만 지연 import한다."""
+    name = "CatBoost분류"
+
+    def __init__(self, features, iterations: int = 300, learning_rate: float = 0.03,
+                 depth: int = 4, l2_leaf_reg: float = 25.0, seed: int = 42):
+        self.features = list(features)
+        self.params = dict(iterations=iterations, learning_rate=learning_rate, depth=depth,
+                           l2_leaf_reg=l2_leaf_reg, random_seed=seed, thread_count=1,
+                           verbose=0, allow_writing_files=False)
+
+    def _x(self, data, rows):
+        return data[self.features].to_numpy(float)[rows]
+
+    def fit(self, data, rows, y):
+        from catboost import CatBoostClassifier
+
+        y_bin = (np.asarray(y) > 0).astype(int)
+        if len(np.unique(y_bin)) < 2:
+            self.constant_prob_ = float(y_bin[0]) if len(y_bin) else 0.5
+            self.model_ = None
+            return self
+        self.constant_prob_ = None
+        self.model_ = CatBoostClassifier(**self.params).fit(self._x(data, rows), y_bin)
+        self.feature_importances_ = np.asarray(self.model_.get_feature_importance(), dtype=float)
+        return self
+
+    def predict(self, data, rows):
+        if self.model_ is None:
+            return np.full(len(rows), self.constant_prob_)
+        classes = list(self.model_.classes_)
+        return np.asarray(self.model_.predict_proba(self._x(data, rows))[:, classes.index(1)], dtype=float)
+
+
+class _ScaledLinearBase:
+    """학습 행 표준화 + ±clip 후 회귀하는 선형 모델 공통 기반."""
+
+    def __init__(self, features, clip: float = CLIP):
+        self.features = list(features)
+        self.clip = clip
+
+    def _raw(self, data, rows):
+        return data[self.features].to_numpy(float)[rows]
+
+    def _fit_x(self, data, rows):
+        raw = self._raw(data, rows)
+        self.center_, self.spread_ = _fit_scaler(raw, self.clip)
+        return _transform_scaled(raw, self.center_, self.spread_, self.clip)
+
+    def _test_x(self, data, rows):
+        return _transform_scaled(self._raw(data, rows), self.center_, self.spread_, self.clip)
+
+    def predict(self, data, rows):
+        return self.model_.predict(self._test_x(data, rows))
+
+
+class ZeroInterceptRidgeModel(_ScaledLinearBase):
+    """절편 없는 L2 Ridge 회귀. 피처가 평균이면 예측 0(Naive)에서 출발해 과거 추세 편향을 막는다."""
+    name = "ZeroInterceptRidge"
+
+    def __init__(self, features, alpha: float = 1000.0, clip: float = CLIP):
+        super().__init__(features, clip)
+        self.alpha = alpha
+
+    def fit(self, data, rows, y):
+        x = self._fit_x(data, rows)
+        self.model_ = Ridge(alpha=self.alpha, fit_intercept=False).fit(x, y)
+        return self
+
+
+class ElasticNetModel(_ScaledLinearBase):
+    """L1+L2 ElasticNet 회귀. 많은 피처 중 기여가 작은 피처 계수를 0으로 민다."""
+    name = "ElasticNet"
+
+    def __init__(self, features, alpha: float = 0.01, l1_ratio: float = 0.5,
+                 fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+        super().__init__(features, clip)
+        self.alpha, self.l1_ratio, self.fit_intercept, self.seed = alpha, l1_ratio, fit_intercept, seed
+
+    def fit(self, data, rows, y):
+        from sklearn.linear_model import ElasticNet
+
+        x = self._fit_x(data, rows)
+        self.model_ = ElasticNet(alpha=self.alpha, l1_ratio=self.l1_ratio, fit_intercept=self.fit_intercept,
+                                 max_iter=5000, random_state=self.seed).fit(x, y)
+        return self
+
+
+class HuberLinearModel(_ScaledLinearBase):
+    """Huber 손실 기반 로버스트 선형 회귀. 2014년 가뭄 급등 같은 꼬리 이상치의 영향을 줄인다."""
+    name = "HuberLinear"
+
+    def __init__(self, features, alpha: float = 100.0, epsilon: float = 1.35,
+                 fit_intercept: bool = False, clip: float = CLIP):
+        super().__init__(features, clip)
+        self.alpha, self.epsilon, self.fit_intercept = alpha, epsilon, fit_intercept
+
+    def fit(self, data, rows, y):
+        from sklearn.linear_model import HuberRegressor
+
+        x = self._fit_x(data, rows)
+        self.model_ = HuberRegressor(alpha=self.alpha, epsilon=self.epsilon,
+                                     fit_intercept=self.fit_intercept, max_iter=2000).fit(x, y)
+        return self
+
+
+class CompactDLinearModel:
+    """절편 제거·강한 L2·결측 안전 처리를 더한 선형 추세-잔차 분해 모델(DLinear)."""
+    name = "CompactDLinear"
+
+    def __init__(self, features, alpha: float = 5000.0, kernel: int = 25, lookback: int = LOOKBACK,
+                 fit_intercept: bool = False, clip: float = CLIP):
+        self.features = list(features)
+        self.alpha, self.kernel, self.lookback = alpha, kernel, lookback
+        self.fit_intercept, self.clip = fit_intercept, clip
+
+    def _x(self, data, rows):
+        values = _transform_scaled(data[self.features].to_numpy(float), self.center_, self.spread_, self.clip)
+        windows = _make_windows(values, np.asarray(rows, dtype=int), self.lookback)
+        trend = _moving_average(windows, self.kernel)
+        return np.concatenate([trend.reshape(len(rows), -1), (windows - trend).reshape(len(rows), -1)], axis=1)
+
+    def fit(self, data, rows, y):
+        raw = data[self.features].to_numpy(float)[rows]
+        self.center_, self.spread_ = _fit_scaler(raw, self.clip)
+        self.model_ = Ridge(alpha=self.alpha, fit_intercept=self.fit_intercept).fit(self._x(data, rows), y)
+        return self
+
+    def predict(self, data, rows):
+        return self.model_.predict(self._x(data, rows))
+
+
+class PyTorchDLinearModel:
+    """채널 공유 시간 가중치를 쓰는 PyTorch DLinear(Zeng et al., 2023).
+
+    피처마다 따로 시간 계수를 두면 파라미터가 급증하므로, 모든 채널이 공유하는 추세·잔차 시간 필터와
+    채널별 혼합 가중치로 파라미터 수를 크게 줄이고 내부 검증 early stopping으로 학습한다.
+    """
+    name = "PyTorchDLinear"
+
+    def __init__(self, features, lookback: int = LOOKBACK, kernel: int = 25, lr: float = 1e-3,
+                 weight_decay: float = 1e-2, epochs: int = 80, batch_size: int = 64,
+                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+        self.features = list(features)
+        self.lookback, self.kernel = lookback, kernel
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.loss, self.fit_intercept, self.clip, self.seed = loss, fit_intercept, clip, seed
+
+    def _decompose(self, data, rows):
+        values = _transform_scaled(data[self.features].to_numpy(float), self.center_, self.spread_, self.clip)
+        windows = _make_windows(values, np.asarray(rows, dtype=int), self.lookback)
+        trend = _moving_average(windows, self.kernel)
+        return trend, windows - trend
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+
+        n_features = len(self.features)
+        lookback = self.lookback
+        fit_intercept = self.fit_intercept
+
+        class _Net(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.temporal_trend = nn.Linear(lookback, 1, bias=False)
+                self.temporal_seas = nn.Linear(lookback, 1, bias=False)
+                self.channel_head = nn.Linear(2 * n_features, 1, bias=fit_intercept)
+
+            def forward(self, trend, seas):
+                t_out = self.temporal_trend(trend.transpose(1, 2)).squeeze(-1)
+                s_out = self.temporal_seas(seas.transpose(1, 2)).squeeze(-1)
+                return self.channel_head(torch.cat([t_out, s_out], dim=1)).squeeze(-1)
+
+        return _Net()
+
+    def fit(self, data, rows, y):
+        import torch
+        import torch.nn as nn
+
+        torch.manual_seed(self.seed)
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        order = np.argsort(rows)
+        rows_s, y_s = rows[order], y[order]
+
+        n = len(rows_s)
+        if n >= 40:
+            val_len = max(8, n // 5)
+            gap = min(self.lookback, max(0, n - val_len - 16))
+            tr_end = n - val_len - gap
+            tr_rows, tr_y = rows_s[:tr_end], y_s[:tr_end]
+            va_rows, va_y = rows_s[n - val_len:], y_s[n - val_len:]
+        else:
+            tr_rows, tr_y = rows_s, y_s
+            va_rows, va_y = None, None
+
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_trend, tr_seas = self._decompose(data, tr_rows)
+        tr_t = torch.tensor(tr_trend, dtype=torch.float32)
+        tr_s = torch.tensor(tr_seas, dtype=torch.float32)
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+
+        if va_rows is not None:
+            va_trend, va_seas = self._decompose(data, va_rows)
+            va_t = torch.tensor(va_trend, dtype=torch.float32)
+            va_s = torch.tensor(va_seas, dtype=torch.float32)
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+
+        net = self._build_net()
+        criterion = nn.HuberLoss(delta=1.0) if self.loss == "huber" else nn.MSELoss()
+        optimizer = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.weight_decay)
+        gen = torch.Generator().manual_seed(self.seed)
+
+        best_state = copy.deepcopy(net.state_dict())
+        best_val = float("inf")
+        wait = 0
+        for _ in range(self.epochs):
+            net.train()
+            perm = torch.randperm(len(tr_t), generator=gen)
+            for start in range(0, len(tr_t), self.batch_size):
+                idx = perm[start:start + self.batch_size]
+                optimizer.zero_grad()
+                pred = net(tr_t[idx], tr_s[idx])
+                loss_val = criterion(pred, tr_target[idx])
+                loss_val.backward()
+                optimizer.step()
+
+            if va_rows is not None:
+                net.eval()
+                with torch.no_grad():
+                    val_loss = float(criterion(net(va_t, va_s), va_target))
+                if val_loss < best_val - 1e-6:
+                    best_val = val_loss
+                    best_state = copy.deepcopy(net.state_dict())
+                    wait = 0
+                else:
+                    wait += 1
+                    if wait >= 15:
+                        break
+            else:
+                best_state = copy.deepcopy(net.state_dict())
+
+        net.load_state_dict(best_state)
+        net.eval()
+        self.net_ = net
+        return self
+
+    def predict(self, data, rows):
+        import torch
+
+        trend, seas = self._decompose(data, rows)
+        with torch.no_grad():
+            pred = self.net_(torch.tensor(trend, dtype=torch.float32),
+                             torch.tensor(seas, dtype=torch.float32)).numpy()
+        return np.asarray(pred, dtype=float) * self.y_scale_
+
+
+def _chronological_split(rows: np.ndarray, y: np.ndarray, gap: int):
+    """시계열 순서대로 학습 행과 최근 20% 내부 검증 행(사이 gap만큼 격리)을 나눈다."""
+    rows = np.asarray(rows, dtype=int)
+    y = np.asarray(y, dtype=float)
+    order = np.argsort(rows)
+    rows_s, y_s = rows[order], y[order]
+    n = len(rows_s)
+    if n < max(40, gap + 24):
+        return rows_s, y_s, None, None
+    val_len = max(8, n // 5)
+    tr_end = n - val_len - min(gap, max(0, n - val_len - 16))
+    return rows_s[:tr_end], y_s[:tr_end], rows_s[n - val_len:], y_s[n - val_len:]
+
+
+def _train_torch_net(net, tr_tensors: tuple, tr_target, va_tensors: tuple | None, va_target,
+                     loss_fn, lr: float, weight_decay: float, epochs: int, batch_size: int,
+                     patience: int, seed: int):
+    """소형 PyTorch 신경망을 CPU에서 AdamW + 시간순 early stopping으로 학습한다."""
+    import torch
+
+    torch.manual_seed(seed)
+    optimizer = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=weight_decay)
+    gen = torch.Generator().manual_seed(seed)
+    best_state = copy.deepcopy(net.state_dict())
+    best_val = float("inf")
+    wait = 0
+
+    for _ in range(epochs):
+        net.train()
+        perm = torch.randperm(len(tr_target), generator=gen)
+        for start in range(0, len(tr_target), batch_size):
+            idx = perm[start:start + batch_size]
+            optimizer.zero_grad()
+            pred = net(*(t[idx] for t in tr_tensors))
+            loss_val = loss_fn(pred, tr_target[idx])
+            loss_val.backward()
+            optimizer.step()
+
+        if va_tensors is not None:
+            net.eval()
+            with torch.no_grad():
+                val_loss = float(loss_fn(net(*va_tensors), va_target))
+            if val_loss < best_val - 1e-6:
+                best_val = val_loss
+                best_state = copy.deepcopy(net.state_dict())
+                wait = 0
+            else:
+                wait += 1
+                if wait >= patience:
+                    break
+        else:
+            best_state = copy.deepcopy(net.state_dict())
+
+    net.load_state_dict(best_state)
+    net.eval()
+    return net
+
+
+class _PyTorchWindowBase:
+    """과거 lookback 거래일 창 입력을 쓰는 경량 PyTorch 시계열 회귀 모델 공통 기반."""
+
+    def __init__(self, features, lookback: int, lr: float, weight_decay: float,
+                 epochs: int, batch_size: int, loss: str, fit_intercept: bool, clip: float, seed: int):
+        self.features = list(features)
+        self.lookback = lookback
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.loss, self.fit_intercept, self.clip, self.seed = loss, fit_intercept, clip, seed
+
+    def _windows(self, data, rows) -> np.ndarray:
+        values = _transform_scaled(data[self.features].to_numpy(float), self.center_, self.spread_, self.clip)
+        return _make_windows(values, np.asarray(rows, dtype=int), self.lookback)
+
+    def fit(self, data, rows, y):
+        import torch
+        import torch.nn as nn
+
+        torch.manual_seed(self.seed)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y, self.lookback)
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_x = torch.tensor(self._windows(data, tr_rows), dtype=torch.float32)
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+        if va_rows is not None:
+            va_x = (torch.tensor(self._windows(data, va_rows), dtype=torch.float32),)
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+        else:
+            va_x, va_target = None, None
+
+        criterion = nn.HuberLoss(delta=1.0) if self.loss == "huber" else nn.MSELoss()
+        self.net_ = _train_torch_net(
+            self._build_net(), (tr_x,), tr_target, va_x, va_target,
+            criterion, self.lr, self.weight_decay, self.epochs, self.batch_size, patience=10, seed=self.seed,
+        )
+        return self
+
+    def predict(self, data, rows):
+        import torch
+
+        x = torch.tensor(self._windows(data, rows), dtype=torch.float32)
+        with torch.no_grad():
+            pred = self.net_(x).numpy()
+        return np.asarray(pred, dtype=float) * self.y_scale_
+
+
+class PyTorchTemporalCNNModel(_PyTorchWindowBase):
+    """인과 1D CNN + 평균·최종 시점 풀링으로 단기·중기 패턴을 요약하는 초경량 시계열 회귀 모델."""
+    name = "PyTorchTemporalCNN"
+
+    def __init__(self, features, lookback: int = 40, hidden: int = 16, kernel_size: int = 5,
+                 dropout: float = 0.3, lr: float = 1e-2, weight_decay: float = 0.1,
+                 epochs: int = 60, batch_size: int = 64, loss: str = "huber",
+                 fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed)
+        self.hidden, self.kernel_size, self.dropout = hidden, kernel_size, dropout
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+
+        n_features, hidden, k, dropout = len(self.features), self.hidden, self.kernel_size, self.dropout
+        fit_intercept = self.fit_intercept
+
+        class _TCNN(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.conv = nn.Conv1d(n_features, hidden, kernel_size=k, padding=k // 2)
+                self.act = nn.GELU()
+                self.drop = nn.Dropout(dropout)
+                self.head = nn.Linear(2 * hidden, 1, bias=fit_intercept)
+
+            def forward(self, x):
+                h = self.drop(self.act(self.conv(x.transpose(1, 2))))
+                feat = torch.cat([h.mean(dim=-1), h[:, :, -1]], dim=1)
+                return self.head(feat).squeeze(-1)
+
+        return _TCNN()
+
+
+class PyTorchITransformerModel(_PyTorchWindowBase):
+    """변수별 시계열 토큰 간 어텐션을 적용하는 초경량 1-layer iTransformer 회귀 모델."""
+    name = "PyTorchITransformer"
+
+    def __init__(self, features, lookback: int = 40, d_model: int = 16, nhead: int = 2,
+                 dim_feedforward: int = 32, dropout: float = 0.3, lr: float = 1e-2,
+                 weight_decay: float = 0.1, epochs: int = 60, batch_size: int = 64,
+                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed)
+        self.d_model, self.nhead, self.dim_feedforward, self.dropout = d_model, nhead, dim_feedforward, dropout
+
+    def _build_net(self):
+        import torch.nn as nn
+
+        lookback, d_model, nhead = self.lookback, self.d_model, self.nhead
+        dim_ff, dropout, fit_intercept = self.dim_feedforward, self.dropout, self.fit_intercept
+
+        class _ITransformer(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.embed = nn.Linear(lookback, d_model)
+                self.norm = nn.LayerNorm(d_model)
+                self.encoder = nn.TransformerEncoderLayer(
+                    d_model=d_model, nhead=nhead, dim_feedforward=dim_ff,
+                    dropout=dropout, activation="gelu", batch_first=True,
+                )
+                self.head = nn.Linear(d_model, 1, bias=fit_intercept)
+
+            def forward(self, x):
+                tokens = self.norm(self.embed(x.transpose(1, 2)))
+                encoded = self.encoder(tokens)
+                return self.head(encoded.mean(dim=1)).squeeze(-1)
+
+        return _ITransformer()
+
+
+class NeuralCRPSVolatilityModel:
+    """선형 HAR 기반 위에 비선형 기상·거시 충격 보정을 얹어 정규 CRPS로 조건부 변동성 σ(x)를 학습한다."""
+    name = "NeuralCRPSVolatility"
+
+    def __init__(self, scale_features=(), har: bool = True, hidden: int = 16, dropout: float = 0.3,
+                 lr: float = 1e-2, weight_decay: float = 0.1, epochs: int = 80, batch_size: int = 64,
+                 horizon: int = 20, clip: float = CLIP, seed: int = 42):
+        self.scale_features = list(scale_features)
+        self.har = bool(har)
+        self.har_features = list(HAR_FEATURES) if self.har else []
+        self.features = list(dict.fromkeys(self.scale_features + self.har_features))
+        self.hidden, self.dropout = hidden, dropout
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.horizon = int(horizon)
+        self.clip, self.seed = clip, seed
+
+    def _split_inputs(self, data, rows):
+        x = _transform_scaled(data[self.features].to_numpy(float)[rows], self.center_, self.spread_, self.clip)
+        col_idx = {name: i for i, name in enumerate(self.features)}
+        x_har = x[:, [col_idx[c] for c in self.har_features]] if self.har_features else np.zeros((len(rows), 0))
+        x_scale = x[:, [col_idx[c] for c in self.scale_features]] if self.scale_features else np.zeros((len(rows), 0))
+        return x_har, x_scale
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+
+        n_har, n_scale, hidden, dropout = len(self.har_features), len(self.scale_features), self.hidden, self.dropout
+
+        class _CRPSNet(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.har_head = nn.Linear(n_har, 1, bias=True) if n_har > 0 else None
+                self.bias_only = nn.Parameter(torch.zeros(1)) if n_har == 0 else None
+                if n_scale > 0:
+                    last = nn.Linear(hidden, 1)
+                    nn.init.normal_(last.weight, mean=0.0, std=0.02)
+                    nn.init.zeros_(last.bias)
+                    self.mlp = nn.Sequential(nn.Linear(n_scale, hidden), nn.GELU(), nn.Dropout(dropout), last)
+                else:
+                    self.mlp = None
+
+            def forward(self, x_har, x_scale):
+                eta = self.har_head(x_har).squeeze(-1) if self.har_head is not None else self.bias_only.expand(len(x_scale))
+                if self.mlp is not None:
+                    eta = eta + 0.5 * torch.tanh(self.mlp(x_scale).squeeze(-1))
+                return torch.exp(torch.clamp(eta, -6.0, 4.0))
+
+        return _CRPSNet()
+
+    def fit(self, data, rows, y):
+        import math
+        import torch
+
+        torch.manual_seed(self.seed)
+        rows = np.asarray(rows, dtype=int)
+        y_arr = np.asarray(y, dtype=float)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y_arr, max(20, self.horizon))
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_har, tr_scale = self._split_inputs(data, tr_rows)
+        tr_tensors = (torch.tensor(tr_har, dtype=torch.float32), torch.tensor(tr_scale, dtype=torch.float32))
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+        if va_rows is not None:
+            va_har, va_scale = self._split_inputs(data, va_rows)
+            va_tensors = (torch.tensor(va_har, dtype=torch.float32), torch.tensor(va_scale, dtype=torch.float32))
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+        else:
+            va_tensors, va_target = None, None
+
+        inv_sqrt_2 = 1.0 / math.sqrt(2.0)
+        inv_sqrt_2pi = 1.0 / math.sqrt(2.0 * math.pi)
+        inv_sqrt_pi = 1.0 / math.sqrt(math.pi)
+
+        def crps_loss(sigma, target):
+            z = target / sigma
+            cdf = 0.5 * (1.0 + torch.erf(z * inv_sqrt_2))
+            pdf = torch.exp(-0.5 * z * z) * inv_sqrt_2pi
+            return (sigma * (z * (2.0 * cdf - 1.0) + 2.0 * pdf - inv_sqrt_pi)).mean()
+
+        self.net_ = _train_torch_net(
+            self._build_net(), tr_tensors, tr_target, va_tensors, va_target,
+            crps_loss, self.lr, self.weight_decay, self.epochs, self.batch_size, patience=12, seed=self.seed,
+        )
+        return self.calibrate(self.residuals(data, rows, y_arr))
+
+    def distribution(self, data, rows) -> tuple[np.ndarray, np.ndarray]:
+        import torch
+
+        x_har, x_scale = self._split_inputs(data, rows)
+        with torch.no_grad():
+            sigma = self.net_(
+                torch.tensor(x_har, dtype=torch.float32),
+                torch.tensor(x_scale, dtype=torch.float32),
+            ).numpy()
+        return np.zeros(len(rows), dtype=float), np.asarray(sigma, dtype=float) * self.y_scale_
+
+    def residuals(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return (np.asarray(y, float) - mu) / sigma
+
+    def calibrate(self, residuals):
+        residuals = np.asarray(residuals, float)
+        self.shape_ = np.sort(residuals - np.median(residuals))
+        m = len(self.shape_)
+        self.half_spread_ = float(np.sum((2 * np.arange(1, m + 1) - m - 1) * self.shape_) / m ** 2)
+        return self
+
+    def quantiles(self, data, rows, levels=LEVELS) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return mu[:, None] + sigma[:, None] * np.quantile(self.shape_, levels)[None, :]
+
+    def spread(self, data, rows) -> np.ndarray:
+        return self.distribution(data, rows)[1] * float(np.std(self.shape_))
+
+    def prob_up(self, data, rows) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return 1 - np.searchsorted(self.shape_, -mu / sigma, side="right") / len(self.shape_)
+
+    def predict(self, data, rows):
+        return self.quantiles(data, rows, [0.5])[:, 0]
+
+    def crps(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        u = (np.asarray(y, float) - mu) / sigma
+        m, cum = len(self.shape_), np.concatenate([[0.0], np.cumsum(self.shape_)])
+        k = np.searchsorted(self.shape_, u, side="right")
+        mean_abs = (k * u - cum[k] + (cum[-1] - cum[k]) - (m - k) * u) / m
+        return sigma * (mean_abs - self.half_spread_)
+
+
+class NeuralQuantileRangeModel:
+    """교차 없는 Pinball 손실로 (10% · 50% · 90%) 가격 수익률 분위를 직접 학습하는 신경망."""
+    name = "NeuralQuantileRange"
+
+    def __init__(self, features=(), har: bool = True, hidden: int = 16, dropout: float = 0.3,
+                 lr: float = 1e-2, weight_decay: float = 0.1, epochs: int = 80, batch_size: int = 64,
+                 horizon: int = 20, levels=LEVELS, clip: float = CLIP, seed: int = 42):
+        self.har = bool(har)
+        self.har_features = list(HAR_FEATURES) if self.har else []
+        self.features = list(dict.fromkeys(list(features) + self.har_features))
+        self.hidden, self.dropout = hidden, dropout
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.horizon = int(horizon)
+        self.levels = tuple(float(q) for q in levels)
+        if len(self.levels) != 3 or not (0.0 < self.levels[0] < self.levels[1] < self.levels[2] < 1.0):
+            raise ValueError(f"levels는 오름차순 3개 분위수여야 합니다: {self.levels}")
+        self.clip, self.seed = clip, seed
+
+    def _split_inputs(self, data, rows):
+        x = _transform_scaled(data[self.features].to_numpy(float)[rows], self.center_, self.spread_, self.clip)
+        col_idx = {name: i for i, name in enumerate(self.features)}
+        x_har = x[:, [col_idx[c] for c in self.har_features]] if self.har_features else np.zeros((len(rows), 0))
+        return x, x_har
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+
+        n_all, n_har, hidden, dropout = len(self.features), len(self.har_features), self.hidden, self.dropout
+
+        class _QuantileNet(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.mlp = nn.Sequential(nn.Linear(n_all, hidden), nn.GELU(), nn.Dropout(dropout), nn.Linear(hidden, 3))
+                self.har_spread = nn.Linear(n_har, 2, bias=True) if n_har > 0 else None
+
+            def forward(self, x_all, x_har):
+                raw = self.mlp(x_all)
+                mid = raw[:, 1]
+                lo_arg, hi_arg = raw[:, 0], raw[:, 2]
+                if self.har_spread is not None:
+                    hs = self.har_spread(x_har)
+                    lo_arg = lo_arg + hs[:, 0]
+                    hi_arg = hi_arg + hs[:, 1]
+                low = mid - F.softplus(lo_arg) - 1e-6
+                high = mid + F.softplus(hi_arg) + 1e-6
+                return torch.stack([low, mid, high], dim=1)
+
+        return _QuantileNet()
+
+    def fit(self, data, rows, y):
+        import torch
+
+        torch.manual_seed(self.seed)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y, max(20, self.horizon))
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_all, tr_har = self._split_inputs(data, tr_rows)
+        tr_tensors = (torch.tensor(tr_all, dtype=torch.float32), torch.tensor(tr_har, dtype=torch.float32))
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+        if va_rows is not None:
+            va_all, va_har = self._split_inputs(data, va_rows)
+            va_tensors = (torch.tensor(va_all, dtype=torch.float32), torch.tensor(va_har, dtype=torch.float32))
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+        else:
+            va_tensors, va_target = None, None
+
+        taus = torch.tensor(self.levels, dtype=torch.float32)[None, :]
+
+        def pinball_loss(preds, target):
+            err = target[:, None] - preds
+            return torch.maximum(taus * err, (taus - 1.0) * err).mean()
+
+        self.net_ = _train_torch_net(
+            self._build_net(), tr_tensors, tr_target, va_tensors, va_target,
+            pinball_loss, self.lr, self.weight_decay, self.epochs, self.batch_size, patience=12, seed=self.seed,
+        )
+        return self
+
+    def quantiles(self, data, rows, levels=None) -> np.ndarray:
+        import torch
+
+        if levels is not None and tuple(float(q) for q in levels) != self.levels:
+            raise ValueError(f"지원하지 않는 분위 수준 {levels}; 모델 설정: {self.levels}")
+        x_all, x_har = self._split_inputs(data, rows)
+        with torch.no_grad():
+            q = self.net_(
+                torch.tensor(x_all, dtype=torch.float32),
+                torch.tensor(x_har, dtype=torch.float32),
+            ).numpy()
+        return np.asarray(q, dtype=float) * self.y_scale_
+
+    def predict(self, data, rows):
+        return self.quantiles(data, rows)[:, 1]
+
+
+class PLSModel(_ScaledLinearBase):
+    """Partial Least Squares(Kelly & Pruitt, 2013) 감독 차원 축소 회귀."""
+    name = "PLS"
+
+    def __init__(self, features, n_components: int = 2, fit_intercept: bool = False, clip: float = CLIP):
+        super().__init__(features, clip)
+        self.n_components, self.fit_intercept = n_components, fit_intercept
+
+    def fit(self, data, rows, y):
+        from sklearn.cross_decomposition import PLSRegression
+
+        x = self._fit_x(data, rows)
+        y_arr = np.asarray(y, dtype=float)
+        n_comp = min(self.n_components, x.shape[1], max(1, len(rows) - 1))
+        pls = PLSRegression(n_components=n_comp, scale=False).fit(x, y_arr)
+        self.coef_ = np.asarray(pls.coef_, dtype=float).ravel()
+        self.intercept_ = float(np.mean(y_arr)) if self.fit_intercept else 0.0
+        return self
+
+    def predict(self, data, rows):
+        return self._test_x(data, rows) @ self.coef_ + self.intercept_
+
+
+class TargetScaledModel:
+    """타깃을 σ_t로 정규화하고 극단 수익률을 윈저라이징해 학습한 뒤 안쪽 OOS 축소 λ를 곱한다."""
+
+    def __init__(self, base_model, sigma_col: str = "sigma", horizon: int = 20,
+                 winsor_q: float = 0.02, inner_shrink: bool = True,
+                 center_target: bool = False, target_date_col: str | None = None):
+        base_model = _build_model_spec(base_model)
+        self.base_model = base_model
+        self.sigma_col = sigma_col
+        self.horizon = horizon
+        self.winsor_q = winsor_q
+        self.inner_shrink = inner_shrink
+        self.center_target = center_target
+        self.target_date_col = target_date_col
+        self.name = f"TargetScaled({getattr(base_model, 'name', type(base_model).__name__)})"
+        self.features = list(dict.fromkeys(list(base_model.features) + [sigma_col]))
+
+    def _sigma(self, data, rows, fallback: float | None = None) -> np.ndarray:
+        raw = data[self.sigma_col].to_numpy(float)[rows]
+        fill = fallback if fallback is not None else self.sigma_fallback_
+        return np.maximum(np.where(np.isfinite(raw) & (raw > 0), raw, fill), 1e-6)
+
+    def _winsorized_z(self, y: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+        z = y / sigma
+        if 0.0 < self.winsor_q < 0.5 and len(z) >= 10:
+            low, high = np.quantile(z, [self.winsor_q, 1.0 - self.winsor_q])
+            z = np.clip(z, low, high)
+        if self.center_target and len(z) > 0:
+            z = z - float(np.mean(z))
+        return z
+
+    def fit(self, data, rows, y):
+        from .evaluate import shrink_weight
+
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        raw_sig = data[self.sigma_col].to_numpy(float)[rows]
+        valid_sig = raw_sig[np.isfinite(raw_sig) & (raw_sig > 0)]
+        self.sigma_fallback_ = float(np.median(valid_sig)) if len(valid_sig) else 0.02
+        sigma = self._sigma(data, rows, self.sigma_fallback_)
+
+        self.shrink_ = 1.0
+        if self.inner_shrink:
+            inner_preds, inner_true = [], []
+            for tr_pos, te_pos in _inner_year_folds(data, rows, self.target_date_col, self.horizon):
+                z_tr = self._winsorized_z(y[tr_pos], sigma[tr_pos])
+                inner_model = copy.deepcopy(self.base_model).fit(data, rows[tr_pos], z_tr)
+                inner_preds.append(inner_model.predict(data, rows[te_pos]) * sigma[te_pos])
+                inner_true.append(y[te_pos])
+            if inner_true:
+                self.shrink_ = shrink_weight(np.concatenate(inner_true), np.concatenate(inner_preds))
+
+        z_full = self._winsorized_z(y, sigma)
+        self.model_ = copy.deepcopy(self.base_model).fit(data, rows, z_full)
+        return self
+
+    def predict(self, data, rows):
+        return self.shrink_ * self.model_.predict(data, rows) * self._sigma(data, rows)
+
+
+class OverlapThinnedBaggingModel:
+    """중첩 타깃의 자기상관을 줄이기 위해 step 간격으로 띄운 서브샘플 여러 벌을 학습해 평균낸다."""
+
+    def __init__(self, base_model, step: int = 10, decay_half_life_years: float | None = None, seed: int = 42):
+        self.base_model = base_model
+        self.step = max(1, int(step))
+        self.decay_half_life_years = decay_half_life_years
+        self.seed = seed
+        self.name = f"ThinnedBag({getattr(base_model, 'name', type(base_model).__name__)})"
+        self.features = list(base_model.features)
+
+    def fit(self, data, rows, y):
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        order = np.argsort(rows)
+        rows_s, y_s = rows[order], y[order]
+
+        self.models_ = []
+        for offset in range(self.step):
+            sub_idx = np.arange(offset, len(rows_s), self.step)
+            if len(sub_idx) < 10:
+                continue
+            if self.decay_half_life_years is not None:
+                if isinstance(data.index, pd.DatetimeIndex):
+                    age_years = np.asarray((data.index[rows_s[-1]] - data.index[rows_s[sub_idx]]).days, dtype=float) / 365.25
+                else:
+                    age_years = np.asarray(rows_s[-1] - rows_s[sub_idx], dtype=float) / 252.0
+                weights = np.exp(-np.log(2.0) * np.maximum(0.0, age_years) / self.decay_half_life_years)
+                probs = weights / weights.sum()
+                rng = np.random.default_rng(self.seed + offset)
+                pick = rng.choice(sub_idx, size=len(sub_idx), replace=True, p=probs)
+                fit_rows, fit_y = rows_s[pick], y_s[pick]
+            else:
+                fit_rows, fit_y = rows_s[sub_idx], y_s[sub_idx]
+            self.models_.append(copy.deepcopy(self.base_model).fit(data, fit_rows, fit_y))
+
+        if not self.models_:
+            self.models_.append(copy.deepcopy(self.base_model).fit(data, rows_s, y_s))
+        return self
+
+    def predict(self, data, rows):
+        preds = np.stack([m.predict(data, rows) for m in self.models_], axis=0)
+        return np.mean(preds, axis=0)
+
+
+class RollingWindowModel:
+    """레짐 변화에 대응하기 위해 최근 window_years년 학습 행만 쓰는 래퍼."""
+
+    def __init__(self, base_model, window_years: int = 6, min_rows: int = 120):
+        self.base_model = base_model
+        self.window_years = window_years
+        self.min_rows = min_rows
+        self.name = f"Rolling({getattr(base_model, 'name', type(base_model).__name__)})"
+        self.features = list(base_model.features)
+
+    def fit(self, data, rows, y):
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        if isinstance(data.index, pd.DatetimeIndex) and len(rows) > 0:
+            end_date = data.index[rows].max()
+            cutoff = end_date - pd.DateOffset(years=self.window_years)
+            keep = data.index[rows] > cutoff
+            if int(keep.sum()) >= min(self.min_rows, len(rows)):
+                rows, y = rows[keep], y[keep]
+        self.model_ = copy.deepcopy(self.base_model).fit(data, rows, y)
+        return self
+
+    def predict(self, data, rows):
+        return self.model_.predict(data, rows)
+
+
+class ForecastCombinationModel:
+    """단변량 예측 결합(Rapach-Strauss-Zhou 2010) + 경제적 부호 제약(Campbell-Thompson 2008).
+
+    피처마다 절편 없는 단변량 Ridge 기울기를 구한 뒤, 사전 부호 제약·안쪽 R² 필터링을 거쳐
+    trimmed_mean / median / mean / inv_mse 방식으로 결합한다.
+    """
+    name = "ForecastCombination"
+
+    def __init__(self, features, horizon: int = 20, method: str = "trimmed_mean",
+                 sign_priors: dict[str, int] | None = None, inner_filter: bool = False,
+                 inner_shrink: bool = False, alpha: float = 100.0, clip: float = CLIP,
+                 trim: float = 0.1, target_date_col: str | None = None):
+        self.features = list(features)
+        self.horizon = horizon
+        self.method = method
+        self.sign_priors = dict(sign_priors) if sign_priors else {}
+        self.inner_filter = inner_filter
+        self.inner_shrink = inner_shrink
+        self.alpha = alpha
+        self.clip = clip
+        self.trim = trim
+        self.target_date_col = target_date_col
+
+    def _fit_betas(self, x_scaled: np.ndarray, y: np.ndarray) -> np.ndarray:
+        denom = np.sum(x_scaled ** 2, axis=0) + self.alpha
+        betas = np.sum(x_scaled * y[:, None], axis=0) / denom
+        for j, feat in enumerate(self.features):
+            prior = self.sign_priors.get(feat)
+            if prior is not None:
+                if (prior > 0 and betas[j] < 0) or (prior < 0 and betas[j] > 0):
+                    betas[j] = 0.0
+        return betas
+
+    def _combine(self, preds_mat: np.ndarray, active_mask: np.ndarray, inv_weights: np.ndarray | None) -> np.ndarray:
+        from scipy.stats import trim_mean
+
+        if not np.any(active_mask):
+            return np.zeros(len(preds_mat), dtype=float)
+        if self.method == "inv_mse" and inv_weights is not None:
+            return preds_mat @ inv_weights
+        sub = preds_mat[:, active_mask]
+        if self.method == "median":
+            return np.median(sub, axis=1)
+        if self.method == "trimmed_mean" and sub.shape[1] >= 3:
+            return trim_mean(sub, proportiontocut=self.trim, axis=1)
+        return np.mean(sub, axis=1)
+
+    def fit(self, data, rows, y):
+        from .evaluate import shrink_weight
+
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        raw = data[self.features].to_numpy(float)
+
+        n_feat = len(self.features)
+        self.active_mask_ = np.ones(n_feat, dtype=bool)
+        self.inv_weights_ = np.full(n_feat, 1.0 / max(1, n_feat))
+        self.shrink_ = 1.0
+
+        need_inner = self.inner_filter or self.method == "inv_mse" or self.inner_shrink
+        if need_inner:
+            folds = _inner_year_folds(data, rows, self.target_date_col, self.horizon)
+            if folds:
+                p_list, y_list = [], []
+                for tr_pos, te_pos in folds:
+                    c, s = _fit_scaler(raw[rows[tr_pos]], self.clip)
+                    x_tr = _transform_scaled(raw[rows[tr_pos]], c, s, self.clip)
+                    x_te = _transform_scaled(raw[rows[te_pos]], c, s, self.clip)
+                    betas = self._fit_betas(x_tr, y[tr_pos])
+                    p_list.append(x_te * betas[None, :])
+                    y_list.append(y[te_pos])
+                p_inner = np.vstack(p_list)
+                y_inner = np.concatenate(y_list)
+                mse_j = np.mean((y_inner[:, None] - p_inner) ** 2, axis=0)
+                naive_mse = float(np.mean(y_inner ** 2))
+                if self.inner_filter:
+                    self.active_mask_ = mse_j < naive_mse
+                if self.method == "inv_mse":
+                    w = np.where(self.active_mask_, 1.0 / np.maximum(mse_j, 1e-12), 0.0)
+                    total = float(w.sum())
+                    self.inv_weights_ = w / total if total > 0 else np.zeros(n_feat)
+                if self.inner_shrink:
+                    comb_inner = self._combine(p_inner, self.active_mask_, self.inv_weights_)
+                    self.shrink_ = shrink_weight(y_inner, comb_inner)
+
+        self.center_, self.spread_ = _fit_scaler(raw[rows], self.clip)
+        x_full = _transform_scaled(raw[rows], self.center_, self.spread_, self.clip)
+        self.betas_ = self._fit_betas(x_full, y)
+        return self
+
+    def predict(self, data, rows):
+        x = _transform_scaled(data[self.features].to_numpy(float)[rows], self.center_, self.spread_, self.clip)
+        preds_mat = x * self.betas_[None, :]
+        return self.shrink_ * self._combine(preds_mat, self.active_mask_, self.inv_weights_)
+
+
+class CausalFeatureSelectorModel:
+    """학습 행 rows 내부에서만 피처 상위 top_k개를 선택해 기반 모델을 학습하는 누수 차단 래퍼."""
+
+    def __init__(self, features, base_class, base_params: dict | None = None,
+                 top_k: int = 10, method: str = "ic_stability", horizon: int = 20):
+        self.features = list(features)
+        self.base_class = RESEARCH_MODELS[base_class] if isinstance(base_class, str) else base_class
+        self.base_params = dict(base_params) if base_params else {}
+        self.top_k = top_k
+        self.method = method
+        self.horizon = horizon
+        self.name = f"CausalTop{top_k}({getattr(self.base_class, 'name', self.base_class.__name__)})"
+
+    def _score_features(self, data: pd.DataFrame, rows: np.ndarray, y: np.ndarray) -> np.ndarray:
+        raw = data[self.features].to_numpy(float)[rows]
+        n_feat = raw.shape[1]
+        if self.method == "rf_importance":
+            from sklearn.ensemble import RandomForestRegressor
+
+            c, s = _fit_scaler(raw, CLIP)
+            x = _transform_scaled(raw, c, s, CLIP)
+            rf = RandomForestRegressor(n_estimators=100, max_depth=3, min_samples_leaf=50,
+                                       random_state=42, n_jobs=1).fit(x, y)
+            return np.asarray(rf.feature_importances_, dtype=float)
+
+        if self.method == "l1":
+            from sklearn.linear_model import ElasticNet
+
+            c, s = _fit_scaler(raw, CLIP)
+            x = _transform_scaled(raw, c, s, CLIP)
+            y_scale = float(np.std(y))
+            y_norm = y / (y_scale if y_scale > 0 else 1.0)
+            model = ElasticNet(alpha=0.02, l1_ratio=0.7, fit_intercept=False,
+                               max_iter=3000, random_state=42).fit(x, y_norm)
+            return np.abs(model.coef_)
+
+        # 기본: ic_stability — 학습 구간 내부 연도별 Spearman IC 강도와 부호 일관성
+        chunks = []
+        if isinstance(data.index, pd.DatetimeIndex):
+            years = data.index[rows].year
+            for yr in np.sort(years.unique()):
+                idx = np.flatnonzero(years == yr)
+                if len(idx) >= 20:
+                    chunks.append(idx)
+        if len(chunks) < 2:
+            order = np.argsort(rows)
+            chunks = [c for c in np.array_split(order, 3) if len(c) >= 15]
+
+        scores = np.zeros(n_feat, dtype=float)
+        for j in range(n_feat):
+            col = raw[:, j]
+            ics = []
+            for ch in chunks:
+                valid = np.isfinite(col[ch]) & np.isfinite(y[ch])
+                if valid.sum() >= 15 and col[ch][valid].min() < col[ch][valid].max() and y[ch][valid].min() < y[ch][valid].max():
+                    rx = pd.Series(col[ch][valid]).rank().to_numpy()
+                    ry = pd.Series(y[ch][valid]).rank().to_numpy()
+                    ics.append(float(np.corrcoef(rx, ry)[0, 1]))
+            if len(ics) >= 2:
+                arr = np.asarray(ics, dtype=float)
+                consistency = abs(float(np.mean(np.sign(arr))))
+                scores[j] = abs(float(np.mean(arr))) * consistency / (float(np.std(arr)) + 0.05)
+            elif len(ics) == 1:
+                scores[j] = abs(ics[0])
+        return scores
+
+    def fit(self, data, rows, y):
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        scores = self._score_features(data, rows, y)
+        k = min(self.top_k, len(self.features))
+        top_idx = sorted(np.argsort(scores)[::-1][:k].tolist())
+        self.selected_ = [self.features[i] for i in top_idx]
+        self.feature_scores_ = dict(zip(self.features, scores.tolist()))
+        self.model_ = self.base_class(self.selected_, **copy.deepcopy(self.base_params)).fit(data, rows, y)
+        return self
+
+    def predict(self, data, rows):
+        return self.model_.predict(data, rows)
+
+
+class CalibratedClassifierModel:
+    """안쪽 embargo OOS 예측으로 확률을 수축·Platt 보정해 Brier 손실 폭증을 막는 분류기 래퍼."""
+
+    def __init__(self, base_model, horizon: int = 20, method: str = "shrink",
+                 is_regression: bool = False, target_date_col: str | None = None):
+        base_model = _build_model_spec(base_model)
+        self.base_model = base_model
+        self.horizon = horizon
+        self.method = method
+        self.is_regression = is_regression
+        self.target_date_col = target_date_col
+        self.name = f"Calibrated({getattr(base_model, 'name', type(base_model).__name__)})"
+        self.features = list(base_model.features)
+
+    def fit(self, data, rows, y):
+        from sklearn.linear_model import LogisticRegression
+
+        rows = np.asarray(rows, dtype=int)
+        y = np.asarray(y, dtype=float)
+        self.base_rate_ = float((y > 0).mean())
+        self.calibrator_ = None
+        self.weight_ = 0.5
+        self.reg_scale_ = 1.0
+
+        folds = _inner_year_folds(data, rows, self.target_date_col, self.horizon)
+        raw_vals, base_vals, up_vals = [], [], []
+        for tr_pos, te_pos in folds:
+            m = copy.deepcopy(self.base_model).fit(data, rows[tr_pos], y[tr_pos])
+            raw_vals.append(np.asarray(m.predict(data, rows[te_pos]), dtype=float))
+            base_vals.append(np.full(len(te_pos), float((y[tr_pos] > 0).mean())))
+            up_vals.append((y[te_pos] > 0).astype(float))
+
+        if raw_vals:
+            raw_oos = np.concatenate(raw_vals)
+            base_oos = np.concatenate(base_vals)
+            up_oos = np.concatenate(up_vals)
+            if self.is_regression:
+                std = float(np.std(raw_oos))
+                self.reg_scale_ = std if std > 1e-8 else 1.0
+                if len(np.unique(up_oos)) >= 2:
+                    self.calibrator_ = LogisticRegression(C=0.5, max_iter=1000).fit(
+                        (raw_oos / self.reg_scale_)[:, None], up_oos.astype(int)
+                    )
+            elif self.method == "platt":
+                if len(np.unique(up_oos)) >= 2:
+                    clipped = np.clip(raw_oos, 1e-4, 1.0 - 1e-4)
+                    logits = np.log(clipped / (1.0 - clipped))[:, None]
+                    self.calibrator_ = LogisticRegression(C=1.0, max_iter=1000).fit(logits, up_oos.astype(int))
+            else:
+                diff = raw_oos - base_oos
+                denom = float(np.sum(diff ** 2))
+                self.weight_ = 0.0 if denom == 0.0 else float(np.clip(np.sum(diff * (up_oos - base_oos)) / denom, 0.0, 1.0))
+
+        self.model_ = copy.deepcopy(self.base_model).fit(data, rows, y)
+        return self
+
+    def predict(self, data, rows):
+        raw = np.asarray(self.model_.predict(data, rows), dtype=float)
+        if self.is_regression:
+            if self.calibrator_ is None:
+                return np.full(len(raw), self.base_rate_)
+            prob = self.calibrator_.predict_proba((raw / self.reg_scale_)[:, None])[:, 1]
+            return np.clip(prob, 0.0, 1.0)
+        if self.method == "platt" and self.calibrator_ is not None:
+            clipped = np.clip(raw, 1e-4, 1.0 - 1e-4)
+            logits = np.log(clipped / (1.0 - clipped))[:, None]
+            return np.clip(self.calibrator_.predict_proba(logits)[:, 1], 0.0, 1.0)
+        return np.clip(self.base_rate_ + self.weight_ * (raw - self.base_rate_), 0.0, 1.0)
+
+
+class HorizonDistributionModel:
+    """지평별 대표 회귀 모델 μ(x) + HAR 조건부 변동성 σ(x) × OOS 잔차 모양 Z를 결합한 서빙 분포 모델."""
+
+    def __init__(self, mean_model, horizon: int, description: str | None = None):
+        mean_model = _build_model_spec(mean_model)
+        self.mean_model = mean_model
+        self.horizon = int(horizon)
+        self.description = description
+        self.name = f"HorizonDistribution(h={self.horizon})"
+        self.features = list(dict.fromkeys(list(mean_model.features) + list(HAR_FEATURES)))
+
+    def fit(self, data, rows, y):
+        rows = np.asarray(rows, dtype=int)
+        y_arr = np.asarray(y, dtype=float)
+        self.mean_model_ = copy.deepcopy(self.mean_model).fit(data, rows, y_arr)
+        self.scale_model_ = DistributionModel(mean_features=[], scale_features=[], har=True).fit(data, rows, y_arr)
+        return self.calibrate(self.residuals(data, rows, y_arr))
+
+    def distribution(self, data, rows) -> tuple[np.ndarray, np.ndarray]:
+        mu = np.asarray(self.mean_model_.predict(data, rows), dtype=float)
+        _, sigma = self.scale_model_.distribution(data, rows)
+        return mu, sigma
+
+    def residuals(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return (np.asarray(y, float) - mu) / sigma
+
+    def calibrate(self, residuals):
+        residuals = np.asarray(residuals, float)
+        self.shape_ = np.sort(residuals - np.median(residuals))
+        m = len(self.shape_)
+        self.half_spread_ = float(np.sum((2 * np.arange(1, m + 1) - m - 1) * self.shape_) / m ** 2)
+        return self
+
+    def quantiles(self, data, rows, levels=LEVELS) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return mu[:, None] + sigma[:, None] * np.quantile(self.shape_, levels)[None, :]
+
+    def spread(self, data, rows) -> np.ndarray:
+        return self.distribution(data, rows)[1] * float(np.std(self.shape_))
+
+    def prob_up(self, data, rows) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return 1 - np.searchsorted(self.shape_, -mu / sigma, side="right") / len(self.shape_)
+
+    def predict(self, data, rows):
+        return self.quantiles(data, rows, [0.5])[:, 0]
+
+    def crps(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        u = (np.asarray(y, float) - mu) / sigma
+        m, cum = len(self.shape_), np.concatenate([[0.0], np.cumsum(self.shape_)])
+        k = np.searchsorted(self.shape_, u, side="right")
+        mean_abs = (k * u - cum[k] + (cum[-1] - cum[k]) - (m - k) * u) / m
+        return sigma * (mean_abs - self.half_spread_)
+
+    def describe(self) -> str:
+        if self.description:
+            return self.description
+        base_name = getattr(self.mean_model, "name", type(self.mean_model).__name__)
+        return f"{base_name} (중심 μ: 피처 {len(self.mean_model.features)}개) + HAR 변동성 σ(x) × OOS 잔차 Z"
+
+
+RESEARCH_MODELS = {
+    "RandomForestModel": RandomForestModel,
+    "RandomForestClassifierModel": RandomForestClassifierModel,
+    "LightGBMModel": LightGBMModel,
+    "LightGBMClassifier": LightGBMClassifier,
+    "CatBoostModel": CatBoostModel,
+    "CatBoostClassifierModel": CatBoostClassifierModel,
+    "LogisticModel": LogisticModel,
+    "ZeroInterceptRidgeModel": ZeroInterceptRidgeModel,
+    "ElasticNetModel": ElasticNetModel,
+    "HuberLinearModel": HuberLinearModel,
+    "CompactDLinearModel": CompactDLinearModel,
+    "PyTorchDLinearModel": PyTorchDLinearModel,
+    "PyTorchTemporalCNNModel": PyTorchTemporalCNNModel,
+    "PyTorchITransformerModel": PyTorchITransformerModel,
+    "NeuralCRPSVolatilityModel": NeuralCRPSVolatilityModel,
+    "NeuralQuantileRangeModel": NeuralQuantileRangeModel,
+    "PLSModel": PLSModel,
+    "TargetScaledModel": TargetScaledModel,
+    "OverlapThinnedBaggingModel": OverlapThinnedBaggingModel,
+    "RollingWindowModel": RollingWindowModel,
+    "ForecastCombinationModel": ForecastCombinationModel,
+    "CausalFeatureSelectorModel": CausalFeatureSelectorModel,
+    "CalibratedClassifierModel": CalibratedClassifierModel,
+    "HorizonDistributionModel": HorizonDistributionModel,
+}
+
+
+def _build_model_spec(spec):
+    """JSON 직렬화용 {"class": 이름, "params": ...} 명세를 모델 객체로 바꾼다."""
+    if not isinstance(spec, dict):
+        return spec
+    cls_name = spec["class"]
+    if cls_name not in RESEARCH_MODELS:
+        raise KeyError(f"알 수 없는 연구 모델 명세입니다: {cls_name!r}")
+    return RESEARCH_MODELS[cls_name](**copy.deepcopy(spec.get("params", {})))

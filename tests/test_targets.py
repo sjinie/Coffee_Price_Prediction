@@ -83,8 +83,8 @@ def test_direction_labels_match_between_log_and_vol_normalized_returns():
     """완료 기준 4(b): y_h와 z_h가 모두 유효한 모든 행에서 상승/하락 라벨이 같다."""
     sessions = trading_sessions("2020-01-01", "2020-12-31")
     close = _synthetic_close(sessions, seed=3)
-    # 5거래일 수익률이 정확히 0인 행을 하나 넣어 경계(상승도 하락도 아님)까지 확인한다
-    close.iloc[85] = close.iloc[80]
+    # 20거래일 수익률이 정확히 0인 행을 하나 넣어 경계(상승도 하락도 아님)까지 확인한다
+    close.iloc[100] = close.iloc[80]
     adjusted = _make_adjusted(close)
     out = base_targets(adjusted, close)
 
@@ -97,13 +97,13 @@ def test_direction_labels_match_between_log_and_vol_normalized_returns():
         assert ((y < 0) == (z < 0)).all()
         assert np.allclose(z, y / out.loc[both, "sigma"])
 
-    assert out["y_5"].iloc[80] == 0.0 and out["z_5"].iloc[80] == 0.0
+    assert out["y_20"].iloc[80] == 0.0 and out["z_20"].iloc[80] == 0.0
 
 
 def test_targets_beyond_data_end_are_missing():
     """완료 기준 4(c): 목표일(또는 다음 달 말)이 자료 끝을 넘는 행의 타깃은 결측이다."""
-    # 5월 도중(2020-05-15)에 끝나는 축
-    sessions = trading_sessions("2020-01-01", "2020-05-15")
+    # 5월 도중(2020-05-15)에 끝나는 축 (120거래일 타깃 유효 행도 함께 확인하도록 2019-09부터 시작)
+    sessions = trading_sessions("2019-09-01", "2020-05-15")
     close = _synthetic_close(sessions, seed=4)
     adjusted = _make_adjusted(close)
     out = base_targets(adjusted, close)
@@ -206,11 +206,11 @@ def test_monthly_target_matches_formula_and_is_only_on_month_ends():
 
 def test_y_targets_use_adjusted_log_price_and_require_actual_closes():
     """y_h는 보정 가격 차분이고, 교체일에는 결측이 아니며 기준일·목표일에 종가가 없으면 결측이다."""
-    sessions = trading_sessions("2020-01-01", "2020-07-31")
+    sessions = trading_sessions("2020-01-01", "2020-12-31")
     close = _synthetic_close(sessions, seed=6)
     roll_day = pd.Timestamp("2020-03-20")
     close.loc[roll_day:] *= np.exp(0.10)
-    missing_day = pd.Timestamp("2020-04-15")
+    missing_day = pd.Timestamp("2020-06-15")
     close.loc[missing_day] = np.nan
 
     adjusted = _make_adjusted(close, roll_days=[roll_day])
@@ -223,18 +223,18 @@ def test_y_targets_use_adjusted_log_price_and_require_actual_closes():
 
     # 교체일을 가로지르거나 기준일·목표일이 교체일인 행: 보정 가격 차분이며 결측이 아니다
     roll_pos = sessions.get_loc(roll_day)
-    for origin_pos in (roll_pos - 2, roll_pos, roll_pos - 5):
-        expected_y5 = adjusted["log_price"].iloc[origin_pos + 5] - adjusted["log_price"].iloc[origin_pos]
-        assert np.isclose(out["y_5"].iloc[origin_pos], expected_y5)
-        assert out["target_date_5"].iloc[origin_pos] == sessions[origin_pos + 5]
+    for origin_pos in (roll_pos - 10, roll_pos, roll_pos - 20):
+        expected_y20 = adjusted["log_price"].iloc[origin_pos + 20] - adjusted["log_price"].iloc[origin_pos]
+        assert np.isclose(out["y_20"].iloc[origin_pos], expected_y20)
+        assert out["target_date_20"].iloc[origin_pos] == sessions[origin_pos + 20]
     # 교체일을 가로지르는 구간은 원자료 종가 로그수익률과 다르다(+10% 점프 제외)
-    raw_y5 = np.log(close.iloc[roll_pos + 3] / close.iloc[roll_pos - 2])
-    assert not np.isclose(out["y_5"].iloc[roll_pos - 2], raw_y5)
+    raw_y20 = np.log(close.iloc[roll_pos + 10] / close.iloc[roll_pos - 10])
+    assert not np.isclose(out["y_20"].iloc[roll_pos - 10], raw_y20)
 
     # 기준일 또는 목표일에 종가가 없으면 y_h와 z_h는 모두 결측이다
     miss_pos = sessions.get_loc(missing_day)
-    assert np.isnan(out["y_5"].iloc[miss_pos]) and np.isnan(out["z_5"].iloc[miss_pos])
-    assert np.isnan(out["y_5"].iloc[miss_pos - 5]) and np.isnan(out["z_5"].iloc[miss_pos - 5])
+    assert np.isnan(out["y_20"].iloc[miss_pos]) and np.isnan(out["z_20"].iloc[miss_pos])
+    assert np.isnan(out["y_20"].iloc[miss_pos - 20]) and np.isnan(out["z_20"].iloc[miss_pos - 20])
 
 
 def test_three_class_splits_at_half_sqrt_horizon_with_edges_flat():

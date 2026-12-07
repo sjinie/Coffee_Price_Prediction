@@ -1,7 +1,7 @@
 """포트폴리오 화면에 쓰는 연구 자료를 만든다.
 
-API로 바로 읽을 수 없는 것(노트북 05의 뉴스 시차 상관, 원자료 요약, 피처 묶음, 평가 구간, 모델 metadata에 없는
-노트북 03b·07 결과, 환율 오류 시세)만 담는다. 예측 방법(피처, 평가 구간, 동결 모델, 뉴스 처리)을 바꾸면
+API로 바로 읽을 수 없는 것(노트북 05의 뉴스 시차 상관, 원자료 요약, 피처 묶음, 평가 구간,
+노트북 18–22 결과, 환율 오류 시세)을 담는다. 예측 방법(피처, 평가 구간, 동결 모델)을 바꾸면
 노트북을 다시 실행한 뒤 이것도 다시 실행하고 frontend/src/research.js의 문장도 함께 고친다.
 
     python -m coffee.portfolio   # → frontend/src/research-data.json
@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 
 from coffee.config import DEV_YEARS, FORWARD_START, HOLDOUT_YEARS, HORIZONS, ROOT, SETTINGS, TRAIN_START
-from coffee.features import EXTRA_GROUPS, FEATURE_GROUPS, NEWS_FEATURES, build_dataset, clean_sources
+from coffee.dataset import build_serving_dataset
+from coffee.features import COMPRESSED_SERVING_GROUPS, add_news, clean_sources
 from coffee.news import daily_news, load_jev_archive
 from coffee.sources import load_sources
 
@@ -48,27 +49,54 @@ def horizon_moves(data: pd.DataFrame) -> dict:
 
 
 def notebook_results() -> dict:
-    """Why 섹션 그림 가운데 모델 metadata에 없는 노트북 결과. 숫자를 손으로 옮기지 않으려고 결과 파일에서 읽는다."""
+    """Why 섹션 그림에 쓰는 20·60·120일 연구·검증 결과. 결과 파일에서 직접 읽는다."""
+    h18 = json.loads((RESULTS / "horizon_fe_trees.json").read_text(encoding="utf-8"))
+    r21 = json.loads((RESULTS / "rehearsal_20_60_120.json").read_text(encoding="utf-8"))
+    f22 = json.loads((RESULTS / "freeze_20_60_120.json").read_text(encoding="utf-8"))
     dist = json.loads((RESULTS / "distribution_model.json").read_text(encoding="utf-8"))
-    redesign = json.loads((RESULTS / "return_redesign.json").read_text(encoding="utf-8"))
-    ladder = pd.DataFrame(dist["ladder"])
     news = pd.DataFrame(dist["leave_one_out"]).query("`뺀 묶음` == '뉴스'").set_index("지평")
-    stages = pd.DataFrame(redesign["stages"])
     r = lambda v: round(float(v), 2)
+
+    exp_reg = {item["지평"]: item for item in r21["탐색_동치_요약"] if item["kind"] == "reg"}
+    reh_reg = {item["지평"]: item for item in r21["리허설_회귀_결과"]}
+    h18_reg = h18["회귀_결과"]
+
+    base_best = {h: min(x["rmse_diff_pct"] for x in h18_reg if x["지평"] == h and x["피처묶음"] == "1_기본45") for h in HORIZONS}
+    fe_best = {h: min(x["rmse_diff_pct"] for x in h18_reg if x["지평"] == h and x["피처묶음"] != "1_기본45") for h in HORIZONS}
+
+    ablation_steps = ["1_기본45", "2_FE+트리", "3_통계방법론(탐색)", "4_리허설(2020–2021)"]
+    ablation = {
+        "steps": ablation_steps,
+        **{
+            str(h): [
+                r(base_best[h]),
+                r(fe_best[h]),
+                r(exp_reg[h]["rmse_diff_pct"]),
+                r(reh_reg[h]["rmse_diff_pct"]),
+            ]
+            for h in HORIZONS
+        },
+    }
+    purchase = [
+        {
+            "horizon": h,
+            "explore": r(exp_reg[h]["backtest_thr0"]["mean_savings_pct"]),
+            "rehearsal": r(reh_reg[h]["백테스트"]["신호전부(thr=0)"]["mean_savings_pct"]),
+        }
+        for h in HORIZONS
+    ]
+    volatility = [
+        {"horizon": int(item["horizon"]), "dev": r(item["dev"]), "holdout": r(item["holdout"])}
+        for item in f22["har_volatility"]
+    ]
     return {
-        # 07 단계별 기여: 무조건 분포에서 시작해 같은 규칙으로 한 단계씩 더했을 때의 B1 대비 CRPS(%)
-        "ladder": {"steps": list(dict.fromkeys(ladder["단계"])),
-                   **{key: {str(h): [r(v) for v in ladder.loc[ladder["지평"] == h, column]] for h in HORIZONS}
-                      for key, column in (("dev", "개발 Test B1 대비 %"), ("holdout", "재사용 확인 B1 대비 %"))}},
-        # 07 뉴스만 뺐을 때의 CRPS 변화(%). 개발 구간에는 기사가 없어 담지 않는다.
-        "news_ablation": {str(h): {"holdout": r(news.loc[h, "재사용 확인 CRPS 변화 %"]),
-                                   "forward": r(news.loc[h, "2026년 CRPS 변화 %"])} for h in HORIZONS},
-        # 03b: 03의 수익률 모델과 재설계 마지막 단계의 현재가 유지 대비 개발 구간 RMSE(%), 같은 평가 행
-        "return_stages": {str(h): {"before": r(group["개발 Test RMSE%"].iloc[0]), "after": r(group["개발 Test RMSE%"].iloc[-1])}
-                          for h, group in stages.groupby("지평")},
-        # 07 20거래일 구매 시뮬레이션(정기 구매 대비 %): 서비스 분포 모델의 신호, 무작위, 미래를 아는 경우
-        "purchase": [{"period": row["구간"], "model": r(row["모델 신호 %"]), "random": r(row["무작위 %"]),
-                      "oracle": r(row["오라클 %"])} for row in dist["purchase"] if row["모델"] == "분포 모델(서비스)"],
+        "ablation": ablation,
+        "news_ablation": {
+            str(h): {"holdout": r(news.loc[h, "재사용 확인 CRPS 변화 %"]), "forward": r(news.loc[h, "2026년 CRPS 변화 %"])}
+            for h in HORIZONS if h in news.index
+        },
+        "purchase": purchase,
+        "volatility": volatility,
     }
 
 
@@ -83,7 +111,7 @@ def fx_spikes(sources: dict) -> dict:
 
 def build() -> dict:
     sources = load_sources()
-    data = build_dataset(sources)
+    data = add_news(build_serving_dataset(sources, horizons=HORIZONS), load_jev_archive(), mode="research")
     news = daily_news(load_jev_archive(), data.index, mode="research")
 
     def observed(name: str, column: str = "value") -> pd.Series:
@@ -100,7 +128,7 @@ def build() -> dict:
             "holdout": [HOLDOUT_YEARS[0], HOLDOUT_YEARS[-1]],
             "forward_start": FORWARD_START.strftime("%Y-%m-%d"),
         },
-        "feature_groups": {**FEATURE_GROUPS, **EXTRA_GROUPS, "news": NEWS_FEATURES},  # 분포 모델(07)이 넣는 67개
+        "feature_groups": COMPRESSED_SERVING_GROUPS,
         "news_lag": news_lag(data["close"], news["news_score"]),
         "sparks": {
             "price": _values(weekly(observed("prices", "close")).iloc[::4], 1),

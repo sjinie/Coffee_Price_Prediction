@@ -13,6 +13,7 @@ from .config import ROOT, TRAIN_START
 from .evaluate import _block_samples
 
 PERIODS = {"explore": (2012, 2019), "rehearsal": (2020, 2021), "sealed": (2022, 2026)}
+RESEARCH_HORIZONS = (20, 60, 120)
 OPENINGS = ROOT / "notebooks" / "period_openings.jsonl"  # 개봉 기록(JSON Lines). 처음 열 때 생긴다.
 N_RESAMPLE = 1000  # 블록 bootstrap 횟수이자 무작위 기준선의 시행 횟수. 인자로 바꿀 수 없다.
 SEED = 42
@@ -485,3 +486,200 @@ def date_block_verdict(dates, up, prob_up, base_rate, block: int) -> dict:
         "passed": bool((not undetermined) and pass_auc and result["pass_f1"] and result["pass_brier"]),
     })
     return result
+
+
+def diebold_mariano_hac(loss_model, loss_naive, horizon: int) -> dict:
+    """Newey-West Bartlett HAC + Harvey-Leybourne-Newbold(1997) 소표본 보정 단측 DM 검정.
+
+    귀무가설은 두 손실 평균이 같다는 것이고, 대립가설은 모델 손실이 기준선보다 작다(E[d] < 0)이다.
+    표본이 max(30, 2*horizon)보다 작거나 장기 분산이 0 이하면 undetermined=True를 돌려준다.
+    """
+    from scipy.stats import t as student_t
+
+    if horizon < 1:
+        raise ValueError(f"horizon은 1 이상이어야 한다: {horizon!r}")
+    lm = np.asarray(loss_model, dtype=float)
+    ln = np.asarray(loss_naive, dtype=float)
+    if lm.ndim != 1 or ln.ndim != 1 or len(lm) != len(ln):
+        raise ValueError("loss_model과 loss_naive는 같은 길이의 1차원 값이어야 한다")
+    d = lm - ln
+    d = d[np.isfinite(d)]
+    n = int(len(d))
+    bandwidth = max(0, int(horizon) - 1)
+    nan = float("nan")
+    mean_diff = float(np.mean(d)) if n > 0 else nan
+
+    if n < max(30, 2 * int(horizon)):
+        return {"stat": nan, "pvalue": nan, "n": n, "bandwidth": bandwidth,
+                "mean_diff": mean_diff, "undetermined": True}
+
+    e = d - mean_diff
+    lrv = float(np.dot(e, e) / n)
+    for lag in range(1, bandwidth + 1):
+        weight = 1.0 - lag / (bandwidth + 1)
+        cov = float(np.dot(e[lag:], e[:n - lag]) / n)
+        lrv += 2.0 * weight * cov
+    if not np.isfinite(lrv) or lrv <= 1e-18:
+        return {"stat": nan, "pvalue": nan, "n": n, "bandwidth": bandwidth,
+                "mean_diff": mean_diff, "undetermined": True}
+
+    h = int(horizon)
+    hln = np.sqrt((n + 1.0 - 2.0 * h + h * (h - 1.0) / n) / n)
+    stat = float((mean_diff / np.sqrt(lrv / n)) * hln)
+    pvalue = float(student_t.cdf(stat, df=n - 1))
+    return {"stat": stat, "pvalue": pvalue, "n": n, "bandwidth": bandwidth,
+            "mean_diff": mean_diff, "undetermined": False}
+
+
+def regression_verdict(y_true, y_pred, block: int) -> dict:
+    """연속 수익률 예측의 Naive(0) 대비 통계적 유의성 판정.
+
+    블록 길이 block의 원형 블록 bootstrap(1,000회)과 HAC 보정 Diebold-Mariano 검정을 함께 쓴다.
+    """
+    if block < 1:
+        raise ValueError(f"block은 1 이상이어야 한다: {block!r}")
+    y = np.asarray(y_true, dtype=float)
+    p = np.asarray(y_pred, dtype=float)
+    if y.ndim != 1 or p.ndim != 1 or len(y) != len(p):
+        raise ValueError("y_true와 y_pred는 같은 길이의 1차원 값이어야 한다")
+    keep = np.isfinite(y) & np.isfinite(p)
+    y, p = y[keep], p[keep]
+    n = int(len(y))
+    nan = float("nan")
+
+    if n == 0:
+        return {
+            "n": 0, "rmse": nan, "naive_rmse": nan, "rmse_diff_pct": nan,
+            "mae": nan, "naive_mae": nan, "mae_diff_pct": nan, "r2_oos": nan,
+            "spearman": nan, "dir_acc": nan, "auc": nan,
+            "rmse_diff_low": nan, "rmse_diff_high": nan, "rmse_diff_q95": nan,
+            "mae_diff_low": nan, "mae_diff_high": nan, "mae_diff_q95": nan,
+            "dm_stat": nan, "dm_pvalue": nan, "dm_mae_stat": nan, "dm_mae_pvalue": nan,
+            "pass_rmse_ci": False, "pass_rmse_q95": False, "pass_dm": False,
+            "undetermined": True, "passed": False, "passed_one_sided": False,
+        }
+
+    sq_err, sq_naive = (y - p) ** 2, y ** 2
+    abs_err, abs_naive = np.abs(y - p), np.abs(y)
+    rmse = float(np.sqrt(np.mean(sq_err)))
+    naive_rmse = float(np.sqrt(np.mean(sq_naive)))
+    rmse_diff_pct = float((rmse / naive_rmse - 1.0) * 100.0) if naive_rmse > 0 else nan
+    mae = float(np.mean(abs_err))
+    naive_mae = float(np.mean(abs_naive))
+    mae_diff_pct = float((mae / naive_mae - 1.0) * 100.0) if naive_mae > 0 else nan
+    r2_oos = float(1.0 - np.mean(sq_err) / np.mean(sq_naive)) if naive_rmse > 0 else nan
+    spearman = _spearman(p, y) if n >= 2 else nan
+
+    moved = y != 0
+    dir_acc = float(np.mean(np.sign(p[moved]) == np.sign(y[moved]))) if moved.any() and not np.all(p == 0) else nan
+    up = y[moved] > 0
+    auc = float(roc_auc_score(up, p[moved])) if moved.any() and up.any() and not up.all() else nan
+
+    if n < max(30, 2 * int(block)):
+        undetermined = True
+        rmse_diff_low = rmse_diff_high = rmse_diff_q95 = nan
+        mae_diff_low = mae_diff_high = mae_diff_q95 = nan
+    else:
+        undetermined = False
+        rmse_diffs, mae_diffs = [], []
+        for idx in _block_samples(n, int(block), N_RESAMPLE, SEED):
+            rmse_diffs.append(np.sqrt(sq_err[idx].mean()) - np.sqrt(sq_naive[idx].mean()))
+            mae_diffs.append(abs_err[idx].mean() - abs_naive[idx].mean())
+        rmse_diff_low, rmse_diff_high = (float(v) for v in np.percentile(rmse_diffs, [2.5, 97.5]))
+        rmse_diff_q95 = float(np.percentile(rmse_diffs, 95))
+        mae_diff_low, mae_diff_high = (float(v) for v in np.percentile(mae_diffs, [2.5, 97.5]))
+        mae_diff_q95 = float(np.percentile(mae_diffs, 95))
+
+    dm = diebold_mariano_hac(sq_err, sq_naive, int(block))
+    dm_mae = diebold_mariano_hac(abs_err, abs_naive, int(block))
+    pass_rmse_ci = bool((not undetermined) and (rmse_diff_high < 0.0))
+    pass_rmse_q95 = bool((not undetermined) and (rmse_diff_q95 < 0.0))
+    pass_dm = bool((not dm["undetermined"]) and (dm["stat"] < 0.0) and (dm["pvalue"] < 0.05))
+    return {
+        "n": n, "rmse": rmse, "naive_rmse": naive_rmse, "rmse_diff_pct": rmse_diff_pct,
+        "mae": mae, "naive_mae": naive_mae, "mae_diff_pct": mae_diff_pct, "r2_oos": r2_oos,
+        "spearman": spearman, "dir_acc": dir_acc, "auc": auc,
+        "rmse_diff_low": rmse_diff_low, "rmse_diff_high": rmse_diff_high, "rmse_diff_q95": rmse_diff_q95,
+        "mae_diff_low": mae_diff_low, "mae_diff_high": mae_diff_high, "mae_diff_q95": mae_diff_q95,
+        "dm_stat": dm["stat"], "dm_pvalue": dm["pvalue"],
+        "dm_mae_stat": dm_mae["stat"], "dm_mae_pvalue": dm_mae["pvalue"],
+        "pass_rmse_ci": pass_rmse_ci, "pass_rmse_q95": pass_rmse_q95, "pass_dm": pass_dm,
+        "undetermined": bool(undetermined or dm["undetermined"]),
+        "passed": bool(pass_rmse_ci and pass_dm),
+        "passed_one_sided": bool(pass_rmse_q95 and pass_dm),
+    }
+
+
+def benjamini_hochberg(pvalues: list[float], alpha: float = 0.05) -> list[dict]:
+    """Benjamini-Hochberg 다중 비교 보정(FDR q-value 계산). 결측 p-value는 제외하고 원래 위치에 남긴다."""
+    nan = float("nan")
+    raw = [float(p) if p is not None else nan for p in pvalues]
+    valid_idx = [i for i, p in enumerate(raw) if np.isfinite(p)]
+    out = [{"pvalue": p, "qvalue": nan, "reject": False} for p in raw]
+    m = len(valid_idx)
+    if m == 0:
+        return out
+
+    order = sorted(valid_idx, key=lambda idx: raw[idx])
+    scaled = np.array([raw[idx] * m / rank for rank, idx in enumerate(order, start=1)], dtype=float)
+    qvals = np.minimum(1.0, np.minimum.accumulate(scaled[::-1])[::-1])
+    for idx, q in zip(order, qvals):
+        out[idx] = {"pvalue": raw[idx], "qvalue": float(q), "reject": bool(q <= alpha)}
+    return out
+
+
+def cafe_procurement_backtest(y_true, y_pred, horizon: int, threshold: float = 0.0) -> dict:
+    """카페 원두 재고 구매 시뮬레이션.
+
+    y_pred > threshold이면 지금 선매수(+y_true 절감), y_pred < -threshold이면 매수 연기(-y_true 절감),
+    그 사이는 보류(0)로 계산해 정기 구매(Naive) 대비 평균 절감률(%)과 신뢰구간을 낸다.
+    """
+    if horizon < 1:
+        raise ValueError(f"horizon은 1 이상이어야 한다: {horizon!r}")
+    y = np.asarray(y_true, dtype=float)
+    p = np.asarray(y_pred, dtype=float)
+    if y.ndim != 1 or p.ndim != 1 or len(y) != len(p):
+        raise ValueError("y_true와 y_pred는 같은 길이의 1차원 값이어야 한다")
+    keep = np.isfinite(y) & np.isfinite(p)
+    y, p = y[keep], p[keep]
+    n = int(len(y))
+    nan = float("nan")
+    if n == 0:
+        return {
+            "n": 0, "n_signals": 0, "coverage": nan, "buy_rate": nan, "wait_rate": nan,
+            "hit_rate": nan, "mean_savings_pct": nan, "signal_savings_pct": nan,
+            "savings_low_pct": nan, "savings_high_pct": nan, "savings_q05_pct": nan,
+            "dm_stat": nan, "dm_pvalue": nan,
+        }
+
+    signal = np.where(p > threshold, 1, np.where(p < -threshold, -1, 0))
+    savings = np.where(signal == 1, y, np.where(signal == -1, -y, 0.0)) * 100.0
+    active = signal != 0
+    sig_moved = active & (y != 0)
+    hit_rate = (float(np.mean(((signal[sig_moved] == 1) & (y[sig_moved] > 0))
+                              | ((signal[sig_moved] == -1) & (y[sig_moved] < 0))))
+                if sig_moved.any() else nan)
+
+    if n >= max(30, 2 * int(horizon)):
+        boot = [savings[idx].mean() for idx in _block_samples(n, int(horizon), N_RESAMPLE, SEED)]
+        low, high = (float(v) for v in np.percentile(boot, [2.5, 97.5]))
+        q05 = float(np.percentile(boot, 5))
+    else:
+        low = high = q05 = nan
+
+    dm = diebold_mariano_hac(-savings, np.zeros(n), int(horizon))
+    return {
+        "n": n,
+        "n_signals": int(active.sum()),
+        "coverage": float(active.mean()),
+        "buy_rate": float(np.mean(signal == 1)),
+        "wait_rate": float(np.mean(signal == -1)),
+        "hit_rate": hit_rate,
+        "mean_savings_pct": float(savings.mean()),
+        "signal_savings_pct": float(savings[active].mean()) if active.any() else nan,
+        "savings_low_pct": low,
+        "savings_high_pct": high,
+        "savings_q05_pct": q05,
+        "dm_stat": dm["stat"],
+        "dm_pvalue": dm["pvalue"],
+    }

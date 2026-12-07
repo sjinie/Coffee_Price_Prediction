@@ -5,33 +5,33 @@
 ## 데이터 흐름
 
 ```
-수집(sources.py) ─→ data/sources/*.parquet ─→ 피처(features.py) ─→ 거래일 표
+수집(sources.py) ─→ data/sources/*.parquet ─→ 서빙 데이터셋(dataset.build_serving_dataset)
                                                                │
-                    노트북 01–07: walk-forward 비교(evaluate.py, models.py)
+                    노트북 18–22: 20·60·120일 탐색(2012–2019) · 리허설(2020–2021) 검증
                                                                │
-                         model_artifacts/<버전>/distribution (07의 설정을 노트북 06에서 동결)
+                         model_artifacts/2026-12-08/distribution (노트북 22 동결)
                                                                │
-뉴스(jev.py) ─→ Jev 분류 ─┐                                     ▼
-                         └─→ pipeline.py daily/backfill ─→ PostgreSQL ─→ api.py ─→ frontend/
+뉴스(jev.py) ─→ Jev 분류(참고) ─┐                               ▼
+                                └─→ pipeline.py daily/backfill ─→ PostgreSQL ─→ api.py ─→ frontend/
 ```
 
-노트북과 파이프라인은 같은 `coffee.features.build_dataset`과 `coffee.models`를 쓴다. 학습할 때와 서비스할 때 피처 계산이 달라지는 일을 구조로 막기 위해서다. 노트북 06의 2026-10-02 예측과 파이프라인이 DB에 쓴 값이 같은지 확인했다.
+서빙 파이프라인과 동결 노트북(22)은 같은 `coffee.dataset.build_serving_dataset`와 `coffee.models`를 쓴다(이전 `2026-10-06` 경로와 `features.build_dataset`은 하위 호환을 위해 유지했다).
 
 ## 모듈
 
 | 파일 | 역할 |
 |---|---|
-| `config.py` | `configs/settings.yaml`을 읽고 경로·지평·기간을 상수로 둔다 |
+| `config.py` | `configs/settings.yaml`을 읽고 지평(`HORIZONS=(20, 60, 120)`)·기간·모델 버전을 상수로 둔다 |
 | `sources.py` | Yahoo·FRED/ALFRED·NOAA·NASA 수집. 소스마다 Parquet 하나, 마지막 값 7일 전부터 다시 받아 합친다 |
-| `features.py` | 거래일 축, as-of 결합, 원자료 이상치 정리(`clean_sources`), 피처 66개(기존 46개 + 03b 후보 20개)와 뉴스 점수(`add_news`), 날짜 단위 평년값, 타깃 |
-| `evaluate.py` | 학습 행 선택(embargo), walk-forward 분할, 지표(CRPS 포함), 블록 bootstrap, 해마다 후보를 고르는 중첩 검증(`select_by_year`는 RMSE와 λ, `select_by_score`는 CRPS), 표본 밖 표준화 잔차(`walk_forward_residuals`) |
-| `models.py` | 서비스의 분포 모델(`DistributionModel`), 이전 연구의 기준선·Ridge·LightGBM·DLinear·분류기와 수익률 설정, 구매 신호, 모델 저장(해시 검사, NaN은 null) |
-| `news.py` | 보관한 Jev 분석 읽기, 거래일별 뉴스 점수(live·research 두 시점) |
+| `features.py` | 거래일 축, as-of 결합, 원자료 이상치 정리(`clean_sources`), 날짜 단위 평년값, 도메인 엔지니어링 피처 62개(`ENGINEERED_FEATURES`)·서빙 피처 묶음 62개(`SERVING_FEATURE_GROUPS`)·부호 사전(`ECONOMIC_SIGN_PRIORS`) |
+| `evaluate.py` | 학습 행 선택(embargo), walk-forward 분할, 지표(CRPS 포함), 블록 bootstrap, 중첩 검증 축소(`shrink_weight`) |
+| `models.py` | `2026-12-08` 분포 모델(`HorizonDistributionModel`, `ForecastCombinationModel`, `TargetScaledModel`, `CatBoostModel`), 레거시 `DistributionModel`, `RESEARCH_MODELS`, 모델 저장(해시 검사, NaN은 null) |
+| `news.py` | 보관한 Jev 분석 읽기, 거래일별 뉴스 점수(live·research 두 시점). 참고 뉴스 패널 및 호환 `news_score` 열에 사용 |
 | `jev.py` | Google News RSS 수집, 하루 2건 선정, Jev 배치 분류 |
-| `db.py`, `schema.sql` | SQL은 이 두 파일에만 있다. `db.py`는 API 이미지용으로 pandas 없이 동작한다 |
-| `pipeline.py` | `migrate`, `backfill`, `daily`, `weather` 명령과 종료 코드 |
-| `api.py` | 읽기 전용 FastAPI |
-| `portfolio.py` | 화면용 연구 자료(`frontend/src/research-data.json`) 생성. 예측 방법을 바꾸면 다시 실행한다 |
+| `db.py`, `schema.sql` | SQL은 이 두 파일에만 있다. `db.py`는 API 이미지용으로 pandas 없이 동작한다. `forecasts.horizon CHECK`는 레거시 `5`와 신규 `(20, 60, 120)`을 함께 허용한다 |
+| `pipeline.py` | `migrate`, `backfill`, `daily`, `weather` 명령과 종료 코드(`make_forecasts`는 260일 달력 버퍼로 `h=120` 목표일 계산) |
+| `api.py` | 읽기 전용 FastAPI (`HORIZONS = (20, 60, 120)`) |
+| `portfolio.py` | 화면용 연구 자료(`frontend/src/research-data.json`) 생성 (`build_serving_dataset` + 노트북 18–22 결과) |
 
 화면(`frontend/src/`)은 포트폴리오 한 페이지다. 구성과 콘텐츠 계약은 아래 '화면'에 있다. 차트 눈금·경로, 주간 집계, 연간 시계 격자, 적중률, 위험 등급 같은 계산은 `lib.js`에 모아 `node --test`로 검사한다. 차트 라이브러리 없이 SVG로 그린다.
 
@@ -101,8 +101,9 @@
 |---|---|
 | `rollover.py` | 교체일·인도 구간을 계산하고 보정 가격(`adjusted_prices`)을 만든다 |
 | `targets.py` | 보정 가격에서 기본 타깃(`base_targets`: `y_h`, `z_h`, `m_1`)과 목표일을 만든다. `three_class(z, horizon)`는 `z_h`를 3분류 라벨(−1 하락, 0 보합, 1 상승, NaN은 NaN)로 바꾼다. 경계 `FLAT_K = 0.5`가 여기 한 곳에만 있다 |
-| `models.py` (연구 경로가 더한 것) | `three_class`를 쓰는 `ThreeClassModel`, `TrendOnlyModel`과 이름으로 분류기를 고르는 `BASE_CLASSIFIERS`. 기존 `LogisticModel`·`LightGBMClassifier`는 고치지 않았다 |
-| `validation.py` | 탐색·리허설·봉인 구간(`PERIODS`), 탐색용 fold, 개봉 기록과 `open_period`, 고정 설정 walk-forward(`walk_forward`는 모델의 `predict`가 표(DataFrame)를 돌려주면 그 열을 그대로 싣는다), 2분류 판정(`binary_verdict`), 정보 계수(`information_coefficient`), 방향 예측 `direction_call`, 3분류 판정 `three_class_verdict`, 방향 예측 판정 `call_verdict` |
+| `models.py` (연구 경로가 더한 것) | `three_class`를 쓰는 `ThreeClassModel`, `TrendOnlyModel`과 이름으로 분류기를 고르는 `BASE_CLASSIFIERS`, 20·60·120일 연구용 트리·신경망·통계 모델(`RandomForestModel`, `RandomForestClassifierModel`, `CatBoostModel`, `CatBoostClassifierModel`, `ZeroInterceptRidgeModel`, `ElasticNetModel`, `HuberLinearModel`, `CompactDLinearModel`, `PyTorchDLinearModel`, `PLSModel`, `TargetScaledModel`, `OverlapThinnedBaggingModel`, `RollingWindowModel`, `ForecastCombinationModel`, `CausalFeatureSelectorModel`, `CalibratedClassifierModel` — `torch`·`catboost`는 지연 import). 기존 `LogisticModel`·`LightGBMClassifier` 및 운영/서빙 모델은 고치지 않았다 |
+| `features.py` (연구 경로가 더한 것) | 운영용 `build_dataset`은 불변이며, 20·60·120일 연구용 정상화·도메인 피처 62개(`ENGINEERED_FEATURES`), `STATIONARY_BASE_45`, `DIFF_20_SOURCES`, `ENGINEERED_GROUPS`, `engineered_features`를 제공한다 |
+| `validation.py` | 탐색·리허설·봉인 구간(`PERIODS`), 탐색용 fold, 개봉 기록과 `open_period`, 고정 설정 walk-forward(`walk_forward`는 모델의 `predict`가 표(DataFrame)를 돌려주면 그 열을 그대로 싣는다), 2분류 판정(`binary_verdict`), 정보 계수(`information_coefficient`), 방향 예측 `direction_call`, 3분류 판정 `three_class_verdict`, 방향 예측 판정 `call_verdict`, 연구용 지평(`RESEARCH_HORIZONS = (20, 60, 120)`), HAC DM 검정(`diebold_mariano_hac`), 회귀 통합 판정(`regression_verdict`), 다중 비교 보정(`benjamini_hochberg`), 카페 재고 백테스트(`cafe_procurement_backtest`) |
 | `dataset.py` | 연구용 거래일 표 `build(sources, horizons=HORIZONS)`: 보정 가격, 그 위의 가격 피처, 기존 거시·기후·주기 피처, 후보 소스 피처, 기본 타깃 |
 
 `sources.candidate_jobs()`(후보 소스 수집)와 `features.candidate_features`·`_price_features`가 이 경로를 거든다. `_price_features`는 가격 수준을 받는 함수로 떼어 두 경로가 같이 쓴다. 운영은 원자료 종가를, 연구는 보정 가격을 넘긴다.
@@ -262,6 +263,22 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 - **결과 요약.** 후보 8개의 주 판정 통과는 커피만 0/4, 묶음 0/4이고 보조 판정 통과는 1/4(`LogisticModel`·20거래일)다. P1 기각, P2 채택(위 끝이 0보다 작은 쌍 2개, 둘 다 5거래일), P3 채택, 종료 규칙 "종료"다. 묶음이 커피만보다 Brier가 낮은 쌍이 있어도 묶음 후보의 Brier는 네 후보 모두 기준선보다 높아 P2의 채택은 묶음이 기준선을 이겼다는 뜻이 아니다. 리허설과 봉인 구간은 열지 않았다. 이는 "이 설정으로는 기준선을 이기지 못했다"이지 예측이 불가능하다는 뜻이 아니다. 수치와 결정의 이유, 남은 한계는 [개발 기록](development_log.md) 44·45번에 있다.
 - **쓰지 않는 것.** 기후 피처, 산지 통화 환율, 뉴스 감성, 자산 구분 피처, 공통 피처 22개 밖의 피처, 두 모델 밖의 모델과 설정 탐색, 확률 보정, 피처 선택, 다른 자산의 교체일을 거래량 급증일로 옮기는 보정, 가격의 오류 시세 정리.
 
+### 20·60·120거래일 지평 재편·피처 엔지니어링·모델 확장·통계적 유의성 검증 (`feat/horizon-20-60-120`)
+
+카페 점주의 원두 재고 조달 주기에 맞추어 연구 타깃 지평에서 초단기 5거래일을 제거하고 `RESEARCH_HORIZONS = (20, 60, 120)`으로 재편한 실험(노트북 18–20)이다. 운영 경로(`configs/settings.yaml`, `features.build_dataset`, `dataset.build` 기본값, 동결 모델 `2026-10-06`, `period_openings.jsonl`)는 고치지 않았다.
+
+- **탐색 구간 엄수.** 모든 실험과 피처·타깃 통계는 `date <= 2019-12-31`, `release_date <= 2019-12-31` 탐색 구간(`2012–2019`) 안에서만 계산했고, 리허설(`2020–2021`)과 봉인(`2022–2026`) 구간은 열지 않았다.
+- **피처 엔지니어링과 Tree (`18_horizon_fe_trees.ipynb`).** `engineered_features`로 정상화 20일 차분(`stationary_diff` 18개), 장기 가격 모멘텀·스프레드(`long_price` 13개), 산지 환율 압력(`producer_fx` 9개), 산지 가뭄·열 스트레스·ENSO×격년주기 상호작용(`climate_agro` 17개), COT·VIX 극단치(`positioning_risk` 5개) 등 62개 피처를 추가했다(`STATIONARY_BASE_45` 대비 결측 행 손실 `3.76%–3.96%`, `n=1845/1804/1744`). Fold 내 인과선택 Top 12 + `RandomForestClassifierModel`(`h=20` AUC `0.583`, `q05=0.514`, Brier `0.2344`)과 전체확장 107 + `LightGBMClassifier`(`h=60` AUC `0.634`, `q05=0.518`, Brier `0.2386`)가 `binary_verdict` 3조건을 통과했다.
+- **모델 확장 비교 (`19_model_comparison_dlinear_catboost.ipynb`).** `CatBoost`, `CompactDLinearModel`, `PyTorchDLinearModel`, `ZeroInterceptRidgeModel`, `ElasticNetModel`, `HuberLinearModel`을 비교했다. `h=20`에서 `CatBoostClassifierModel`(인과선택 Top 12)이 AUC `0.598`(`q05=0.532`, Brier `0.2385`)로 통과했고, 회귀 순위 상관에서는 `HuberLinearModel`(`h=20` `+0.294`), `ZeroInterceptRidgeModel(a=1000)`(`h=60` `ΔRMSE -0.30%`, Spearman `+0.183`), `PyTorchDLinearModel`(`h=120` `+0.368`/`+0.329`, AUC `0.687`/`0.787`)이 선전했다. macOS 환경에서는 `lightgbm`보다 `torch`를 먼저 import하고 `OMP_NUM_THREADS=1`을 지정해 `libomp` 충돌을 막았다.
+- **추가 통계 방법론과 백테스트 (`20_statistical_modeling_vs_naive.ipynb`).** `TargetScaledModel`, `OverlapThinnedBaggingModel`, `RollingWindowModel`(최근 5년), 경제학 부호 제약 결합 `ForecastCombinationModel`(CT-Mean/Trimmed/MSE) + `PLSModel`, `CalibratedClassifierModel`(Platt/Isotonic/Shrink)을 검증했다. 회귀 `regression_verdict`는 `h=20`(`CT_Mean 5_기후주기` `ΔRMSE -0.57%` DM `p=0.02386`, `Rolling 5년 LGBM` `ΔRMSE -0.03%` DM `p=0.02196`)과 `h=60`(`TS_CatBoost(중심화)` `ΔRMSE -0.85%` DM `p=0.04466`, `Rolling 5년 LGBM` `ΔRMSE -0.56%` DM `p=0.03942`, `TS_PLS(k=2)` `ΔRMSE -0.39%` DM `p=0.03312`)에서 5개 후보가 블록 95% CI와 HAC DM `p < 0.05`를 동시 통과했고, `h=120`에서 `CT_Mean(5_기후주기)`이 `ΔRMSE -2.27%`, R² `+0.0448`, Spearman `+0.380`, AUC `0.731`, DM `p=0.03433`으로 단측(`passed_one_sided`)을 통과했다. 분류는 `h=120`에서 `CalPlatt_CausalTop12_LGBM`이 AUC `0.641`(`q05=0.507`), Brier `0.2344`로 통과해 전 지평 통과 모델을 확보했다. `cafe_procurement_backtest`에서도 20·60·120일 모두 구매 단가 절감(DM `p=0.0025–0.0182`)을 보였으나, 3개 노트북 전체 `M=300`(비영 `256`개) BH-FDR 통과는 `0`건(`q=1.000`)이므로 리허설 검증 전까지는 탐색 가설로 다룬다([개발 기록](development_log.md) 46번).
+
+- **리허설 1회 검증 및 `2026-12-08` 서비스 적용 (`21_rehearsal_validation_20_60_120.ipynb`, `22_freeze_model_20_60_120.ipynb`).**
+  - 탐색에서 고른 지평별 대표 6후보(회귀 3 + 분류 3)를 리허설(`2020–2021`)에 1회 적용한 결과(`period_openings.jsonl` 4–9행) 2021년 브라질 가뭄·서리 급등장(`h=120` 상승 `100.0%`) 레짐 전환으로 회귀 `0/3`, 분류 `0/3`이 통계적 유의성 기준을 통과하지 못했다(`h=60 ΔRMSE -0.44%`, `h=120 ΔRMSE -1.12%`, 구매 절감 `+3.35% / +6.33%`이나 `DM p=0.34–0.45`).
+- **다중공선성 피처 압축 및 경량 DL·파운데이션 비교 (`23_feature_compression_vif.ipynb`, `24_dl_and_foundation_models.ipynb`).**
+  - 기존 서빙 62·기후주기 34피처의 변동성 중복(`vol_*`/`log_vol_*`)과 브라질 3산지 중복을 `br_rain30_anom`, `vol_spread_20_60`, `vol_spread_5_20` 등으로 압축(`COMPRESSED_SERVING_FEATURES` 36개, `COMPRESSED_CLIMATE_CYCLE_FEATURES` 26개; 탐색 `max_VIF 289.20→3.61`, `VIF>5` 0건)했다.
+  - 압축 피처 위에서 경량 PyTorch 모델(`DLinear`/`TCNN`/`iTransformer`), 비선형 CRPS·분위 변동성 신경망, Amazon Chronos 제로샷을 탐색(`2012–2019`)으로 비교했으나, 저신호/소표본 지평(`20·120일`)에서는 **`CT_Mean_Comp26`**(`120d ΔRMSE -3.29%, AUC 0.752, DM p=0.0352`)이, 분기 비선형 상호작용 지평(`60일`)에서는 **`TS_CatBoost_Comp36`**(`ΔRMSE -0.46%, AUC 0.607, DM p=0.0414`)이 가장 우수했고 변동성도 `B1_HAR` 우위였다.
+  - 이에 따라 `22_freeze_model_20_60_120.ipynb`를 압축 피처 조합(`20·120일 CT_Mean_Comp26` + `60일 TS_CatBoost_Comp36`)으로 재실행해 `model_artifacts/2026-12-08/distribution/`을 교체 동결했다(탐색 CRPS vs B1 `-0.48% / -0.68% / -3.59%`, 리허설 재사용 확인 `+0.27% / +1.97% / -0.33%`, `threshold=None` 유지). 상세 원인 분석은 [실험 보고서](horizon_20_60_120_report.md) 6–8장에 적었다.
+
 ### 후보 소스의 시점 규칙
 
 조사한 다섯 후보(투기 포지션, 달러 인덱스, 원월물 가격, 브라질 수출량, 거래소 인증 재고)와 VIX를 무료·2005년 무렵부터의 이력·공개 시점 확인 가능이라는 조건으로 비교한 표는 노트북 12에 있다. 수집기까지 넣은 것은 셋이다. 후보 소스는 `source_jobs()`가 아니라 `candidate_jobs()`에 두었다. 운영 `pipeline.daily`는 목록의 파일이 하나라도 없으면 멈추므로, 같은 목록에 넣으면 새 소스의 첫 수집 실패가 운영 예측을 멈춘다. `python -m coffee.sources`가 운영 소스와 후보 소스를 함께 받고, 소스별 상태와 마지막 날짜를 출력하며, 가격의 마지막 날짜가 마감된 최신 거래일과 같고 실패한 소스가 없을 때만 종료 코드 0을 돌려준다. 파일은 `data/sources/candidate_*.parquet`이다.
@@ -281,20 +298,20 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 ## 서비스 출력
 
-모든 출력은 지평마다 분포 모델 하나(`model_artifacts/<버전>/distribution/h{5,20,60}.joblib`)에서 나온다. DB 예측 열은 이전과 같다.
+모든 출력은 지평마다 분포 모델 하나(`model_artifacts/2026-12-08/distribution/h{20,60,120}.joblib`)에서 나온다. DB 예측 열은 이전과 같다(`forecasts.horizon CHECK`는 레거시 `5`와 `20·60·120`을 모두 허용하고 API는 `20·60·120`만 조회한다).
 
 | 출력(DB 열) | 계산 | 지평 |
 |---|---|---|
-| 80% 가격 범위(`price_low`, `price_high`) | `종가 · exp(q10)`, `종가 · exp(q90)`. q는 분포의 분위수 | 5·20·60 |
-| 가운데 가격(`predicted_price`, `predicted_return`) | `종가 · exp(q50)`. 맞히려는 값이 아니라 범위의 중심 | 5·20·60 |
-| 상승 확률(`prob_up`) | 분포 가운데 로그수익률 > 0의 비율. 가운데 가격의 방향과 늘 맞는다 | 5·20·60 |
-| 구매 신호(`signal`) | 확률 ≥ 기준이면 `buy`, ≤ 1−기준이면 `wait`, 그 사이는 `hold`. 기준이 null인 지평(5·60일)은 늘 `hold`, 20일 기준 52% | 5·20·60 |
-| 예측 변동성(`predicted_vol`) | 분포의 표준편차(σ × 모양의 표준편차) × √(252/h), 연율 | 5·20·60 |
-| 위험 수준(`vol_percentile`) | 최근 756거래일의 폭 σ 가운데 오늘 값의 백분위. 지난날의 σ는 동결한 모델을 그날의 피처에 적용한 값이라 학습 구간(2025년까지)의 날도 들어간다. 순위로만 읽으므로 타깃 누수는 아니다 | 5·20·60 |
+| 80% 가격 범위(`price_low`, `price_high`) | `종가 · exp(q10)`, `종가 · exp(q90)`. q는 분포의 분위수 | 20·60·120 |
+| 가운데 가격(`predicted_price`, `predicted_return`) | `종가 · exp(q50)`. 맞히려는 값이 아니라 범위의 중심 | 20·60·120 |
+| 상승 확률(`prob_up`) | 분포 가운데 로그수익률 > 0의 비율. 가운데 가격의 방향과 늘 맞는다 | 20·60·120 |
+| 구매 신호(`signal`) | 리허설 미통과로 세 지평 모두 기준 `threshold = null` → 늘 `hold` | 20·60·120 |
+| 예측 변동성(`predicted_vol`) | 분포의 표준편차(σ × 모양의 표준편차) × √(252/h), 연율 | 20·60·120 |
+| 위험 수준(`vol_percentile`) | 최근 756거래일의 HAR 폭 σ 가운데 오늘 값의 백분위 | 20·60·120 |
 
-분포 모델은 개발 구간에서 기준선(현재가 + HAR 폭)보다 낫다고 할 수 없고 20일은 조금 나쁘다. 그래도 출력이 서로 어긋나지 않는 하나의 모델로 바꾼 것은 사용자 결정이고(개발 기록 27), 지평별 검증 성적을 metadata(`distribution.horizons[h].dev`, `.holdout`, `.forward`: `crps_vs_b1_pct`와 95% 구간, `crps_vs_b2_pct`, `coverage80`, `width80_pct`, `auc`, `brier`, 신호 빈도·적중률)에 넣어 화면에 함께 표시한다. 지평 항목에는 모델 이름(`algorithm`), 피처(`features`), 매수 기준(`threshold`, 없으면 null), 벌점(`alpha_mean`, `alpha_scale`), 분위(`levels`), 모양 잔차 수(`shape_rows`), 이전 서비스의 같은 지표(`b2`)와 고른 방법(`selection`)도 적는다. 정의되지 않는 값(신호가 없는 지평의 적중률)은 null이다.
+동결 모델 `2026-12-08`의 지평별 검증 성적(`dev`: 2012–2019 탐색, `holdout`: 2020–2021 리허설, `forward`: `null`)은 `metadata.json`(`distribution.horizons[h]`)에 실려 화면에 표시된다.
 
-화면은 활성 모델의 metadata에서 매수 기준, 모델 이름, 검증 성적, 피처 목록을 읽는다. 모델 이름은 지평 항목, 묶음 순서로 찾는다(`lib.modelFor(metadata, 'distribution', h)`). 적중 기록은 실시간(`live`)과 소급(`backfill`) 예측을 나눠 따로 계산하고, 가운데 가격의 방향 적중률, 가격 오차(가운데 대 현재가 유지), 범위 적중률, 신호 적중률과 그 기준선(같은 신호일에 늘 '구매'라고 했을 때의 적중률)을 보여 준다.
+화면은 활성 모델의 metadata에서 매수 기준, 모델 이름, 검증 성적, 피처 목록을 읽는다. 모델 이름은 지평 항목, 묶음 순서로 찾는다(`lib.modelFor(metadata, 'distribution', h)`). 적중 기록은 실시간(`live`)과 소급(`backfill`) 예측을 나눠 따로 계산한다.
 
 ## 화면
 
@@ -302,20 +319,20 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 | 구역 | 컴포넌트 | 자료 |
 |---|---|---|
-| 첫 화면(검정 지면, 화면 높이) | `PriceChart`(`mode="hero"`), `ForecastCards` | 최근 400일 가격, 지평별 이력·최신 예측. 카드에는 테두리가 없고 선택한 지평만 위쪽 굵은 선으로 표시한다. 카드를 누르면 차트 지평이 바뀐다 |
-| 작동 방식 | `HowItWorks`, `PriceChart`(`mode="story"`) | 스파크라인은 `research-data.json`, 단계 그림은 20일 이력. 문장 다섯(모았다 → 알려진 날부터만 썼다 → 예측했다 → 한 장의 차트로 그렸다(읽는 법 범례) → 매일 갱신된다)이 스크롤에 따라 하나씩 쌓이고, 화면 가운데를 지나는 문장이 그림의 단계를 정한다 |
-| 왜 이렇게 만들었나 | `WhySection`, `WhyChapter`와 차트들(`DotPlot` 등) | 장 순서: 문제 정의 → 데이터 탐색 → 피처 선택 → 뉴스 분석 → 평가 → 결과 → 시행착오 → 의사결정. 장마다 발견 한 문장 → 그림 2~3개 → 작은 글씨의 질문·방법·판단. 전체 가격(`/api/prices?days=8000`), 산지 기상(`/api/weather`), metadata, `research-data.json`, `research.js` |
-| 전체 보기 | `PriceChart`(기본 `mode="explore"`), `NewsPanel` | 지평·기간 전환, 상승 확률 칸, 표 보기, 최근 30일 뉴스 |
+| 첫 화면(검정 지면, 화면 높이) | `PriceChart`(`mode="hero"`), `ForecastCards` | 최근 400일 가격, `20·60·120` 지평별 이력·최신 예측. 카드를 누르면 차트 지평이 바뀐다 |
+| 작동 방식 | `HowItWorks`, `PriceChart`(`mode="story"`) | 스파크라인은 `research-data.json`, 단계 그림은 20일 이력 |
+| 왜 이렇게 만들었나 | `WhySection`, `WhyChapter`와 차트들(`DotPlot` 등) | 장 순서: 문제 정의 → 데이터 탐색 → 피처 선택 → 뉴스 분석 → 평가 → 결과 → 시행착오 → 의사결정. 전체 가격(`/api/prices?days=8000`), 산지 기상(`/api/weather`), metadata, `research-data.json`, `research.js` |
+| 전체 보기 | `PriceChart`(기본 `mode="explore"`), `NewsPanel` | `20·60·120` 지평·기간 전환, 상승 확률 칸, 표 보기, 최근 30일 뉴스 |
 | 지금까지 확인한 것 | `WrapUp`(`TrackRecord`, `StatusPanel`) | 결론 네 줄, 실시간·소급 적중 기록, 한계, 모델과 실행 상태 |
 | Q&A | `App.vue` | 예상 질문마다 답, 확인할 곳, 다음 대응(`research.js`의 `QA`) |
 
 콘텐츠 계약: 예측 방법에 따라 달라지는 화면 내용은 세 곳에서만 온다.
 
-1. API와 모델 metadata: 예측, 매수 기준, 분포 모델의 구간별 검증 성적(CRPS, 80% 범위 적중률, AUC, 신호 적중률), 모델 이름, 피처. 화면이 저절로 따라간다.
-2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 설정·피처 정의·노트북 결과 파일로 만든다(평가 구간, 피처 묶음, 뉴스 시차 상관, 스파크라인, `moves`: 모델 목표 `y_h`와 같은 거래 세션으로 잰 h거래일 뒤 가격 변화 분위, `results`: 07의 단계별 기여·뉴스 빼기·구매 시뮬레이션과 03b 전후 오차, `fx_cop`: 이상치 규칙이 바꾼 페소 환율). 노트북을 다시 실행했으면 이것도 다시 실행한다.
-3. `frontend/src/research.js`: 사람이 노트북 결과를 옮긴 문장과 숫자(장마다의 발견과 질문·방법·판단, HAR 변동성 결과, 시행착오, 결론, 한계, Q&A)와 이 문장이 설명하는 `MODEL_VERSION`.
+1. API와 모델 metadata: 예측, 매수 기준(`null`), `2026-12-08` 분포 모델의 구간별 검증 성적(CRPS, 80% 범위 적중률, AUC), 모델 이름, 피처.
+2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `COMPRESSED_SERVING_GROUPS`와 노트북 18–22 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고)로 만든다.
+3. `frontend/src/research.js`: 노트북 10–24 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08'`.
 
-`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `FEATURE_GROUPS`·`EXTRA_GROUPS`·`NEWS_FEATURES`와 같은지 검사한다. 결과의 CRPS 막대(`CrpsBars`)는 0을 기준으로 양쪽에 그린다(기준선보다 분포가 실제에 가까우면 왼쪽). 첫 화면 카드는 맞히려는 값인 80% 범위를 가장 크게 두고 가운데 가격은 그 아래 행에 둔다. 화면도 metadata의 모델 버전이 `MODEL_VERSION`과 다르면 Why 섹션 위에 그 사실을 표시한다. 바꾸는 순서는 AGENTS.md '예측 방법을 바꿀 때'에 있다.
+`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지 검사한다.
 
 강수 연간 시계와 최저·최고기온 편차 시계(같은 주 2005년부터 지난해까지 평균과의 차이, `lib.weeklyAnomalyGrid`)는 `/api/weather`가 배포되고 기상이 적재된 뒤에 그려진다. 그 전에는 빈 상태 문구를 보여 준다. 테마는 검정 단색 하나다. 색은 역할 토큰만 쓴다(실제 = 흰 잉크, 모델 출력·상승 = 네온 앰버, 하락 = 네온 시안, 강수 = 네온 라임). 로컬 DB가 없을 때는 `API_TARGET=<운영 주소> npx vite`로 운영 API를 읽기 전용으로 붙여 확인한다.
 
