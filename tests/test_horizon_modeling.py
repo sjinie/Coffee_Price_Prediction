@@ -14,10 +14,16 @@ from coffee.features import (
     ALL_107_FEATURES,
     BASE_CLIMATE_FEATURES,
     CLIMATE_CYCLE_FEATURES,
+    COMPRESSED_CLIMATE_CYCLE_FEATURES,
+    COMPRESSED_FEATURES,
+    COMPRESSED_SERVING_FEATURES,
+    COMPRESSED_SERVING_GROUPS,
     ECONOMIC_SIGN_PRIORS,
     ENGINEERED_FEATURES,
     SERVING_FEATURE_GROUPS,
     STATIONARY_BASE_45,
+    collinearity_report,
+    compressed_features,
     engineered_features,
 )
 from coffee.models import (
@@ -345,3 +351,59 @@ def test_pytorch_dlinear_model_fits_and_predicts_causally():
     p2 = fitted.predict(spoiled, test)
     assert p1.shape == (len(test),) and np.isfinite(p1).all()
     np.testing.assert_allclose(p1, p2)
+
+
+def test_compressed_features_are_causal_and_eliminate_high_vif():
+    """압축 피처 3종·직교화 집합(36·26)·공선성 진단(collinearity_report)과 인과성을 검증한다."""
+    assert len(COMPRESSED_FEATURES) == 3
+    flat = [f for g in COMPRESSED_SERVING_GROUPS.values() for f in g]
+    assert len(flat) == 36 and flat == COMPRESSED_SERVING_FEATURES and len(set(flat)) == 36
+    assert len(COMPRESSED_CLIMATE_CYCLE_FEATURES) == 26
+    assert set(COMPRESSED_CLIMATE_CYCLE_FEATURES) < set(COMPRESSED_SERVING_FEATURES)
+    assert ECONOMIC_SIGN_PRIORS["br_rain30_anom"] == -1
+
+    sources = make_sources(start="2010-01-01", end="2018-12-31", seed=13)
+    cutoff = pd.Timestamp("2016-06-30")
+    before_base = build(sources, horizons=RESEARCH_HORIZONS)
+    before_comp = compressed_features(before_base)
+    assert list(before_comp.columns) == COMPRESSED_FEATURES
+    assert before_comp.index.equals(before_base.index)
+
+    # 산술 항등식 확인
+    valid = before_base.join(before_comp).dropna(
+        subset=["br_sul_minas_rain_anom", "br_cerrado_rain_anom", "br_alta_mogiana_rain_anom",
+                "log_vol_5", "log_vol_20", "log_vol_60"]
+    )
+    expected_rain30 = valid[
+        ["br_sul_minas_rain_anom", "br_cerrado_rain_anom", "br_alta_mogiana_rain_anom"]
+    ].mean(axis=1)
+    pd.testing.assert_series_equal(valid["br_rain30_anom"], expected_rain30, check_names=False)
+    pd.testing.assert_series_equal(valid["vol_spread_20_60"], valid["log_vol_20"] - valid["log_vol_60"], check_names=False)
+    pd.testing.assert_series_equal(valid["vol_spread_5_20"], valid["log_vol_5"] - valid["log_vol_20"], check_names=False)
+
+    # 미래 원자료 변조 불변성
+    changed = {name: frame.copy() for name, frame in sources.items()}
+    for frame in changed.values():
+        later = frame["date"] > cutoff
+        numeric = frame.select_dtypes("number").columns
+        frame.loc[later, numeric] = frame.loc[later, numeric] * 2.3 + 4.0
+    after_comp = compressed_features(build(changed, horizons=RESEARCH_HORIZONS))
+    pd.testing.assert_frame_equal(before_comp.loc[:cutoff], after_comp.loc[:cutoff])
+
+    # collinearity_report 공선/직교 판별 검증
+    rng = np.random.default_rng(101)
+    z1 = rng.normal(size=300)
+    z2 = rng.normal(size=300)
+    z3 = rng.normal(size=300)
+    syn = pd.DataFrame({
+        "a": z1,
+        "b": 0.99 * z1 + rng.normal(0, 0.05, 300),
+        "c": z2,
+        "d": z3,
+    })
+    rep_col = collinearity_report(syn, ["a", "b", "c"], corr_threshold=0.9)
+    assert rep_col["vif_gt_10"] >= 2 and rep_col["max_abs_corr"] > 0.95
+    assert rep_col["top_corr_pair"] == ["a", "b"]
+
+    rep_orth = collinearity_report(syn, ["a", "c", "d"], corr_threshold=0.7)
+    assert rep_orth["vif_gt_5"] == 0 and rep_orth["max_vif"] < 2.0 and rep_orth["high_corr_pairs"] == []

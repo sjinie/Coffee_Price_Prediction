@@ -664,6 +664,20 @@ def engineered_features(frame: pd.DataFrame, sources: dict | None = None) -> pd.
     return pd.DataFrame(out, index=frame.index)[ENGINEERED_FEATURES]
 
 
+COMPRESSED_FEATURES = ["br_rain30_anom", "vol_spread_20_60", "vol_spread_5_20"]
+
+
+def compressed_features(frame: pd.DataFrame) -> pd.DataFrame:
+    """상관이 높아 다중공선성을 유발하는 피처 군집을 인과적 합성·직교 변수 3개로 압축한다."""
+    return pd.DataFrame({
+        "br_rain30_anom": frame[
+            ["br_sul_minas_rain_anom", "br_cerrado_rain_anom", "br_alta_mogiana_rain_anom"]
+        ].mean(axis=1, skipna=False),
+        "vol_spread_20_60": frame["log_vol_20"] - frame["log_vol_60"],
+        "vol_spread_5_20": frame["log_vol_5"] - frame["log_vol_20"],
+    }, index=frame.index)[COMPRESSED_FEATURES]
+
+
 ALL_107_FEATURES = STATIONARY_BASE_45 + ENGINEERED_FEATURES
 BASE_CLIMATE_FEATURES = STATIONARY_BASE_45 + ENGINEERED_GROUPS["climate_agro"]
 CLIMATE_CYCLE_FEATURES = sorted(
@@ -680,9 +694,33 @@ SERVING_FEATURE_GROUPS = {
     "climate_agro": list(ENGINEERED_GROUPS["climate_agro"]),
 }
 
+COMPRESSED_SERVING_GROUPS = {
+    "price": ["ret_5", "ret_20", "ret_60", "log_vol_60", "vol_spread_20_60", "vol_spread_5_20"],
+    "macro": ["brl_chg_60", "cop_chg_20", "oil_chg_60", "freight_chg_60"],
+    "brazil_climate": [
+        "br_rain30_anom", "br_rain90_z", "br_rain90_z_ma60", "br_heat30_z",
+        "br_drought_excess_63", "br_drought_since",
+        "br_tmin7_z_frost", "br_cold_excess_21", "br_cold_since", "br_rain30_z_flowering",
+    ],
+    "colombia_climate": [
+        "co_huila_spi90_ma60", "co_huila_spi90_chg_20", "co_huila_heat_anom", "co_huila_heat_ma60",
+    ],
+    "cycle_enso": [
+        "enso_state", "enso_chg_3m", "month_sin", "month_cos", "biennial_sin", "biennial_cos",
+        "enso_x_biennial_sin", "enso_x_biennial_cos", "enso_x_month_sin", "enso_x_month_cos",
+        "enso_x_br_rain90", "enso_x_co_spi90",
+    ],
+}
+COMPRESSED_SERVING_FEATURES = [name for group in COMPRESSED_SERVING_GROUPS.values() for name in group]
+COMPRESSED_CLIMATE_CYCLE_FEATURES = (
+    COMPRESSED_SERVING_GROUPS["brazil_climate"]
+    + COMPRESSED_SERVING_GROUPS["colombia_climate"]
+    + COMPRESSED_SERVING_GROUPS["cycle_enso"]
+)
+
 # 데이터를 보지 않고 사전 고정한 경제 이론 부호 (+1 상승 압력, -1 하락 압력)
 ECONOMIC_SIGN_PRIORS = {
-    "br_rain90_z": -1, "br_rain90_z_ma60": -1, "br_rain90_z_chg_20": -1,
+    "br_rain90_z": -1, "br_rain90_z_ma60": -1, "br_rain90_z_chg_20": -1, "br_rain30_anom": -1,
     "br_sul_minas_rain_anom": -1, "br_sul_minas_spi90": -1,
     "br_cerrado_rain_anom": -1, "br_cerrado_spi90": -1,
     "br_alta_mogiana_rain_anom": -1, "br_alta_mogiana_spi90": -1,
@@ -700,3 +738,66 @@ ECONOMIC_SIGN_PRIORS = {
     "ma_gap_120": -1, "ma_gap_250": -1, "zscore_120": -1, "zscore_250": -1,
     "ret_250": -1, "runup_250": -1, "drawdown_250": -1,
 }
+
+
+def collinearity_report(frame: pd.DataFrame, columns: list[str], corr_threshold: float = 0.7) -> dict:
+    """피처 집합의 쌍별 상관계수, 조건수(condition number), VIF(분산팽창지수) 요약을 반환한다."""
+    cols = list(columns)
+    clean = frame[cols].dropna() if cols else pd.DataFrame(index=frame.index)
+    if not cols or len(clean) < 2:
+        return {
+            "n_rows": int(len(clean)),
+            "n_features": int(len(cols)),
+            "max_abs_corr": 0.0,
+            "top_corr_pair": None,
+            "high_corr_pairs": [],
+            "condition_number": 1.0,
+            "max_vif": 1.0 if cols else 0.0,
+            "max_vif_feature": cols[0] if cols else None,
+            "vif_gt_5": 0,
+            "vif_gt_10": 0,
+            "vifs": {col: 1.0 for col in cols},
+        }
+
+    corr_df = clean.corr().fillna(0.0)
+    corr_mat = corr_df.to_numpy(float, copy=True)
+    np.fill_diagonal(corr_mat, 1.0)
+
+    rows_i, cols_j = np.triu_indices(len(cols), k=1)
+    if len(rows_i) > 0:
+        abs_vals = np.abs(corr_mat[rows_i, cols_j])
+        best_idx = int(np.argmax(abs_vals))
+        max_abs_corr = float(abs_vals[best_idx])
+        top_corr_pair = [cols[rows_i[best_idx]], cols[cols_j[best_idx]]]
+        high_corr_pairs = sorted(
+            [
+                {"a": cols[i], "b": cols[j], "corr": float(corr_mat[i, j])}
+                for i, j in zip(rows_i, cols_j)
+                if abs(corr_mat[i, j]) >= corr_threshold
+            ],
+            key=lambda item: abs(item["corr"]),
+            reverse=True,
+        )
+    else:
+        max_abs_corr = 0.0
+        top_corr_pair = None
+        high_corr_pairs = []
+
+    eig = np.linalg.eigvalsh(corr_mat)
+    condition_number = float(np.sqrt(max(float(eig.max()), 0.0) / max(float(eig.min()), 1e-12)))
+    vif_vals = np.diag(np.linalg.pinv(corr_mat))
+    vifs = {col: float(v) for col, v in zip(cols, vif_vals)}
+    max_vif_feature = max(vifs, key=vifs.get)
+    return {
+        "n_rows": int(len(clean)),
+        "n_features": int(len(cols)),
+        "max_abs_corr": max_abs_corr,
+        "top_corr_pair": top_corr_pair,
+        "high_corr_pairs": high_corr_pairs,
+        "condition_number": condition_number,
+        "max_vif": float(vifs[max_vif_feature]),
+        "max_vif_feature": max_vif_feature,
+        "vif_gt_5": int(sum(1 for v in vif_vals if v > 5.0)),
+        "vif_gt_10": int(sum(1 for v in vif_vals if v > 10.0)),
+        "vifs": vifs,
+    }

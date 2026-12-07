@@ -9,7 +9,8 @@ import pandas as pd
 
 from .config import HORIZONS
 from .features import (RESEARCH_MIN_OBS, _price_features, candidate_features, clean_sources, climate_features,
-                       climate_summary, cycle_features, engineered_features, macro_features, trading_sessions)
+                       climate_summary, compressed_features, cycle_features, engineered_features, macro_features,
+                       trading_sessions)
 from .rollover import adjusted_prices
 from .targets import base_targets
 
@@ -66,4 +67,4 @@ def build_serving_dataset(sources: dict, horizons=HORIZONS) -> pd.DataFrame:
         parts.append(candidate_features(clean, sessions))
     parts.append(base_targets(adjusted, close, horizons))
     base = pd.concat(parts, axis=1)
-    return base.join(engineered_features(base, clean))
+    return base.join(engineered_features(base, clean)).join(compressed_features(base))

@@ -488,17 +488,24 @@ def test_build_has_target_columns_for_each_given_horizon(sources):
 
 
 def test_build_serving_dataset_works_with_and_without_candidates(sources):
-    """운영 소스만으로 20·60·120일 서빙 피처를 만들고, 후보 소스가 있으면 build + engineered_features와 같다."""
+    """운영 소스만으로 20·60·120일 서빙·압축 피처를 만들고, 후보 소스가 있으면 build + engineered + compressed와 같다."""
     from coffee.dataset import build, build_serving_dataset
-    from coffee.features import BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES, engineered_features
+    from coffee.features import (BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
+                                 compressed_features, engineered_features)
 
     full_ref = build(sources)
-    full_ref = full_ref.join(engineered_features(full_ref, sources))
+    full_ref = full_ref.join(engineered_features(full_ref, sources)).join(compressed_features(full_ref))
     with_cand = build_serving_dataset(sources)
     pd.testing.assert_frame_equal(with_cand, full_ref)
 
     ops_only = {k: v for k, v in sources.items() if not k.startswith("candidate_")}
     no_cand = build_serving_dataset(ops_only)
-    needed = set(BASE_CLIMATE_FEATURES) | set(CLIMATE_CYCLE_FEATURES) | {"sigma", "y_20", "y_60", "y_120"}
+    needed = (
+        set(BASE_CLIMATE_FEATURES)
+        | set(CLIMATE_CYCLE_FEATURES)
+        | set(COMPRESSED_SERVING_FEATURES)
+        | {"sigma", "y_20", "y_60", "y_120"}
+    )
     assert needed <= set(no_cand.columns)
     pd.testing.assert_frame_equal(no_cand[list(BASE_CLIMATE_FEATURES)], with_cand[list(BASE_CLIMATE_FEATURES)])
+    pd.testing.assert_frame_equal(no_cand[list(COMPRESSED_SERVING_FEATURES)], with_cand[list(COMPRESSED_SERVING_FEATURES)])
