@@ -532,3 +532,119 @@ def test_main_handles_unparseable_date_parquet_and_finishes_report(monkeypatch, 
     assert _has_line(out, "broken", "failed", "None")
     assert _has_line(out, "next", "ok", "2019-12-02")
     assert _has_line(out, "prices", "마지막 날짜", "마감된 최신 거래일", "2019-12-02")
+
+
+def test_softs_settings_define_five_assets_with_contract_fields():
+    """설정의 softs 항목이 다섯 자산의 기호·COT 코드·인도월·LTD 규칙·cot_skip을 계약대로 담는다."""
+    from coffee.config import SETTINGS
+
+    softs = SETTINGS["softs"]
+    assert list(softs) == ["KC", "SB", "CC", "CT", "OJ"]
+
+    expected = {
+        "KC": {"symbol": "KC=F", "cot_market_code": "083731", "delivery_months": [3, 5, 7, 9, 12], "ltd_month_shift": 0, "ltd_from_end": 9},
+        "SB": {"symbol": "SB=F", "cot_market_code": "080732", "delivery_months": [3, 5, 7, 10], "ltd_month_shift": -1, "ltd_from_end": 1},
+        "CC": {"symbol": "CC=F", "cot_market_code": "073732", "delivery_months": [3, 5, 7, 9, 12], "ltd_month_shift": 0, "ltd_from_end": 12},
+        "CT": {"symbol": "CT=F", "cot_market_code": "033661", "delivery_months": [3, 5, 7, 10, 12], "ltd_month_shift": 0, "ltd_from_end": 17},
+        "OJ": {"symbol": "OJ=F", "cot_market_code": "040701", "delivery_months": [1, 3, 5, 7, 9, 11], "ltd_month_shift": 0, "ltd_from_end": 15},
+    }
+    for asset, spec in expected.items():
+        actual = softs[asset]
+        for key, value in spec.items():
+            assert actual[key] == value
+        assert isinstance(actual["cot_skip"], list)
+        for day in actual["cot_skip"]:
+            assert isinstance(date.fromisoformat(day), date)
+
+
+def test_fetch_cot_accepts_optional_market_code(monkeypatch):
+    """fetch_cot은 market_code를 주면 그 시장을, 주지 않으면 설정의 Coffee C를 조회한다."""
+    from coffee.config import SETTINGS
+
+    calls = []
+
+    def fake_get(url, params=None, **kwargs):
+        calls.append((url, params))
+        return FakeResponse(text=COT_CSV)
+
+    monkeypatch.setattr(sources, "_get", fake_get)
+
+    default_code = SETTINGS["candidates"]["cot"]["market_code"]
+    start, end = date(2019, 3, 1), date(2019, 3, 31)
+
+    default_frame = sources.fetch_cot(start, end)
+    custom_frame = sources.fetch_cot(start, end, market_code="080732")
+
+    assert set(default_frame.columns) == COT_COLUMNS
+    assert set(custom_frame.columns) == COT_COLUMNS
+    assert len(custom_frame) == 2
+
+    assert f"cftc_contract_market_code='{default_code}'" in calls[0][1]["$where"]
+    assert "cftc_contract_market_code='080732'" in calls[1][1]["$where"]
+    assert f"cftc_contract_market_code='{default_code}'" not in calls[1][1]["$where"]
+
+
+def test_softs_jobs_return_eight_non_kc_jobs_and_leave_existing_jobs_unchanged(monkeypatch):
+    """softs_jobs는 KC를 뺀 네 자산의 가격·COT 목록 8개를 내고, 운영·후보 목록은 Run 전과 같다."""
+    from coffee.config import REGIONS, SETTINGS
+
+    yahoo_calls, cot_calls = [], []
+
+    def fake_yahoo(symbol, start, end):
+        yahoo_calls.append((symbol, start, end))
+        return pd.DataFrame({"date": [pd.Timestamp(start)], "close": [100.0]})
+
+    def fake_cot(start, end, market_code=None):
+        cot_calls.append((start, end, market_code))
+        return pd.DataFrame({"date": [pd.Timestamp(start)], "noncomm_long": [1.0], "noncomm_short": [1.0],
+                             "comm_long": [1.0], "comm_short": [1.0], "open_interest": [2.0]})
+
+    monkeypatch.setattr(sources, "fetch_yahoo", fake_yahoo)
+    monkeypatch.setattr(sources, "fetch_cot", fake_cot)
+
+    jobs = list(sources.softs_jobs())
+    assert len(jobs) == 8
+
+    expected_names = [
+        "soft_sb_prices", "soft_sb_cot",
+        "soft_cc_prices", "soft_cc_cot",
+        "soft_ct_prices", "soft_ct_cot",
+        "soft_oj_prices", "soft_oj_cot",
+    ]
+    assert [name for name, *_ in jobs] == expected_names
+
+    collect_start = date.fromisoformat(SETTINGS["collect_start"])
+    start, end = date(2020, 1, 1), date(2020, 1, 10)
+    for name, fetch, columns, job_start in jobs:
+        assert callable(fetch)
+        assert job_start == collect_start
+        if name.endswith("_prices"):
+            assert columns == ["close"]
+        else:
+            assert columns == COT_VALUE_COLUMNS
+        fetch(start, end)
+
+    assert yahoo_calls == [
+        ("SB=F", start, end),
+        ("CC=F", start, end),
+        ("CT=F", start, end),
+        ("OJ=F", start, end),
+    ]
+    assert cot_calls == [
+        (start, end, "080732"),
+        (start, end, "073732"),
+        (start, end, "033661"),
+        (start, end, "040701"),
+    ]
+
+    expected_operational = [
+        "prices", "fx_cop", "macro_brl", "macro_rate", "macro_oil", "macro_freight", "enso",
+        *[f"weather_{region['id']}" for region in REGIONS],
+    ]
+    operational_names = [name for name, *_ in sources.source_jobs()]
+    candidate_names = [name for name, *_ in sources.candidate_jobs()]
+
+    assert operational_names == expected_operational
+    assert candidate_names == ["candidate_dollar", "candidate_vix", "candidate_cot"]
+    assert set(expected_names).isdisjoint(operational_names)
+    assert set(expected_names).isdisjoint(candidate_names)
