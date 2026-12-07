@@ -1,0 +1,24 @@
+FAIL
+
+- **모드와 대상** — Hard code 리뷰, Run 4의 마지막 루프. `e702e1c..25b13c1`의 Task 2-1과 2-2를 검토했다. 작업 트리의 `2164011`은 검토 대상 끝 커밋에 리뷰 지시서만 추가한 상태였고, 시작과 종료 시점의 HEAD와 빈 `git status --porcelain` 출력이 같았다.
+- **실행한 명령과 결과**
+  - 지정 venv의 `PY -m pytest -p no:cacheprovider`는 **241 passed, 17 skipped**, 수집 258개였다. 완료 기준 1–3의 테스트를 포함한다. `PY docs/orca-dev/runs/04-tail-event-features/evidence/nb_check.py notebooks/16_tail_event_features.ipynb`는 `OK`, 종료 코드 0이었다(기준 7).
+  - 첫 셀은 계획의 등록 원문과 일치했다. `git diff 99d0d16^..99d0d16 --name-only`는 노트북 16 하나를 표시했고, `git merge-base --is-ancestor 99d0d16 c405d4a`는 0을 반환했다(기준 4). 실행 출력과 JSON에 판정 A 12개, 판정 E 30칸, 묶음 비교 6쌍이 있었다. A·E 통과는 각각 0, E 판정 불가는 20칸, X0–X3은 모두 기각이다. 탐색의 입력·기준일·목표일 최댓값은 각각 2019-12-31, 2019-12-23, 2019-12-31이다. 리허설 키를 제외한 JSON은 기준 커밋과 같았다(기준 5–6).
+  - Run 4 기록을 확인한 뒤 `PY -m jupyter nbconvert --to notebook --execute notebooks/16_tail_event_features.ipynb --output-dir /private/tmp/tail-nb.LJNt75`를 실행했다. 종료 코드 0, 실행 셀 14개, 셀 오류 0개였다. 커널 종료 단계에서 `psutil`의 `sysctl` 접근 권한 오류가 출력됐다. 기록과 결과 JSON의 재실행 전후 SHA-1은 각각 `b2fa9299a38fe13fe9515ecaf144571601c51287`, `34a2730e16f8d53da058b3c0f189bdaafa9ac8f4`로 같았다(기준 9, 11).
+  - `git diff --numstat main -- notebooks/period_openings.jsonl`은 `1\t0`이었다. Run 2·3의 줄은 `main`과 바이트 단위로 같고, 추가된 Run 4 리허설 줄은 하나이며 봉인 줄은 없었다. 기준 10의 운영 경로와 이전 노트북 diff는 비어 있었고 `coffee/features.py`는 `55\t0`이었다. 개발 기록 diff의 삭제 줄도 없었다.
+  - 개발 기록 42번과 구조 문서의 결과를 저장된 JSON 및 개봉 기록과 대조했다. 리허설은 485행으로 두 묶음 모두 탈락했다. 사건 수는 E1·E3·E4·E5·E6 순으로 5·7·0·2·1이고, Brier 차는 −0.0367(95% 구간 −0.0839~0.0094)이다. 두 문서 모두 세 번째 개봉과 2021년 7월 서리를 알고 피처와 사건을 정한 사실을 담았다. 43번의 발견자 표기를 계획·코드 리뷰 네 편과 대조했고 뒤바뀐 사례를 찾지 못했다(기준 12).
+- **동작**
+  1. 노트북 16의 `synthetic_run`이 합성 자료와 임시 기록 경로로 정상·오류 경로를 실행한다(`notebooks/16_tail_event_features.ipynb:829`).
+  2. 리허설 자료 셀이 소스의 관측일을 2021-12-31 이하로 자르고 `build` 뒤 극단치 열을 붙인다(`notebooks/16_tail_event_features.ipynb:3268`).
+  3. `rehearsal_pair`가 탐색 `conclude`의 쌍에서 후보 이름·사유·설정을 만든다(`notebooks/16_tail_event_features.ipynb:495`).
+  4. `open_rehearsal`은 기존 줄을 먼저 찾는다. 줄이 없을 때만 첫 학습 구간의 클래스 검사 후 `open_period`를 호출한다(`notebooks/16_tail_event_features.ipynb:507`, `notebooks/16_tail_event_features.ipynb:536`).
+  5. `open_period`는 잠금 안에서 중복을 거부하고, 연도별 fold의 예측을 탐색 `score`에 평가 날짜를 더한 콜백으로 채점한 뒤 결과나 오류를 기록한다(`coffee/validation.py:118`, `notebooks/16_tail_event_features.ipynb:545`).
+  6. 노트북은 기록에서 판정과 결론 문장을 만들어 탐색 결과 JSON에 리허설 항목을 저장한다(`notebooks/16_tail_event_features.ipynb:553`, `notebooks/16_tail_event_features.ipynb:3387`).
+- **차단 지적**
+  1. **Task 2-1 Worker — 합성 확인이 기존 기록에 대한 개봉 호출을 놓친다.** 명세 9는 “리허설 구간을 이 Run의 이름으로 한 번 열었다”라고 하고, 지시서는 “줄이 있으면 열지 않고 그 줄을 돌려준다”라고 요구한다. `PY /private/tmp/tail-review.iwA1xM`에서 노트북 사본의 기존 줄 검사(`notebooks/16_tail_event_features.ipynb:540`)를 `if True:`로 바꾸자 `synthetic_run`은 `unguarded PASS`를 출력했다. 기대 결과는 이 변이에서 합성 확인이 실패하는 것이다. 실제 개봉 셀을 기존 기록의 임시 사본과 호출 즉시 실패하는 대역으로 실행하면 원본은 성공하고 변이는 `unexpected open_period`로 실패한다. 현재 합성 확인은 두 번째 호출의 반환값과 줄 수만 본다. 변이에서는 `open_period`가 중복 호출에 `RuntimeError`를 내고 노트북이 이를 잡아 기존 줄을 반환하므로 두 값이 모두 그대로다(`coffee/validation.py:124`, `notebooks/16_tail_event_features.ipynb:546`, `notebooks/16_tail_event_features.ipynb:864`). **원인 — Worker 판단.** 지시서는 기존 줄에서 호출하지 말라는 계약을 명시했다. 결정 기록에는 “(f)의 기대값 ‘개봉 함수는 예외를 올리지 않는다’가 이 변이를 잡는다”라고 적혀 있다. 이 실험은 최초 채점 오류를 다루며, 기존 줄이 있을 때 호출 자체를 검사하는 경우가 빠졌다.
+- **사소한 지적**
+  1. **Task 2-2 문서 담당 — 구조 문서의 결측 규칙이 적용 범위를 넓혀 적었다.** `docs/architecture.md:200`은 “창이 다 차지 않았거나 창 안에 입력의 결측이 있으면 값은 결측이다”라고 쓴다. 계획의 COT 정의는 “직전 756행의 결측이 아닌 값이 504개보다 적으면 결측”이고, 경과일 정의는 “그 뒤의 결측 행은 꺼진 날로 보고 수를 이어 센다”라고 한다. `coffee/features.py:482`와 `coffee/features.py:494`도 이를 따른다.
+  2. **Task 2-2 문서 담당 — 실제 개봉에 전달한 콜백 설명이 부정확하다.** `docs/development_log.md:551`은 “탐색과 같은 `score`를 넘겼다”라고 쓰고 구조 문서 186행도 같은 설명을 한다. 노트북 545행의 원문은 `lambda table: {**score(table, frame, h), **eval_dates(table, frame, h)}`다. 문서가 같은 판정 로직을 재사용한다는 점과 기록에 날짜 범위를 추가한다는 점을 함께 적으면 개발 기록 43번과도 일치한다.
+- **영향 범위** — 설치된 라이브러리와 실제 셀을 사용해 이미 기록이 있는 경우 개봉 호출 없이 저장까지 가는 것을 확인했다. 임시 기록과 합성 자료로 실제 개봉·결과·저장 셀을 실행했을 때 fold가 없으면 정상 줄 1개와 평가 0행, 채점 `ValueError`가 나면 오류 줄 1개와 “리허설 결과가 없다”가 저장됐다. 요청된 세 변이는 각각 실패했다. `except` 제거는 `ValueError 합성 채점 오류`, 기존 줄 조건 반전은 `AssertionError 기록에 이 Run의 리허설 줄이 없다`, 학습 클래스 `assert` 제거는 `AssertionError`였다. 실제 기록의 `candidate`, `model`, `config`, `reason`은 탐색 `conclude`가 고른 `LogisticModel`·20거래일 쌍과 맞았다(`BundlePairModel`, 45+7개, `C=0.1`). 리허설 입력 관측일 최댓값은 2021-12-31, 평가 기준일은 2020-01-02~2021-12-02, 목표일은 2020-01-31~2021-12-31이었다. 콜백은 탐색 `score`의 판정을 그대로 쓰고 날짜 범위 두 필드만 추가한다.
+- **확인 못 한 것** — DB 테스트 17개는 환경에서 건너뛰었다. 최초 실자료 개봉 당시의 실행 순서는 남은 기록과 커밋으로 대조했다. 최초 실자료 개봉을 재현하지 않았다.
+- **reportPath** — `/private/tmp/claude-501/-Users-sj-orca-workspaces-Coffee-Price-Prediction-Run-4/1eeb359a-1ef4-48da-8a92-5d9112b9ea4f/scratchpad/2-code-review.md`
