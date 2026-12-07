@@ -33,6 +33,45 @@ def first_notice_days(sessions: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return pd.DatetimeIndex([sessions[pos] for pos in positions if pos >= 0], name="date")
 
 
+def _calendar(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """축이 달 도중에 시작하거나 끝나도 LTD·FND를 알 수 있게 앞뒤 두 달까지 늘린 거래일 달력."""
+    return trading_sessions(index[0] - pd.offsets.MonthBegin(2), index[-1] + pd.offsets.MonthEnd(2))
+
+
+def roll_adjusted(close: pd.Series, months=DELIVERY_MONTHS, month_shift: int = 0, from_end: int = 9) -> pd.DataFrame:
+    """close: 거래일 축 위의 종가(가격이 없는 날은 NaN). 돌려주는 열은 adjusted_prices의 log_price, ret, roll_day.
+
+    LTD = 인도월(months)에서 month_shift만큼 옮긴 달의, 끝에서 from_end번째 거래일
+    (0이면 인도월, -1이면 인도월의 전달). 그달의 거래일이 from_end개보다 적으면 그 LTD는 없다.
+    교체일 = LTD 다음에 처음으로 종가가 있는 거래일.
+    """
+    index = close.index
+    calendar = _calendar(index)
+    periods = calendar.to_period("M")
+    ltds = []
+    for period in periods.unique():
+        days = calendar[periods == period]
+        if (period - month_shift).month in months and len(days) >= from_end:
+            ltds.append(days[-from_end])
+
+    priced = close.notna()
+    priced_days = index[priced.to_numpy()]
+    roll_day = pd.Series(False, index=index)
+    for ltd in ltds:
+        if ltd < index[0]:  # 축 시작 전의 교체는 이미 끝났다
+            continue
+        later = priced_days[priced_days > ltd]
+        if len(later):
+            roll_day[later[0]] = True
+
+    # 직전에 알려진 종가 대비 수익률(price_features와 같다). 교체일과 종가가 없는 날은 뺀다.
+    raw_ret = np.log(close.ffill()).diff()
+    ret = raw_ret.where(priced & ~roll_day)
+    first = close.first_valid_index()
+    log_price = (np.log(close[first]) + ret.fillna(0.0).cumsum()).where(index >= first)
+    return pd.DataFrame({"log_price": log_price, "ret": ret, "roll_day": roll_day}, index=index)
+
+
 def adjusted_prices(close: pd.Series) -> pd.DataFrame:
     """close: 거래일 축 위의 종가(가격이 없는 날은 NaN). 돌려주는 열:
     - log_price: 보정 가격 L. 보정 일간 로그수익률의 누적합(첫 종가가 있는 날의 값은 그날 로그 종가).
@@ -41,18 +80,9 @@ def adjusted_prices(close: pd.Series) -> pd.DataFrame:
     - delivery_window: 인도 구간(bool). FND부터 LTD까지.
     """
     index = close.index
-    # 축이 달 도중에 시작하거나 끝나도 LTD·FND를 알 수 있게 앞뒤 달까지 달력을 늘린다
-    calendar = trading_sessions(index[0] - pd.offsets.MonthBegin(2), index[-1] + pd.offsets.MonthEnd(2))
+    calendar = _calendar(index)
     ltds = last_trading_days(calendar)
     fnds = first_notice_days(calendar)
-
-    priced = close.notna()
-    priced_days = index[priced.to_numpy()]
-    roll_day = pd.Series(False, index=index)
-    for ltd in ltds[ltds >= index[0]]:  # 축 시작 전의 교체는 이미 끝났다
-        later = priced_days[priced_days > ltd]
-        if len(later):
-            roll_day[later[0]] = True
 
     delivery_window = pd.Series(False, index=index)
     ltd_by_month = {ltd.to_period("M"): ltd for ltd in ltds}
@@ -61,14 +91,4 @@ def adjusted_prices(close: pd.Series) -> pd.DataFrame:
         if ltd is not None:
             delivery_window[(index >= fnd) & (index <= ltd)] = True
 
-    # 직전에 알려진 종가 대비 수익률(price_features와 같다). 교체일과 종가가 없는 날은 뺀다.
-    raw_ret = np.log(close.ffill()).diff()
-    ret = raw_ret.where(priced & ~roll_day)
-    first = close.first_valid_index()
-    log_price = (np.log(close[first]) + ret.fillna(0.0).cumsum()).where(index >= first)
-    return pd.DataFrame({
-        "log_price": log_price,
-        "ret": ret,
-        "roll_day": roll_day,
-        "delivery_window": delivery_window,
-    }, index=index)
+    return roll_adjusted(close).assign(delivery_window=delivery_window)
