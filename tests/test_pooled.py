@@ -326,6 +326,35 @@ def test_volume_chg_and_weekday_features_follow_definition():
     pd.testing.assert_series_equal(kc["volume_chg"], expected_vchg, check_names=False)
 
 
+def test_volume_chg_includes_positive_volume_when_close_is_nan():
+    """완료 기준 3(f): 종가가 결측인 날의 양수 거래량도 volume_chg 평균에 포함된다."""
+    from coffee import pooled
+
+    sources = _make_pooled_sources()
+    nan_pos = 390
+    sources["soft_sb_prices"].loc[nan_pos, "close"] = np.nan
+    sources["soft_sb_prices"].loc[nan_pos, "volume"] = 100_000.0
+
+    df = pooled.build_pooled(sources, horizons=(5, 20))
+    sb = df[df["asset"] == "SB"]
+
+    raw_prices = sources["soft_sb_prices"].set_index("date")
+    sessions = trading_sessions(raw_prices.index.min(), raw_prices.index.max())
+    vol_s = raw_prices["volume"].reindex(sessions).astype(float)
+    valid_vol = vol_s.where(vol_s > 0)
+    m5 = valid_vol.rolling(5, min_periods=3).mean()
+    m60 = valid_vol.rolling(60, min_periods=40).mean()
+    raw_vchg = np.log(m5 / m60)
+
+    expanding_mean = raw_vchg.expanding(min_periods=250).mean()
+    expanding_std = raw_vchg.expanding(min_periods=250).std(ddof=1)
+    expected_vchg = ((raw_vchg - expanding_mean) / expanding_std.where(expanding_std > 0)).where(raw_vchg.notna())
+
+    next_day = sb.index[nan_pos + 1]
+    assert sb.loc[next_day, "volume_chg"] == pytest.approx(expected_vchg.loc[next_day], rel=1e-10, abs=1e-12)
+    pd.testing.assert_series_equal(sb["volume_chg"], expected_vchg, check_names=False)
+
+
 def test_cot_skip_dates_from_settings_are_excluded_from_asset_features():
     """완료 기준 3(g): 설정의 cot_skip 집계일의 COT 행을 바꿔도 그 자산의 피처가 달라지지 않는다."""
     from coffee import pooled
