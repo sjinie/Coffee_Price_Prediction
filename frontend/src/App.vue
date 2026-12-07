@@ -69,7 +69,7 @@ onMounted(load)
     <div class="hero-head">
       <div>
         <h1>커피 원두 가격 예측</h1>
-        <p class="hero-sub">아라비카 커피 선물 가격이 5·20·60거래일 뒤 어디쯤 있을지, 매일 예측하고 기록합니다.</p>
+        <p class="hero-sub">아라비카 커피 선물 가격이 20·60·120거래일 뒤 어디쯤 있을지, 매일 예측하고 기록합니다.</p>
       </div>
       <div class="hero-meta">
         <p v-if="asof" class="asof">{{ asof }} 종가 기준</p>

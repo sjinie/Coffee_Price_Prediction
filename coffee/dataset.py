@@ -9,7 +9,7 @@ import pandas as pd
 
 from .config import HORIZONS
 from .features import (RESEARCH_MIN_OBS, _price_features, candidate_features, clean_sources, climate_features,
-                       climate_summary, cycle_features, macro_features, trading_sessions)
+                       climate_summary, cycle_features, engineered_features, macro_features, trading_sessions)
 from .rollover import adjusted_prices
 from .targets import base_targets
 
@@ -39,3 +39,31 @@ def build(sources: dict, horizons=HORIZONS) -> pd.DataFrame:
         candidate_features(sources, sessions),
         base_targets(adjusted, close, horizons),
     ], axis=1)
+
+
+def build_serving_dataset(sources: dict, horizons=HORIZONS) -> pd.DataFrame:
+    """운영 파이프라인·20·60·120일 서빙 모델용 거래일 표.
+
+    보정 가격 기반 기본 피처·타깃과 도메인 피처(`engineered_features`)를 함께 만든다.
+    일일 배치(`source_jobs`)처럼 후보 소스(`candidate_*`)가 없으면 후보 열은 빼고 나머지를 만든다.
+    """
+    clean = clean_sources(sources)
+    prices = clean["prices"].dropna(subset=["close"])
+    sessions = trading_sessions(prices["date"].min(), prices["date"].max())
+    close = prices.set_index("date")["close"].reindex(sessions)
+    adjusted = adjusted_prices(close)
+    price = _price_features(np.exp(adjusted["log_price"]), adjusted["ret"], RESEARCH_MIN_OBS)
+    parts = [
+        pd.DataFrame({"close": close}, index=sessions),
+        adjusted,
+        price,
+        macro_features(clean, sessions),
+        climate_features(clean, sessions),
+        climate_summary(clean, sessions),
+        cycle_features(sessions),
+    ]
+    if {"candidate_cot", "candidate_dollar", "candidate_vix"} <= set(clean):
+        parts.append(candidate_features(clean, sessions))
+    parts.append(base_targets(adjusted, close, horizons))
+    base = pd.concat(parts, axis=1)
+    return base.join(engineered_features(base, clean))

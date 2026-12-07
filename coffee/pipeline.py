@@ -20,7 +20,8 @@ from dotenv import load_dotenv
 
 from . import db, jev
 from .config import ARTIFACTS_DIR, FORWARD_START, HORIZONS, REGION_IDS, ROOT, SETTINGS, SOURCES_DIR
-from .features import add_news, build_dataset, trading_sessions
+from .dataset import build_serving_dataset
+from .features import add_news, trading_sessions
 from .models import buy_signal, load_bundle
 from .news import load_jev_archive
 from .sources import load_sources, update_all
@@ -78,7 +79,7 @@ def make_forecasts(data: pd.DataFrame, origins, models: dict, kind: str) -> list
     """
     origins = np.asarray(origins)
     axis = data.index.append(trading_sessions(data.index[-1] + pd.Timedelta(days=1),
-                                              data.index[-1] + pd.Timedelta(days=120)))
+                                              data.index[-1] + pd.Timedelta(days=260)))
     close = data["close"].to_numpy(float)
     rows = []
     for h in HORIZONS:
@@ -217,7 +218,7 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
     sources["prices"] = closed_prices(sources["prices"], now)
     # 뉴스 점수: 기준일 마감까지 분석이 끝난 기사(live 시점). 오늘 분류할 기사는 다음 기준일부터 쓴다.
     since = (now - timedelta(days=2 * NEWS_LOOKBACK_DAYS)).date()
-    data = add_news(build_dataset(sources), _articles(db.read_news_inputs(conn, since)), "live")
+    data = add_news(build_serving_dataset(sources), _articles(db.read_news_inputs(conn, since)), "live")
     db.upsert_prices(conn, sources["prices"].tail(30))
     steps.append(store_weather(conn, sources, recent_days=30, now=now))
     models = load_models()
@@ -263,7 +264,7 @@ def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
     sources = load_sources()
     sources["prices"] = closed_prices(sources["prices"], now or datetime.now(timezone.utc))
     # 소급 예측은 학습·평가와 같은 연구용 시점(발행 + 1일)으로 보관 기사의 점수를 붙인다
-    data = add_news(build_dataset(sources), archive, "research")
+    data = add_news(build_serving_dataset(sources), archive, "research")
     models = load_models()
     _activate(conn, models)
     steps = [{"step": "prices", "upserted": db.upsert_prices(conn, sources["prices"])},

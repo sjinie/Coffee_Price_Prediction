@@ -5,7 +5,7 @@
 
 matplotlib==3.11.2
 statsmodels==0.15.0
-torch==2.14.0          # 노트북 03의 LSTM 비교에만 쓴다. 서빙에는 넣지 않는다.
+torch==2.14.0          # 노트북 03·19의 딥러닝 비교에만 쓴다. 서빙에는 넣지 않는다.
 ipykernel==7.3.0
 nbconvert==7.17.1
 pytest==9.1.1

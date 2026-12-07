@@ -8,23 +8,38 @@ import pytest
 
 from coffee import db, jev, pipeline
 from coffee.config import HORIZONS
+from coffee.dataset import build_serving_dataset
 from coffee.evaluate import usable_rows
-from coffee.features import FEATURE_GROUPS, add_news, build_dataset
-from coffee.models import DistributionModel
+from coffee.features import BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES, ECONOMIC_SIGN_PRIORS, add_news
+from coffee.models import (
+    CatBoostModel,
+    ForecastCombinationModel,
+    HorizonDistributionModel,
+    TargetScaledModel,
+)
 from coffee.pipeline import (EXIT_OK, EXIT_WARNING, RISK_WINDOW, _rolling_percentile, closed_prices, make_forecasts,
                              update_news)
 
 
 @pytest.fixture
 def small_models(sources):
-    data = add_news(build_dataset(sources), None, "live")
-    price = FEATURE_GROUPS["price"] + ["news_score"]
+    data = add_news(build_serving_dataset(sources), None, "live")
     models = {}
     for h in HORIZONS:
-        fit = usable_rows(data, price, h, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
-        models[h] = DistributionModel(price, price, alpha_mean=100, alpha_scale=100).fit(
-            data, fit, data[f"y_{h}"].to_numpy()[fit])
-    thresholds = {5: 0.52, 20: None, 60: None}  # None: 근거 있는 기준이 없어 신호를 내지 않는다
+        if h == 60:
+            mean_model = TargetScaledModel(
+                CatBoostModel(BASE_CLIMATE_FEATURES, iterations=20, depth=3, l2_leaf_reg=10.0),
+                horizon=60, winsor_q=0.02, inner_shrink=False, center_target=True,
+            )
+        else:
+            mean_model = ForecastCombinationModel(
+                CLIMATE_CYCLE_FEATURES, horizon=h, method="mean",
+                sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=50.0,
+            )
+        dist = HorizonDistributionModel(mean_model, horizon=h)
+        fit = usable_rows(data, dist.features, h, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
+        models[h] = dist.fit(data, fit, data[f"y_{h}"].to_numpy()[fit])
+    thresholds = {20: 0.52, 60: None, 120: None}  # None: 근거 있는 기준이 없어 신호를 내지 않는다
     meta = {"train_end": "2015-12-31",
             "horizons": {str(h): {"features": models[h].features, "threshold": thresholds[h]} for h in HORIZONS}}
     return data, {"version": "test", "distribution": models, "distribution_meta": meta}
@@ -42,9 +57,9 @@ def test_forecast_rows_follow_the_serving_contract(small_models):
     assert ((rows["price_low"] < rows["predicted_price"]) & (rows["predicted_price"] < rows["price_high"])).all()
     decided = rows["prob_up"] != 0.5
     assert ((rows["prob_up"] > 0.5) == (rows["predicted_price"] > rows["origin_close"]))[decided].all()
-    assert (rows.loc[rows["horizon"] != 5, "signal"] == "hold").all()  # 기준이 없는 지평은 늘 보류
+    assert (rows.loc[rows["horizon"] != 20, "signal"] == "hold").all()  # 기준이 없는 지평은 늘 보류
     assert rows["vol_percentile"].between(0, 1).all() and (rows["predicted_vol"] > 0).all()
-    last = rows[(rows["horizon"] == 60) & (rows["origin_date"] == data.index[-1].date())]
+    last = rows[(rows["horizon"] == 120) & (rows["origin_date"] == data.index[-1].date())]
     assert last["target_date"].iloc[0] > data.index[-1].date()
 
 
@@ -52,6 +67,7 @@ def test_forecast_survives_a_feature_published_late(small_models):
     data, models = small_models
     late = data.copy()
     late.loc[late.index[-1], "ret_20"] = np.nan  # 기준일에 공개가 늦은 피처
+    late.loc[late.index[-1], "br_rain90_z_ma60"] = np.nan
     origin = [len(data) - 1]
     rows = pd.DataFrame(make_forecasts(late, origin, models, "live"))
     assert rows[["predicted_price", "price_low", "price_high", "prob_up"]].notna().all().all()
@@ -66,7 +82,7 @@ def test_rolling_percentile_ranks_against_recent_three_years():
 
 def test_target_dates_match_the_dataset_targets(small_models):
     data, models = small_models
-    origins = np.arange(len(data) - 150, len(data) - 70)  # 60거래일 뒤 목표일까지 자료 안에 있는 기준일
+    origins = np.arange(len(data) - 200, len(data) - 130)  # 120거래일 뒤 목표일까지 자료 안에 있는 기준일
     for row in make_forecasts(data, origins, models, "backfill"):
         expected = data.loc[pd.Timestamp(row["origin_date"]), f"target_date_{row['horizon']}"]
         assert row["target_date"] == expected.date()

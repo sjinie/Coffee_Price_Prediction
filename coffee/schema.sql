@@ -35,7 +35,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS models_single_active ON models (is_active) WHE
 CREATE TABLE IF NOT EXISTS forecasts (
     model_version  text NOT NULL REFERENCES models,
     origin_date    date NOT NULL,
-    horizon        smallint NOT NULL CHECK (horizon IN (5, 20, 60)),
+    horizon        smallint NOT NULL CHECK (horizon IN (5, 20, 60, 120)),
     target_date    date NOT NULL,
     origin_close   double precision NOT NULL,      -- 기준일 종가
     predicted_return double precision,             -- 예측 로그수익률 (피처가 빠지면 NULL)
@@ -84,3 +84,6 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
     steps       jsonb NOT NULL DEFAULT '[]',
     message     text
 );
+
+ALTER TABLE forecasts DROP CONSTRAINT IF EXISTS forecasts_horizon_check;
+ALTER TABLE forecasts ADD CONSTRAINT forecasts_horizon_check CHECK (horizon IN (5, 20, 60, 120));

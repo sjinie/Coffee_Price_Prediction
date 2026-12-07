@@ -1,6 +1,6 @@
 // 화면 계산 함수. 컴포넌트에서 분리해 node --test로 검사한다.
 
-export const HORIZONS = [5, 20, 60]
+export const HORIZONS = [20, 60, 120]
 export const SIGNAL_LABELS = { buy: '매수 추천', wait: '미루기', hold: '보류' }
 export const NEWS_LABELS = { bullish: '상승 압력', bearish: '하락 압력', neutral: '중립', uncertain: '불확실' }
 

@@ -82,12 +82,12 @@ BUILD_DATASET_SUMS = {
     "month_cos": (632, 14.8038475772933),
     "biennial_sin": (632, 69.1482118249319),
     "biennial_cos": (632, 92.5192210662663),
-    "y_5": (627, -1.82728831945181),
-    "v_5": (627, -2530.34840342273),
-    "y_20": (612, -6.08753422892554),
-    "v_20": (612, -2404.08861103884),
-    "y_60": (572, -13.3915840074478),
-    "v_60": (572, -2236.77734382295),
+    "y_20": (612, -6.087534228925535),
+    "v_20": (612, -2404.088611038841),
+    "y_60": (572, -13.391584007447806),
+    "v_60": (572, -2236.777343822951),
+    "y_120": (512, -32.76938082791857),
+    "v_120": (512, -1997.5572787102628),
 }
 
 
@@ -351,8 +351,8 @@ BUILD_COLUMNS = [
     "br_heat30_z", "br_tmin7_z", "co_rain90_z", "co_temp30_z", "br_drought_days90", "co_wet_days90",
     "br_cold_days30", "br_tmin7_z_frost", "br_rain30_z_flowering", "enso_state", "month_sin", "month_cos",
     "biennial_sin", "biennial_cos", "cot_net_oi", "cot_net_oi_chg_4w", "dollar_chg_20", "dollar_chg_60",
-    "log_vix", "vix_chg_20", "y_5", "z_5", "target_date_5", "y_20",
-    "z_20", "target_date_20", "y_60", "z_60", "target_date_60", "sigma",
+    "log_vix", "vix_chg_20", "y_20", "z_20", "target_date_20",
+    "y_60", "z_60", "target_date_60", "y_120", "z_120", "target_date_120", "sigma",
     "m_1", "target_date_m",
 ]
 # 숫자 열 → (값이 있는 행 수, 합)
@@ -435,20 +435,20 @@ BUILD_SUMS = {
     "dollar_chg_60": (571, 10.936281552408637),
     "log_vix": (630, 1462.3193456050894),
     "vix_chg_20": (610, -17.274714753382558),
-    "y_5": (627, -1.9487208450224607),
-    "z_5": (606, -97.21560683993752),
     "y_20": (612, -6.888915849006822),
     "z_20": (591, -282.2624309077195),
     "y_60": (572, -16.68057284140536),
     "z_60": (551, -844.8092211149574),
+    "y_120": (512, -39.50736366336426),
+    "z_120": (491, -1957.868961123431),
     "sigma": (611, 12.194740538623378),
     "m_1": (29, -0.13946874493607098),
 }
 # target_date_* 열 → (값이 있는 행 수, 마지막 유효 날짜)
 BUILD_TARGET_DATES = {
-    "target_date_5": (627, "2016-12-30"),
     "target_date_20": (612, "2016-12-30"),
     "target_date_60": (572, "2016-12-30"),
+    "target_date_120": (512, "2016-12-30"),
     "target_date_m": (29, "2016-12-30"),
 }
 
@@ -485,3 +485,20 @@ def test_build_has_target_columns_for_each_given_horizon(sources):
         assert data[f"y_{h}"].notna().any() and data[f"z_{h}"].notna().any(), h
         pd.testing.assert_series_equal(data[f"z_{h}"], data[f"y_{h}"] / data["sigma"], check_names=False)
     assert set(PRICE_COLUMNS) <= set(data.columns)
+
+
+def test_build_serving_dataset_works_with_and_without_candidates(sources):
+    """운영 소스만으로 20·60·120일 서빙 피처를 만들고, 후보 소스가 있으면 build + engineered_features와 같다."""
+    from coffee.dataset import build, build_serving_dataset
+    from coffee.features import BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES, engineered_features
+
+    full_ref = build(sources)
+    full_ref = full_ref.join(engineered_features(full_ref, sources))
+    with_cand = build_serving_dataset(sources)
+    pd.testing.assert_frame_equal(with_cand, full_ref)
+
+    ops_only = {k: v for k, v in sources.items() if not k.startswith("candidate_")}
+    no_cand = build_serving_dataset(ops_only)
+    needed = set(BASE_CLIMATE_FEATURES) | set(CLIMATE_CYCLE_FEATURES) | {"sigma", "y_20", "y_60", "y_120"}
+    assert needed <= set(no_cand.columns)
+    pd.testing.assert_frame_equal(no_cand[list(BASE_CLIMATE_FEATURES)], with_cand[list(BASE_CLIMATE_FEATURES)])
