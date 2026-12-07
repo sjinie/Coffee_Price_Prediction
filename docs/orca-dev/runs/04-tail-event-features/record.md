@@ -2,7 +2,7 @@
 
 - 날짜: 2026-12-05 – 2026-12-07
 - 브랜치: Run-4 (PR #22 병합 커밋 `276baf3`에서 갈라짐)
-- PR: (아직 없음)
+- PR: https://github.com/sjinie/Coffee_Price_Prediction/pull/23
 - 수준: Hard (사용자 지시로 줄인 절차는 `spec.md`의 "사용자 지시로 줄인 것")
 - 이어지는 이전 Run: docs/orca-dev/runs/03-three-class-selective/record.md
 - 목표: 극단치 피처 7개를 정의하고, 탐색 구간에서 기본 묶음 대 기본 + 극단치 묶음을 같은 행에서 비교하고, 사건이 켜진 행에서의 판정을 내고, 리허설을 한 번 연다.
