@@ -2,7 +2,7 @@
 
 - 날짜: 2026-12-07
 - 브랜치: Run-5 (PR #23 병합 커밋 `3c8baea`에서 갈라짐)
-- PR: (아직 없음)
+- PR: https://github.com/sjinie/Coffee_Price_Prediction/pull/24 (병합은 사용자가 한다. PR 리뷰는 별도 세션에서)
 - 수준: Hard (Reviewer의 Effort는 사용자 지정으로 medium)
 - 이어지는 이전 Run: docs/orca-dev/runs/04-tail-event-features/record.md
 - 목표: 커피의 5·20거래일 방향 예측이 기준선을 유의하게 넘는지를, 소프트 원자재 선물 다섯을 함께 학습한 설계로 시험한다.
