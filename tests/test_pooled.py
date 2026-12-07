@@ -220,20 +220,21 @@ def test_per_asset_cot_and_rollover_isolation_and_shared_dollar():
     sources = _make_pooled_sources()
     base = pooled.build_pooled(sources, horizons=(5, 20))
 
-    # 자산마다 자기 교체일 규칙이 쓰인다
-    sb_spec = SETTINGS["softs"]["SB"]
-    sb_prices = sources["soft_sb_prices"].set_index("date")["close"]
-    sb_sessions = trading_sessions(sb_prices.index.min(), sb_prices.index.max())
-    expected_sb_roll = rollover.roll_adjusted(
-        sb_prices.reindex(sb_sessions),
-        months=sb_spec["delivery_months"],
-        month_shift=sb_spec["ltd_month_shift"],
-        from_end=sb_spec["ltd_from_end"],
-    )["roll_day"]
-    sb_rows = base[base["asset"] == "SB"]
-    kc_rows = base[base["asset"] == "KC"]
-    pd.testing.assert_series_equal(sb_rows["roll_day"], expected_sb_roll)
-    assert not (sb_rows["roll_day"].to_numpy() == kc_rows["roll_day"].to_numpy()).all()
+    # 자산마다 자기 교체일 규칙이 쓰인다 (KC를 뺀 네 자산 모두)
+    kc_roll = base.loc[base["asset"] == "KC", "roll_day"].to_numpy()
+    for asset in ("SB", "CC", "CT", "OJ"):
+        spec = SETTINGS["softs"][asset]
+        prices = sources[f"soft_{asset.lower()}_prices"].set_index("date")["close"]
+        sessions = trading_sessions(prices.index.min(), prices.index.max())
+        expected_roll = rollover.roll_adjusted(
+            prices.reindex(sessions),
+            months=spec["delivery_months"],
+            month_shift=spec["ltd_month_shift"],
+            from_end=spec["ltd_from_end"],
+        )["roll_day"]
+        asset_roll = base.loc[base["asset"] == asset, "roll_day"]
+        pd.testing.assert_series_equal(asset_roll, expected_roll)
+        assert not (asset_roll.to_numpy() == kc_roll).all()
 
     # SB의 COT만 바꾸면 SB 행만 달라진다
     sb_cot_changed = _copy_sources(sources)
