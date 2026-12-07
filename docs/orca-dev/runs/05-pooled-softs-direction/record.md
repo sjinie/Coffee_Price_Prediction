@@ -50,6 +50,12 @@
   - 차단 3 (Task 1-5, 원인: Worker 판단): 노트북 표시 셀의 `.round(...)` 세 개가 함수 밖에 있다(완료 기준 9). `nb_check.py`는 이를 잡지 못한다(계획 리뷰 때 알려진 한계).
   - 사소: 구조 문서가 "`dataset.build`는 이 코드를 부르지 않는다"고 적었는데 `adjusted_prices`가 새 `roll_adjusted`를 부른다. Coordinator가 문장을 고쳤다.
 - **처리:** 세 건 모두 Worker 판단이라 해당 Task의 Worker에게 지적 원문을 보낸다. Hard라 테스트를 먼저 쓴다: Worker 1이 차단 2의 테스트(네 자산)와 차단 1을 잡는 테스트를 더하고(`briefs/1-1-worker-fix.md`), 그 뒤 Worker 2가 `coffee/pooled.py`와 노트북을 고친다(`briefs/1-3-1-5-worker-fix.md`). 재실행한 결과 JSON이 바이트 단위로 같지 않으면 Worker는 멈추고 묻는다.
+- **수정 (새 커밋, 이미 들어간 커밋은 고쳐 쓰지 않았다):**
+  - Worker 1 (Task 1-1): `be5037a`(교체일 대조를 SB·CC·CT·OJ 네 자산으로 넓힘), `4bda320`(종가가 없는 날의 양수 거래량 테스트. 구현 전이라 실패하는 채로 커밋). Worker의 보고: 작업 폴더 밖 사본에서 네 자산 각각의 틀린 규칙 변이가 모두 실패. Coordinator가 확인한 것: 바뀐 파일이 `tests/test_pooled.py`와 결정 기록뿐, 전체 실행 1 failed(새 테스트) · 268 passed · 17 skipped. 변이는 Coordinator가 다시 돌리지 않았다.
+  - Worker 2 (Task 1-3): `80bf6e7`. `coffee/pooled.py`의 한 줄(거래량을 종가 결측 행을 빼기 전의 표에서 읽는다).
+  - Worker 2 (Task 1-5): `bc3582f`. 반올림을 정의 셀의 `rounded()`로 옮기고 노트북을 다시 실행했다. 첫 셀은 그대로다. 결과 JSON은 재실행 전후 같다(`git diff bc0af7e..bc3582f -- notebooks/results`가 비어 있음, shasum `b2a6c1e0…`). 따라서 위 "결과"의 수치와 판정은 그대로다.
+- **수정 뒤의 기계적 검사 (Coordinator):** 전체 테스트 269 passed, 17 skipped. `nb_check.py` OK, 오류 출력 0. 함수 밖에 남은 식은 경로 조합 하나와 출력용 dict 읽기뿐이다. 완료 기준 11·12의 diff 비어 있음. 구현 커밋은 테스트 파일을 건드리지 않았다.
+- **재확인:** 끝 커밋 `bc3582f`, 이전 끝 커밋 `bc0af7e`. 지시서 `briefs/1-code-reviewer-2.md`.
 
 ## 남은 일
 
