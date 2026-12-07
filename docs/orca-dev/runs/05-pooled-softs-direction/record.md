@@ -33,6 +33,8 @@
 - **기준 커밋:** `9e8d945` (첫 Worker를 띄우기 직전).
 - **Task 1-2 (Worker 2, claude-opus-5-5 medium): 모델과 판정의 테스트.** 커밋 `5c69000`. `tests/test_models.py`에 `PooledPairModel` 테스트 6개, `tests/test_validation.py`에 `date_block_verdict` 테스트 8개. 지금 코드에서 14개가 기능이 없어 실패한다(`ImportError`/`AttributeError`). Worker가 임시 참조 구현을 꽂아 14개가 통과하는 것을 확인했다(참조 구현은 커밋하지 않았다). 지시와 다르게 한 것 없음. 결정은 `decisions/1-2.md`. 제안: 빈 입력에서 `binary_verdict`가 `Mean of empty slice` 경고를 낸다(Task 1-4의 지시서에 전했다).
 - **Task 1-1 (Worker 1, antigravity gemini-4-neon medium): 자료 경로의 테스트.** 커밋 `17b8fc7`, `56ff6ef`, `43710bb`. `tests/test_candidates.py` 3개, `tests/test_rollover.py` 3개, `tests/test_pooled.py` 7개. 지금 코드에서 13개가 기능이 없어 실패한다. Coordinator가 전체 실행으로 확인했다(13 failed, 255 passed, 17 skipped. 실패는 이 13개뿐). 결정은 `decisions/1-1.md`. 완료 보고의 전송이 승인 대기로 멈췄고 사용자가 Orca 화면에서 허용했다.
+- **Task 1-3 (Worker 2, claude-opus-5-5 medium): 자료 경로의 구현.** 커밋 `e25d712`(설정 `softs`, `fetch_cot`의 `market_code`, `softs_jobs`, `AGENTS.md` 한 항목), `4b908a5`(`roll_adjusted`, `adjusted_prices`가 이를 부름), `cdec6b9`(`coffee/pooled.py`), `79b9272`(결정 기록). Task 1-1의 13개가 통과한다. 테스트 파일은 고치지 않았다. 지시와 다르게 한 것 없음. 실제 수집과 실제 자료의 `build_pooled`는 하지 않았다(Task 1-5의 일). 결정은 `decisions/1-3.md`.
+- **Task 1-4 (Worker 1, antigravity gemini-4-neon medium): 모델과 판정의 구현.** 커밋 `dbedd96`(`PooledPairModel`), `da70afd`(`date_block_verdict`). Task 1-2의 14개가 통과한다. `git diff 3c8baea -- coffee/models.py coffee/validation.py`에 지운 줄이 없다(Coordinator가 확인). 결정은 `decisions/1-4.md`. 완료 보고의 전송은 승인 대기로 멈춰 있었고, Coordinator는 커밋과 전체 테스트(268 passed, 17 skipped)를 직접 확인한 뒤 Task 1-5를 띄웠다.
 
 ## 남은 일
 
