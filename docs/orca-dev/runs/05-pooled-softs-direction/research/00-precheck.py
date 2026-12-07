@@ -62,8 +62,8 @@ def min_auc() -> dict:
 
 def cross_corr(frames: dict, h: int) -> float:
     close = pd.DataFrame({s: f["close"] for s, f in frames.items()}).dropna()
-    log = np.log(close)
-    up = ((log.shift(-h) - log).dropna() > 0)[lambda t: t.index <= RET_END].astype(float)
+    log = np.log(close[close.index <= RET_END])  # 목표일도 RET_END 이하가 되게 가격부터 자른다(계획 리뷰가 찾은 결점)
+    up = ((log.shift(-h) - log).dropna() > 0).astype(float)
     corr = up.corr()
     return float(np.mean([corr.loc[a, b] for a, b in combinations(corr.columns, 2)]))
 
