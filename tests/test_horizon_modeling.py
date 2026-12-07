@@ -35,9 +35,13 @@ from coffee.models import (
     ElasticNetModel,
     ForecastCombinationModel,
     HuberLinearModel,
+    NeuralCRPSVolatilityModel,
+    NeuralQuantileRangeModel,
     OverlapThinnedBaggingModel,
     PLSModel,
     PyTorchDLinearModel,
+    PyTorchITransformerModel,
+    PyTorchTemporalCNNModel,
     RandomForestClassifierModel,
     RandomForestModel,
     RidgeModel,
@@ -407,3 +411,47 @@ def test_compressed_features_are_causal_and_eliminate_high_vif():
 
     rep_orth = collinearity_report(syn, ["a", "c", "d"], corr_threshold=0.7)
     assert rep_orth["vif_gt_5"] == 0 and rep_orth["max_vif"] < 2.0 and rep_orth["high_corr_pairs"] == []
+
+
+def test_lightweight_dl_and_probabilistic_neural_models_are_causal():
+    """경량 딥러닝(TCNN·iTransformer)과 CRPS·분위 신경망의 출력·비교차성·인과성 검증."""
+    pytest.importorskip("torch")
+    df, feats = _synthetic_research_frame(n=260, seed=41)
+    rng = np.random.default_rng(42)
+    df["log_vol_5"] = rng.normal(-3.7, 0.2, len(df))
+    df["log_vol_20"] = rng.normal(-3.8, 0.15, len(df))
+    df["log_vol_60"] = rng.normal(-3.85, 0.1, len(df))
+
+    train = np.arange(0, 180)
+    test = np.arange(200, 235)
+    y = df["y_20"].to_numpy()
+    spoiled = df.copy()
+    spoiled.loc[df.index[test], "y_20"] = 999.0
+
+    for model in (
+        PyTorchTemporalCNNModel(feats, lookback=20, hidden=8, epochs=8, batch_size=32),
+        PyTorchITransformerModel(feats, lookback=20, d_model=8, nhead=2, dim_feedforward=16, epochs=8, batch_size=32),
+    ):
+        fitted = model.fit(df, train, y[train])
+        p1 = fitted.predict(df, test)
+        p2 = fitted.predict(spoiled, test)
+        assert p1.shape == (len(test),) and np.isfinite(p1).all()
+        np.testing.assert_allclose(p1, p2)
+
+    crps_m = NeuralCRPSVolatilityModel(scale_features=feats, har=True, hidden=8, epochs=12, batch_size=32, horizon=20)
+    crps_m.fit(df, train, y[train])
+    cal_rows = np.arange(180, 200)
+    crps_m.calibrate(crps_m.residuals(df, cal_rows, y[cal_rows]))
+    q_crps = crps_m.quantiles(df, test)
+    assert q_crps.shape == (len(test), 3) and np.isfinite(q_crps).all()
+    assert np.all(q_crps[:, 0] < q_crps[:, 1]) and np.all(q_crps[:, 1] < q_crps[:, 2])
+    c_vals = crps_m.crps(df, test, y[test])
+    assert c_vals.shape == (len(test),) and np.isfinite(c_vals).all() and np.all(c_vals >= 0.0)
+    np.testing.assert_allclose(crps_m.quantiles(df, test), crps_m.quantiles(spoiled, test))
+
+    qr_m = NeuralQuantileRangeModel(features=feats, har=True, hidden=8, epochs=12, batch_size=32, horizon=20)
+    qr_m.fit(df, train, y[train])
+    q_qr = qr_m.quantiles(df, test)
+    assert q_qr.shape == (len(test), 3) and np.isfinite(q_qr).all()
+    assert np.all(q_qr[:, 0] < q_qr[:, 1]) and np.all(q_qr[:, 1] < q_qr[:, 2])
+    np.testing.assert_allclose(qr_m.quantiles(df, test), qr_m.quantiles(spoiled, test))

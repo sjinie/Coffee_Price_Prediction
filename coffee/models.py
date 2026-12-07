@@ -976,6 +976,414 @@ class PyTorchDLinearModel:
         return np.asarray(pred, dtype=float) * self.y_scale_
 
 
+def _chronological_split(rows: np.ndarray, y: np.ndarray, gap: int):
+    """시계열 순서대로 학습 행과 최근 20% 내부 검증 행(사이 gap만큼 격리)을 나눈다."""
+    rows = np.asarray(rows, dtype=int)
+    y = np.asarray(y, dtype=float)
+    order = np.argsort(rows)
+    rows_s, y_s = rows[order], y[order]
+    n = len(rows_s)
+    if n < max(40, gap + 24):
+        return rows_s, y_s, None, None
+    val_len = max(8, n // 5)
+    tr_end = n - val_len - min(gap, max(0, n - val_len - 16))
+    return rows_s[:tr_end], y_s[:tr_end], rows_s[n - val_len:], y_s[n - val_len:]
+
+
+def _train_torch_net(net, tr_tensors: tuple, tr_target, va_tensors: tuple | None, va_target,
+                     loss_fn, lr: float, weight_decay: float, epochs: int, batch_size: int,
+                     patience: int, seed: int):
+    """소형 PyTorch 신경망을 CPU에서 AdamW + 시간순 early stopping으로 학습한다."""
+    import torch
+
+    torch.manual_seed(seed)
+    optimizer = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=weight_decay)
+    gen = torch.Generator().manual_seed(seed)
+    best_state = copy.deepcopy(net.state_dict())
+    best_val = float("inf")
+    wait = 0
+
+    for _ in range(epochs):
+        net.train()
+        perm = torch.randperm(len(tr_target), generator=gen)
+        for start in range(0, len(tr_target), batch_size):
+            idx = perm[start:start + batch_size]
+            optimizer.zero_grad()
+            pred = net(*(t[idx] for t in tr_tensors))
+            loss_val = loss_fn(pred, tr_target[idx])
+            loss_val.backward()
+            optimizer.step()
+
+        if va_tensors is not None:
+            net.eval()
+            with torch.no_grad():
+                val_loss = float(loss_fn(net(*va_tensors), va_target))
+            if val_loss < best_val - 1e-6:
+                best_val = val_loss
+                best_state = copy.deepcopy(net.state_dict())
+                wait = 0
+            else:
+                wait += 1
+                if wait >= patience:
+                    break
+        else:
+            best_state = copy.deepcopy(net.state_dict())
+
+    net.load_state_dict(best_state)
+    net.eval()
+    return net
+
+
+class _PyTorchWindowBase:
+    """과거 lookback 거래일 창 입력을 쓰는 경량 PyTorch 시계열 회귀 모델 공통 기반."""
+
+    def __init__(self, features, lookback: int, lr: float, weight_decay: float,
+                 epochs: int, batch_size: int, loss: str, fit_intercept: bool, clip: float, seed: int):
+        self.features = list(features)
+        self.lookback = lookback
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.loss, self.fit_intercept, self.clip, self.seed = loss, fit_intercept, clip, seed
+
+    def _windows(self, data, rows) -> np.ndarray:
+        values = _transform_scaled(data[self.features].to_numpy(float), self.center_, self.spread_, self.clip)
+        return _make_windows(values, np.asarray(rows, dtype=int), self.lookback)
+
+    def fit(self, data, rows, y):
+        import torch
+        import torch.nn as nn
+
+        torch.manual_seed(self.seed)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y, self.lookback)
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_x = torch.tensor(self._windows(data, tr_rows), dtype=torch.float32)
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+        if va_rows is not None:
+            va_x = (torch.tensor(self._windows(data, va_rows), dtype=torch.float32),)
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+        else:
+            va_x, va_target = None, None
+
+        criterion = nn.HuberLoss(delta=1.0) if self.loss == "huber" else nn.MSELoss()
+        self.net_ = _train_torch_net(
+            self._build_net(), (tr_x,), tr_target, va_x, va_target,
+            criterion, self.lr, self.weight_decay, self.epochs, self.batch_size, patience=10, seed=self.seed,
+        )
+        return self
+
+    def predict(self, data, rows):
+        import torch
+
+        x = torch.tensor(self._windows(data, rows), dtype=torch.float32)
+        with torch.no_grad():
+            pred = self.net_(x).numpy()
+        return np.asarray(pred, dtype=float) * self.y_scale_
+
+
+class PyTorchTemporalCNNModel(_PyTorchWindowBase):
+    """인과 1D CNN + 평균·최종 시점 풀링으로 단기·중기 패턴을 요약하는 초경량 시계열 회귀 모델."""
+    name = "PyTorchTemporalCNN"
+
+    def __init__(self, features, lookback: int = 40, hidden: int = 16, kernel_size: int = 5,
+                 dropout: float = 0.3, lr: float = 1e-2, weight_decay: float = 0.1,
+                 epochs: int = 60, batch_size: int = 64, loss: str = "huber",
+                 fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed)
+        self.hidden, self.kernel_size, self.dropout = hidden, kernel_size, dropout
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+
+        n_features, hidden, k, dropout = len(self.features), self.hidden, self.kernel_size, self.dropout
+        fit_intercept = self.fit_intercept
+
+        class _TCNN(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.conv = nn.Conv1d(n_features, hidden, kernel_size=k, padding=k // 2)
+                self.act = nn.GELU()
+                self.drop = nn.Dropout(dropout)
+                self.head = nn.Linear(2 * hidden, 1, bias=fit_intercept)
+
+            def forward(self, x):
+                h = self.drop(self.act(self.conv(x.transpose(1, 2))))
+                feat = torch.cat([h.mean(dim=-1), h[:, :, -1]], dim=1)
+                return self.head(feat).squeeze(-1)
+
+        return _TCNN()
+
+
+class PyTorchITransformerModel(_PyTorchWindowBase):
+    """변수별 시계열 토큰 간 어텐션을 적용하는 초경량 1-layer iTransformer 회귀 모델."""
+    name = "PyTorchITransformer"
+
+    def __init__(self, features, lookback: int = 40, d_model: int = 16, nhead: int = 2,
+                 dim_feedforward: int = 32, dropout: float = 0.3, lr: float = 1e-2,
+                 weight_decay: float = 0.1, epochs: int = 60, batch_size: int = 64,
+                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed)
+        self.d_model, self.nhead, self.dim_feedforward, self.dropout = d_model, nhead, dim_feedforward, dropout
+
+    def _build_net(self):
+        import torch.nn as nn
+
+        lookback, d_model, nhead = self.lookback, self.d_model, self.nhead
+        dim_ff, dropout, fit_intercept = self.dim_feedforward, self.dropout, self.fit_intercept
+
+        class _ITransformer(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.embed = nn.Linear(lookback, d_model)
+                self.norm = nn.LayerNorm(d_model)
+                self.encoder = nn.TransformerEncoderLayer(
+                    d_model=d_model, nhead=nhead, dim_feedforward=dim_ff,
+                    dropout=dropout, activation="gelu", batch_first=True,
+                )
+                self.head = nn.Linear(d_model, 1, bias=fit_intercept)
+
+            def forward(self, x):
+                tokens = self.norm(self.embed(x.transpose(1, 2)))
+                encoded = self.encoder(tokens)
+                return self.head(encoded.mean(dim=1)).squeeze(-1)
+
+        return _ITransformer()
+
+
+class NeuralCRPSVolatilityModel:
+    """선형 HAR 기반 위에 비선형 기상·거시 충격 보정을 얹어 정규 CRPS로 조건부 변동성 σ(x)를 학습한다."""
+    name = "NeuralCRPSVolatility"
+
+    def __init__(self, scale_features=(), har: bool = True, hidden: int = 16, dropout: float = 0.3,
+                 lr: float = 1e-2, weight_decay: float = 0.1, epochs: int = 80, batch_size: int = 64,
+                 horizon: int = 20, clip: float = CLIP, seed: int = 42):
+        self.scale_features = list(scale_features)
+        self.har = bool(har)
+        self.har_features = list(HAR_FEATURES) if self.har else []
+        self.features = list(dict.fromkeys(self.scale_features + self.har_features))
+        self.hidden, self.dropout = hidden, dropout
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.horizon = int(horizon)
+        self.clip, self.seed = clip, seed
+
+    def _split_inputs(self, data, rows):
+        x = _transform_scaled(data[self.features].to_numpy(float)[rows], self.center_, self.spread_, self.clip)
+        col_idx = {name: i for i, name in enumerate(self.features)}
+        x_har = x[:, [col_idx[c] for c in self.har_features]] if self.har_features else np.zeros((len(rows), 0))
+        x_scale = x[:, [col_idx[c] for c in self.scale_features]] if self.scale_features else np.zeros((len(rows), 0))
+        return x_har, x_scale
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+
+        n_har, n_scale, hidden, dropout = len(self.har_features), len(self.scale_features), self.hidden, self.dropout
+
+        class _CRPSNet(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.har_head = nn.Linear(n_har, 1, bias=True) if n_har > 0 else None
+                self.bias_only = nn.Parameter(torch.zeros(1)) if n_har == 0 else None
+                if n_scale > 0:
+                    last = nn.Linear(hidden, 1)
+                    nn.init.normal_(last.weight, mean=0.0, std=0.02)
+                    nn.init.zeros_(last.bias)
+                    self.mlp = nn.Sequential(nn.Linear(n_scale, hidden), nn.GELU(), nn.Dropout(dropout), last)
+                else:
+                    self.mlp = None
+
+            def forward(self, x_har, x_scale):
+                eta = self.har_head(x_har).squeeze(-1) if self.har_head is not None else self.bias_only.expand(len(x_scale))
+                if self.mlp is not None:
+                    eta = eta + 0.5 * torch.tanh(self.mlp(x_scale).squeeze(-1))
+                return torch.exp(torch.clamp(eta, -6.0, 4.0))
+
+        return _CRPSNet()
+
+    def fit(self, data, rows, y):
+        import math
+        import torch
+
+        torch.manual_seed(self.seed)
+        rows = np.asarray(rows, dtype=int)
+        y_arr = np.asarray(y, dtype=float)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y_arr, max(20, self.horizon))
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_har, tr_scale = self._split_inputs(data, tr_rows)
+        tr_tensors = (torch.tensor(tr_har, dtype=torch.float32), torch.tensor(tr_scale, dtype=torch.float32))
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+        if va_rows is not None:
+            va_har, va_scale = self._split_inputs(data, va_rows)
+            va_tensors = (torch.tensor(va_har, dtype=torch.float32), torch.tensor(va_scale, dtype=torch.float32))
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+        else:
+            va_tensors, va_target = None, None
+
+        inv_sqrt_2 = 1.0 / math.sqrt(2.0)
+        inv_sqrt_2pi = 1.0 / math.sqrt(2.0 * math.pi)
+        inv_sqrt_pi = 1.0 / math.sqrt(math.pi)
+
+        def crps_loss(sigma, target):
+            z = target / sigma
+            cdf = 0.5 * (1.0 + torch.erf(z * inv_sqrt_2))
+            pdf = torch.exp(-0.5 * z * z) * inv_sqrt_2pi
+            return (sigma * (z * (2.0 * cdf - 1.0) + 2.0 * pdf - inv_sqrt_pi)).mean()
+
+        self.net_ = _train_torch_net(
+            self._build_net(), tr_tensors, tr_target, va_tensors, va_target,
+            crps_loss, self.lr, self.weight_decay, self.epochs, self.batch_size, patience=12, seed=self.seed,
+        )
+        return self.calibrate(self.residuals(data, rows, y_arr))
+
+    def distribution(self, data, rows) -> tuple[np.ndarray, np.ndarray]:
+        import torch
+
+        x_har, x_scale = self._split_inputs(data, rows)
+        with torch.no_grad():
+            sigma = self.net_(
+                torch.tensor(x_har, dtype=torch.float32),
+                torch.tensor(x_scale, dtype=torch.float32),
+            ).numpy()
+        return np.zeros(len(rows), dtype=float), np.asarray(sigma, dtype=float) * self.y_scale_
+
+    def residuals(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return (np.asarray(y, float) - mu) / sigma
+
+    def calibrate(self, residuals):
+        residuals = np.asarray(residuals, float)
+        self.shape_ = np.sort(residuals - np.median(residuals))
+        m = len(self.shape_)
+        self.half_spread_ = float(np.sum((2 * np.arange(1, m + 1) - m - 1) * self.shape_) / m ** 2)
+        return self
+
+    def quantiles(self, data, rows, levels=LEVELS) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return mu[:, None] + sigma[:, None] * np.quantile(self.shape_, levels)[None, :]
+
+    def spread(self, data, rows) -> np.ndarray:
+        return self.distribution(data, rows)[1] * float(np.std(self.shape_))
+
+    def prob_up(self, data, rows) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return 1 - np.searchsorted(self.shape_, -mu / sigma, side="right") / len(self.shape_)
+
+    def predict(self, data, rows):
+        return self.quantiles(data, rows, [0.5])[:, 0]
+
+    def crps(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        u = (np.asarray(y, float) - mu) / sigma
+        m, cum = len(self.shape_), np.concatenate([[0.0], np.cumsum(self.shape_)])
+        k = np.searchsorted(self.shape_, u, side="right")
+        mean_abs = (k * u - cum[k] + (cum[-1] - cum[k]) - (m - k) * u) / m
+        return sigma * (mean_abs - self.half_spread_)
+
+
+class NeuralQuantileRangeModel:
+    """교차 없는 Pinball 손실로 (10% · 50% · 90%) 가격 수익률 분위를 직접 학습하는 신경망."""
+    name = "NeuralQuantileRange"
+
+    def __init__(self, features=(), har: bool = True, hidden: int = 16, dropout: float = 0.3,
+                 lr: float = 1e-2, weight_decay: float = 0.1, epochs: int = 80, batch_size: int = 64,
+                 horizon: int = 20, levels=LEVELS, clip: float = CLIP, seed: int = 42):
+        self.har = bool(har)
+        self.har_features = list(HAR_FEATURES) if self.har else []
+        self.features = list(dict.fromkeys(list(features) + self.har_features))
+        self.hidden, self.dropout = hidden, dropout
+        self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
+        self.horizon = int(horizon)
+        self.levels = tuple(float(q) for q in levels)
+        if len(self.levels) != 3 or not (0.0 < self.levels[0] < self.levels[1] < self.levels[2] < 1.0):
+            raise ValueError(f"levels는 오름차순 3개 분위수여야 합니다: {self.levels}")
+        self.clip, self.seed = clip, seed
+
+    def _split_inputs(self, data, rows):
+        x = _transform_scaled(data[self.features].to_numpy(float)[rows], self.center_, self.spread_, self.clip)
+        col_idx = {name: i for i, name in enumerate(self.features)}
+        x_har = x[:, [col_idx[c] for c in self.har_features]] if self.har_features else np.zeros((len(rows), 0))
+        return x, x_har
+
+    def _build_net(self):
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+
+        n_all, n_har, hidden, dropout = len(self.features), len(self.har_features), self.hidden, self.dropout
+
+        class _QuantileNet(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.mlp = nn.Sequential(nn.Linear(n_all, hidden), nn.GELU(), nn.Dropout(dropout), nn.Linear(hidden, 3))
+                self.har_spread = nn.Linear(n_har, 2, bias=True) if n_har > 0 else None
+
+            def forward(self, x_all, x_har):
+                raw = self.mlp(x_all)
+                mid = raw[:, 1]
+                lo_arg, hi_arg = raw[:, 0], raw[:, 2]
+                if self.har_spread is not None:
+                    hs = self.har_spread(x_har)
+                    lo_arg = lo_arg + hs[:, 0]
+                    hi_arg = hi_arg + hs[:, 1]
+                low = mid - F.softplus(lo_arg) - 1e-6
+                high = mid + F.softplus(hi_arg) + 1e-6
+                return torch.stack([low, mid, high], dim=1)
+
+        return _QuantileNet()
+
+    def fit(self, data, rows, y):
+        import torch
+
+        torch.manual_seed(self.seed)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y, max(20, self.horizon))
+        self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
+        y_std = float(np.std(tr_y))
+        self.y_scale_ = y_std if y_std > 0 else 1.0
+
+        tr_all, tr_har = self._split_inputs(data, tr_rows)
+        tr_tensors = (torch.tensor(tr_all, dtype=torch.float32), torch.tensor(tr_har, dtype=torch.float32))
+        tr_target = torch.tensor(tr_y / self.y_scale_, dtype=torch.float32)
+        if va_rows is not None:
+            va_all, va_har = self._split_inputs(data, va_rows)
+            va_tensors = (torch.tensor(va_all, dtype=torch.float32), torch.tensor(va_har, dtype=torch.float32))
+            va_target = torch.tensor(va_y / self.y_scale_, dtype=torch.float32)
+        else:
+            va_tensors, va_target = None, None
+
+        taus = torch.tensor(self.levels, dtype=torch.float32)[None, :]
+
+        def pinball_loss(preds, target):
+            err = target[:, None] - preds
+            return torch.maximum(taus * err, (taus - 1.0) * err).mean()
+
+        self.net_ = _train_torch_net(
+            self._build_net(), tr_tensors, tr_target, va_tensors, va_target,
+            pinball_loss, self.lr, self.weight_decay, self.epochs, self.batch_size, patience=12, seed=self.seed,
+        )
+        return self
+
+    def quantiles(self, data, rows, levels=None) -> np.ndarray:
+        import torch
+
+        if levels is not None and tuple(float(q) for q in levels) != self.levels:
+            raise ValueError(f"지원하지 않는 분위 수준 {levels}; 모델 설정: {self.levels}")
+        x_all, x_har = self._split_inputs(data, rows)
+        with torch.no_grad():
+            q = self.net_(
+                torch.tensor(x_all, dtype=torch.float32),
+                torch.tensor(x_har, dtype=torch.float32),
+            ).numpy()
+        return np.asarray(q, dtype=float) * self.y_scale_
+
+    def predict(self, data, rows):
+        return self.quantiles(data, rows)[:, 1]
+
+
 class PLSModel(_ScaledLinearBase):
     """Partial Least Squares(Kelly & Pruitt, 2013) 감독 차원 축소 회귀."""
     name = "PLS"
@@ -1453,6 +1861,10 @@ RESEARCH_MODELS = {
     "HuberLinearModel": HuberLinearModel,
     "CompactDLinearModel": CompactDLinearModel,
     "PyTorchDLinearModel": PyTorchDLinearModel,
+    "PyTorchTemporalCNNModel": PyTorchTemporalCNNModel,
+    "PyTorchITransformerModel": PyTorchITransformerModel,
+    "NeuralCRPSVolatilityModel": NeuralCRPSVolatilityModel,
+    "NeuralQuantileRangeModel": NeuralQuantileRangeModel,
     "PLSModel": PLSModel,
     "TargetScaledModel": TargetScaledModel,
     "OverlapThinnedBaggingModel": OverlapThinnedBaggingModel,
