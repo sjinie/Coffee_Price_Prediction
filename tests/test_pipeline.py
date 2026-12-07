@@ -10,7 +10,8 @@ from coffee import db, jev, pipeline
 from coffee.config import HORIZONS
 from coffee.dataset import build_serving_dataset
 from coffee.evaluate import usable_rows
-from coffee.features import BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES, ECONOMIC_SIGN_PRIORS, add_news
+from coffee.features import (COMPRESSED_CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
+                             ECONOMIC_SIGN_PRIORS, add_news)
 from coffee.models import (
     CatBoostModel,
     ForecastCombinationModel,
@@ -28,13 +29,13 @@ def small_models(sources):
     for h in HORIZONS:
         if h == 60:
             mean_model = TargetScaledModel(
-                CatBoostModel(BASE_CLIMATE_FEATURES, iterations=20, depth=3, l2_leaf_reg=10.0),
+                CatBoostModel(COMPRESSED_SERVING_FEATURES, iterations=20, depth=3, l2_leaf_reg=30.0),
                 horizon=60, winsor_q=0.02, inner_shrink=False, center_target=True,
             )
         else:
             mean_model = ForecastCombinationModel(
-                CLIMATE_CYCLE_FEATURES, horizon=h, method="mean",
-                sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=50.0,
+                COMPRESSED_CLIMATE_CYCLE_FEATURES, horizon=h, method="mean",
+                sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=100.0,
             )
         dist = HorizonDistributionModel(mean_model, horizon=h)
         fit = usable_rows(data, dist.features, h, "2015-01-01", "2015-12-31", fit_end="2015-12-31")

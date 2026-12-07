@@ -274,7 +274,10 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 - **리허설 1회 검증 및 `2026-12-08` 서비스 적용 (`21_rehearsal_validation_20_60_120.ipynb`, `22_freeze_model_20_60_120.ipynb`).**
   - 탐색에서 고른 지평별 대표 6후보(회귀 3 + 분류 3)를 리허설(`2020–2021`)에 1회 적용한 결과(`period_openings.jsonl` 4–9행) 2021년 브라질 가뭄·서리 급등장(`h=120` 상승 `100.0%`) 레짐 전환으로 회귀 `0/3`, 분류 `0/3`이 통계적 유의성 기준을 통과하지 못했다(`h=60 ΔRMSE -0.44%`, `h=120 ΔRMSE -1.12%`, 구매 절감 `+3.35% / +6.33%`이나 `DM p=0.34–0.45`).
-  - 이에 따라 `model_artifacts/2026-12-08/distribution/`은 `HorizonDistributionModel`(`h=20/120 CT_Mean`, `h=60 TS_CatBoost(중심화)` + HAR 폭 × 2012–2021 OOS 잔차)로 동결하되 세 지평 모두 `threshold = None`(신호 항상 `hold`)을 유지했다. 운영 배치(`source_jobs` 13소스)만으로도 동작하도록 `dataset.build_serving_dataset`을 추가했고, 상세 수치와 해석은 [20·60·120일 실험 보고서](horizon_20_60_120_report.md) 및 [개발 기록](development_log.md) 47번에 적었다.
+- **다중공선성 피처 압축 및 경량 DL·파운데이션 비교 (`23_feature_compression_vif.ipynb`, `24_dl_and_foundation_models.ipynb`).**
+  - 기존 서빙 62·기후주기 34피처의 변동성 중복(`vol_*`/`log_vol_*`)과 브라질 3산지 중복을 `br_rain30_anom`, `vol_spread_20_60`, `vol_spread_5_20` 등으로 압축(`COMPRESSED_SERVING_FEATURES` 36개, `COMPRESSED_CLIMATE_CYCLE_FEATURES` 26개; 탐색 `max_VIF 289.20→3.61`, `VIF>5` 0건)했다.
+  - 압축 피처 위에서 경량 PyTorch 모델(`DLinear`/`TCNN`/`iTransformer`), 비선형 CRPS·분위 변동성 신경망, Amazon Chronos 제로샷을 탐색(`2012–2019`)으로 비교했으나, 저신호/소표본 지평(`20·120일`)에서는 **`CT_Mean_Comp26`**(`120d ΔRMSE -3.29%, AUC 0.752, DM p=0.0352`)이, 분기 비선형 상호작용 지평(`60일`)에서는 **`TS_CatBoost_Comp36`**(`ΔRMSE -0.46%, AUC 0.607, DM p=0.0414`)이 가장 우수했고 변동성도 `B1_HAR` 우위였다.
+  - 이에 따라 `22_freeze_model_20_60_120.ipynb`를 압축 피처 조합(`20·120일 CT_Mean_Comp26` + `60일 TS_CatBoost_Comp36`)으로 재실행해 `model_artifacts/2026-12-08/distribution/`을 교체 동결했다(탐색 CRPS vs B1 `-0.48% / -0.68% / -3.59%`, 리허설 재사용 확인 `+0.27% / +1.97% / -0.33%`, `threshold=None` 유지). 상세 원인 분석은 [실험 보고서](horizon_20_60_120_report.md) 6–8장에 적었다.
 
 ### 후보 소스의 시점 규칙
 
@@ -326,10 +329,10 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 콘텐츠 계약: 예측 방법에 따라 달라지는 화면 내용은 세 곳에서만 온다.
 
 1. API와 모델 metadata: 예측, 매수 기준(`null`), `2026-12-08` 분포 모델의 구간별 검증 성적(CRPS, 80% 범위 적중률, AUC), 모델 이름, 피처.
-2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `SERVING_FEATURE_GROUPS`와 노트북 18–22 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고)로 만든다.
-3. `frontend/src/research.js`: 노트북 10–22 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08'`.
+2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `COMPRESSED_SERVING_GROUPS`와 노트북 18–22 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고)로 만든다.
+3. `frontend/src/research.js`: 노트북 10–24 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08'`.
 
-`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `SERVING_FEATURE_GROUPS`, `BASE_CLIMATE_FEATURES`와 일치하는지 검사한다.
+`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지 검사한다.
 
 강수 연간 시계와 최저·최고기온 편차 시계(같은 주 2005년부터 지난해까지 평균과의 차이, `lib.weeklyAnomalyGrid`)는 `/api/weather`가 배포되고 기상이 적재된 뒤에 그려진다. 그 전에는 빈 상태 문구를 보여 준다. 테마는 검정 단색 하나다. 색은 역할 토큰만 쓴다(실제 = 흰 잉크, 모델 출력·상승 = 네온 앰버, 하락 = 네온 시안, 강수 = 네온 라임). 로컬 DB가 없을 때는 `API_TARGET=<운영 주소> npx vite`로 운영 API를 읽기 전용으로 붙여 확인한다.
 

@@ -13,7 +13,7 @@ import pandas as pd
 
 from coffee.config import DEV_YEARS, FORWARD_START, HOLDOUT_YEARS, HORIZONS, ROOT, SETTINGS, TRAIN_START
 from coffee.dataset import build_serving_dataset
-from coffee.features import SERVING_FEATURE_GROUPS, add_news, clean_sources
+from coffee.features import COMPRESSED_SERVING_GROUPS, add_news, clean_sources
 from coffee.news import daily_news, load_jev_archive
 from coffee.sources import load_sources
 
@@ -128,7 +128,7 @@ def build() -> dict:
             "holdout": [HOLDOUT_YEARS[0], HOLDOUT_YEARS[-1]],
             "forward_start": FORWARD_START.strftime("%Y-%m-%d"),
         },
-        "feature_groups": SERVING_FEATURE_GROUPS,
+        "feature_groups": COMPRESSED_SERVING_GROUPS,
         "news_lag": news_lag(data["close"], news["news_score"]),
         "sparks": {
             "price": _values(weekly(observed("prices", "close")).iloc[::4], 1),

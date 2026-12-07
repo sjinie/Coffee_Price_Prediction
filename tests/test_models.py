@@ -3,8 +3,9 @@ import pandas as pd
 import pytest
 
 from coffee.evaluate import usable_rows
-from coffee.features import (ALL_FEATURES, BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES, ECONOMIC_SIGN_PRIORS,
-                             FEATURE_GROUPS, build_dataset)
+from coffee.features import (ALL_FEATURES, BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES,
+                             COMPRESSED_CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
+                             ECONOMIC_SIGN_PRIORS, FEATURE_GROUPS, build_dataset)
 from coffee.models import (HAR_FEATURES, BundlePairModel, CatBoostModel, DistributionModel, DLinearModel,
                            ForecastCombinationModel, HorizonDistributionModel, LightGBMClassifier, LightGBMModel,
                            LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability, ShrunkReturn,
@@ -98,16 +99,16 @@ def test_horizon_distribution_model_round_trip_and_nan_resilience(sources, tmp_p
 
     ops = {k: v for k, v in sources.items() if not k.startswith("candidate_")}
     data = build_serving_dataset(ops)
-    train = usable_rows(data, BASE_CLIMATE_FEATURES, 60, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
-    test = usable_rows(data, BASE_CLIMATE_FEATURES, 60, "2016-01-01", "2016-06-30")
+    train = usable_rows(data, COMPRESSED_SERVING_FEATURES, 60, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
+    test = usable_rows(data, COMPRESSED_SERVING_FEATURES, 60, "2016-01-01", "2016-06-30")
 
     m20 = HorizonDistributionModel(
-        ForecastCombinationModel(CLIMATE_CYCLE_FEATURES, horizon=20, method="mean",
-                                 sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=50.0),
+        ForecastCombinationModel(COMPRESSED_CLIMATE_CYCLE_FEATURES, horizon=20, method="mean",
+                                 sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=100.0),
         horizon=20,
     ).fit(data, train, data["y_20"].to_numpy()[train])
     m60 = HorizonDistributionModel(
-        TargetScaledModel(CatBoostModel(BASE_CLIMATE_FEATURES, iterations=20, depth=3, l2_leaf_reg=10.0),
+        TargetScaledModel(CatBoostModel(COMPRESSED_SERVING_FEATURES, iterations=20, depth=3, l2_leaf_reg=30.0),
                           horizon=60, winsor_q=0.02, inner_shrink=False, center_target=True),
         horizon=60,
     ).fit(data, train, data["y_60"].to_numpy()[train])

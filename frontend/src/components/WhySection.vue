@@ -139,7 +139,7 @@ const evaluationNotes = {
       <WhyChapter side="피처 선택" :finding="FINDINGS.features" :notes="NOTES.features">
         <figure>
           <FeatureUnits :groups="RESEARCH.feature_groups" :metadata="metadata" />
-          <figcaption class="cap">칸 하나가 서빙 피처 62개(`BASE_CLIMATE_FEATURES`) 중 하나다(실제 사용 피처는 모델 metadata에서 읽는다).</figcaption>
+          <figcaption class="cap">칸 하나가 다중공선성을 해소한 압축 서빙 피처 36개(`COMPRESSED_SERVING_FEATURES`) 중 하나다(실제 사용 피처는 모델 metadata에서 읽는다).</figcaption>
         </figure>
         <DotPlot :rows="ladderRows" :domain="[-4, 10]" :format="pct(1)" :tick-format="pct(0)" :label-width="148"
           label="단계별로 피처와 통계 방법론을 더했을 때 Naive 대비 RMSE 변화"
