@@ -4,7 +4,7 @@ import pytest
 
 from coffee.evaluate import usable_rows
 from coffee.features import ALL_FEATURES, FEATURE_GROUPS, build_dataset
-from coffee.models import (HAR_FEATURES, DistributionModel, DLinearModel, LightGBMClassifier, LightGBMModel,
+from coffee.models import (HAR_FEATURES, BundlePairModel, DistributionModel, DLinearModel, LightGBMClassifier, LightGBMModel,
                            LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability, ShrunkReturn,
                            ThreeClassModel, TrendOnlyModel, _moving_average, buy_signal, load_bundle, price_range,
                            return_model, save_bundle)
@@ -205,3 +205,32 @@ def test_both_models_run_through_walk_forward():
     assert len(three) == 300
     trend = walk_forward(data, folds, TrendOnlyModel, config, "z_4")
     assert "pred" in trend.columns and len(trend) == 300
+
+
+BASES = [("LogisticModel", None), ("LightGBMClassifier", {"n_estimators": 20})]
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_bundle_pair_model_matches_the_classifier_trained_on_each_bundle(base, params):
+    data = make_z_data()
+    train, test = np.arange(400), np.arange(400, 600)
+    z = data["z_4"].to_numpy()
+    classifier = {"LogisticModel": LogisticModel, "LightGBMClassifier": LightGBMClassifier}[base]
+    # z_4는 x1을 따르므로 x1을 extra에 두어야 두 묶음의 예측이 확실히 갈린다
+    out = BundlePairModel(["x2"], ["x1"], base, params).fit(data, train, z[train]).predict(data, test)
+    alone = classifier(["x2"], **(params or {})).fit(data, train, z[train]).predict(data, test)
+    both = classifier(["x2", "x1"], **(params or {})).fit(data, train, z[train]).predict(data, test)
+    assert isinstance(out, pd.DataFrame) and list(out.columns) == ["p_base", "p_tail"] and len(out) == len(test)
+    np.testing.assert_allclose(out["p_base"], alone)
+    np.testing.assert_allclose(out["p_tail"], both)
+    assert not np.allclose(alone, both)  # 두 묶음이 실제로 다른 예측을 내야 위 비교가 무언가를 확인한다
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_bundle_pair_model_runs_through_walk_forward(base, params):
+    data = make_z_data()
+    folds = [(2011, np.arange(300), np.arange(300, 450)), (2012, np.arange(450), np.arange(450, 600))]
+    config = {"features": ["x1"], "extra": ["x2"], "base": base, "params": params}
+    table = walk_forward(data, folds, BundlePairModel, config, "z_4")
+    assert {"p_base", "p_tail", "y", "year", "train_up_rate"} <= set(table.columns) and len(table) == 300
+    assert table[["p_base", "p_tail"]].notna().all().all()

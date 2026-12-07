@@ -297,6 +297,23 @@ class TrendOnlyModel:
         return self.model_.predict(data, rows)
 
 
+class BundlePairModel:
+    """같은 분류기를 features로 한 번, features + extra로 한 번 학습한다."""
+
+    def __init__(self, features, extra, base: str, params: dict | None = None):
+        self.features, self.extra = list(features), list(extra)
+        self.base, self.params = BASE_CLASSIFIERS[base], params or {}
+
+    def fit(self, data, rows, y):
+        # y는 z_h이고 기존 분류기가 y > 0을 배운다
+        self.base_ = self.base(self.features, **self.params).fit(data, rows, y)
+        self.tail_ = self.base(self.features + self.extra, **self.params).fit(data, rows, y)
+        return self
+
+    def predict(self, data, rows) -> pd.DataFrame:
+        return pd.DataFrame({"p_base": self.base_.predict(data, rows), "p_tail": self.tail_.predict(data, rows)})
+
+
 class ShrunkProbability:
     """분류기의 상승 확률을 학습 구간 상승 비율 쪽으로 당긴다.
 

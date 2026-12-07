@@ -1,0 +1,36 @@
+# Run 전체의 확인 (Coordinator, bbbc6b6, 2026-12-07)
+
+## 새 이름을 쓰는 곳 (운영 경로가 부르지 않는다)
+coffee/features.py:468:TAIL_FEATURES = ["big_move_n20", "drawdown_250", "cot_net_pct_3y", "br_cold_excess_21", "br_cold_since",
+coffee/features.py:502:def tail_features(frame: pd.DataFrame) -> pd.DataFrame:
+coffee/features.py:503:    """극단치 피처 7개(TAIL_FEATURES의 순서와 이름). frame은 거래일이 한 행인 표이고
+coffee/models.py:300:class BundlePairModel:
+coffee/validation.py:443:def count_events(positions, gap: int) -> int:
+
+## coffee/에서 지운 줄 (main 대비)
+55	0	coffee/features.py
+17	0	coffee/models.py
+12	0	coffee/validation.py
+
+## 완료 기준 10의 diff (빈 출력이어야 한다)
+(끝)
+
+## 개봉 기록
+1	0	notebooks/period_openings.jsonl
+rehearsal 02-horizon-direction-ic 2026-12-04T17:17:35+00:00 None
+rehearsal 03-three-class-selective 2026-12-05T09:49:09+00:00 None
+rehearsal 04-tail-event-features 2026-12-07T01:24:14+00:00 None
+
+## 커밋 순서 (등록 셀만 담은 커밋이 탐색 결과보다 앞)
+99d0d16 docs(notebooks): 노트북 16의 가설·후보·판정 규칙을 계산 전에 등록한다
+6dad981 feat(notebooks): 노트북 16의 채점·탐색·저장 함수와 합성 확인을 더한다
+c405d4a feat(notebooks): 노트북 16의 탐색 구간 판정을 실행하고 결과를 저장한다
+e06ab96 fix(notebooks): 노트북 16의 그림 함수를 합성 확인에서 부르고 사건 행 비교를 확인한다
+45231e6 feat(notebooks): 노트북 16에 리허설 함수와 개봉 전 합성 확인을 더한다
+b698dbd feat(notebooks): 리허설 구간을 Run 4의 이름으로 한 번 열고 결과를 저장한다
+6e79d34 fix(notebooks): 합성 확인이 기존 리허설 줄에서 개봉 함수를 부르지 않는지 검사한다
+
+## 기존 피처 값이 그대로인가: build의 결과에 tail_features를 붙여도 기존 열이 같다
+dataset.build가 tail_features를 부르는가: False
+pipeline이 tail_features/BundlePairModel을 쓰는가: False
+TAIL_FEATURES와 CANDIDATE_FEATURES의 겹침: []

@@ -945,3 +945,18 @@ def test_call_verdict_gaps_are_5_percent_quantiles_of_resampled_gaps():
     # 5% 분위는 95% 분위와 실제로 다르다(분위 수준을 바꾸면 위 비교가 실패한다)
     assert np.percentile(precision_gaps, 5) < np.percentile(precision_gaps, 95) - 0.01
     assert np.percentile(wrong_gaps, 5) < np.percentile(wrong_gaps, 95) - 0.01
+
+
+def test_count_events_is_zero_for_empty_input():
+    assert validation.count_events([], gap=5) == 0
+
+
+def test_count_events_splits_only_when_off_days_reach_gap():
+    # 10과 14 사이의 꺼진 날은 3개(gap − 1)라 한 사건이고, 14와 19 사이는 4개(gap)라 다른 사건이다
+    assert validation.count_events([10, 14], gap=4) == 1
+    assert validation.count_events([14, 19], gap=4) == 2
+    assert validation.count_events([10, 11, 12, 14, 19, 30], gap=4) == 3
+
+
+def test_count_events_sorts_shuffled_positions():
+    assert validation.count_events([19, 10, 14], gap=4) == 2
