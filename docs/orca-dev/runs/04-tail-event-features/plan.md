@@ -336,6 +336,38 @@ Task 1-1과 1-2는 나란히 돈다(파일이 겹치지 않는다). 1-3은 둘�
 - **분야:** 없음
 - **크기:** S
 
+### 루프 3 (PR 리뷰의 지적 수정)
+
+PR #23의 리뷰(`reviews/3-pr.md`, 별도 세션)가 병합을 보류했다. 지적 둘은 실제 결과가 지나지 않는 경로의 것이다. 리허설은 다시 열지 않는다.
+
+#### Task 3-1: 기존 개봉 줄의 후보 확인과 희소 사건의 구간
+
+- **담당:** Worker (claude-opus-5-5)
+- **설명:** ① `open_rehearsal`이 기록의 기존 줄을 돌려주기 전에 그 줄의 후보·모델·설정이 지금 고른 쌍과 같은지 확인하고, 다르면 저장 전에 멈춘다. ② 사건이 켜진 평가 행의 수가 블록 길이(예측 주기 `h`) 이하이면 사건 행 묶음 비교의 구간을 내지 않고 평균만 적으며 X2의 근거에서 뺀다.
+- **맡은 완료 기준:**
+  - 5. (이 Task는 사건 행의 구간에 예외 하나를 더한다: 사건 수가 10 이상이어도 켜진 평가 행의 수가 블록 길이 `h` 이하이면 구간 없이 평균 차만 적는다.) 노트북 16의 결과에 후보 12개의 판정 A(`binary_verdict`), 기본 + 극단치 후보 6개 × 사건 5개의 판정 E 30칸(사건 수, 켜진 평가 행 수, 판정 불가 여부, `call_verdict`의 값), 묶음 비교 6쌍의 Brier 차와 95% 구간(모든 평가 행), 사건 수가 10 이상인 (쌍, 사건)마다 사건이 켜진 평가 행만의 Brier 평균 차와 95% 구간, 사건 수가 1–9인 (쌍, 사건)마다 사건이 켜진 행만의 Brier 평균 차(구간 없음)가 표로 있다. 시험한 후보의 수(12), 판정 A의 수(12), 판정 E의 수(30)와 그 가운데 사건 수가 10 이상인 수, 판정별 통과 수, 가설 X0·X1·X2·X3의 판정, 리허설에 올릴 후보가 계산 결과에서 출력되고 `notebooks/results/tail_event_features.json`에 있다. (확인: 노트북 실행 결과, JSON)
+  - 9. (이 Task는 다시 실행했을 때의 경로를 고친다. 개봉은 하지 않는다.) 리허설 구간을 이 Run의 이름으로 한 번 열었다. `notebooks/period_openings.jsonl`에 `run`이 `04-tail-event-features`이고 `period`가 `rehearsal`인 줄이 정확히 하나 있고, `sealed`인 줄은 없고, Run 2와 Run 3의 줄은 `main`의 것과 바이트 단위로 같다. 노트북 16을 다시 실행해도 줄이 늘지 않고 결과 JSON이 같다. (확인: 기록 파일, `git diff main -- notebooks/period_openings.jsonl`이 줄 하나의 추가만 보인다, 재실행 전후 해시)
+- **수락 기준:**
+  - [ ] 기록에 이 Run의 리허설 줄이 있는데 그 줄의 `candidate`, `model`, `config` 가운데 하나라도 지금의 쌍과 다르면 `open_rehearsal`이 `AssertionError`로 멈춘다(개봉 함수를 부르지 않고, 기록 파일의 바이트가 그대로이고, 저장 함수에 닿지 않는다). 같으면 지금처럼 그 줄을 돌려준다.
+  - [ ] `synthetic_run`이 위의 불일치 경로를 임시 기록으로 확인한다(후보 이름만 다른 쌍, 설정만 다른 쌍). 이 확인을 지우거나 비교를 `True`로 바꾼 변이에서 `synthetic_run`이 실패한다.
+  - [ ] `score`가 사건 수 10 이상이고 켜진 평가 행의 수가 `h` 이하인 사건에 `{"diff": 평균, "low": None, "high": None}`을 낸다. `hypotheses`의 X2는 구간이 있는 (사건, 주기)만 근거로 센다(분모와 분자 모두). 구간이 있는 (사건, 주기)가 하나도 없으면 X2는 "판정 불가"다. X3과 판정 E는 바꾸지 않는다(`call_verdict`가 이미 예측 수 30 미만·`2h` 미만을 판정 불가로 둔다).
+  - [ ] `synthetic_run`이 리뷰의 재현 입력(주기 60, 서로 61거래일 떨어진 사건 10개가 하루씩 켜진 표, 손실 차가 섞인 두 확률)으로 구간이 `None`이고 X2가 그 칸을 세지 않음을 확인한다. `h` 이하 조건을 지운 변이에서 `synthetic_run`이 실패한다.
+  - [ ] 노트북에 등록 뒤에 더한 예외를 적은 markdown 셀이 있다(첫 셀이 아니다). 첫 셀은 글자 그대로다.
+  - [ ] 실제 결과가 그대로다: 재실행 뒤 `notebooks/results/tail_event_features.json`과 `notebooks/period_openings.jsonl`의 `shasum`이 실행 전과 같다.
+- **검증 명령:** (`PY`는 `"$HOME/.virtualenvs/coffee-price-prediction/bin/python"`)
+  - `PY docs/orca-dev/runs/04-tail-event-features/evidence/nb_check.py notebooks/16_tail_event_features.ipynb` → `OK`
+  - 변이 실험: 작업 폴더 밖의 사본(합성 확인 셀까지만 남긴 것)에서 위 세 변이와 앞 루프의 네 변이(`if True`, `is not None`, `except` 지우기, `check_rehearsal_train`의 `assert` 지우기)가 모두 `synthetic_run`을 실패시킨다
+  - `grep -c 04-tail-event-features notebooks/period_openings.jsonl` → `1`을 확인한 뒤 `PY -m jupyter nbconvert --to notebook --execute --inplace notebooks/16_tail_event_features.ipynb`
+  - `shasum notebooks/period_openings.jsonl notebooks/results/tail_event_features.json` → `b2fa9299a38fe13fe9515ecaf144571601c51287`, `34a2730e16f8d53da058b3c0f189bdaafa9ac8f4`
+  - `PY -m pytest` → 241 passed, 17 skipped
+- **수정 가능한 파일:**
+  - `notebooks/16_tail_event_features.ipynb`
+  - `docs/images/16_tail_event_features.png` (재실행으로 바이트가 바뀐 경우만)
+  - `docs/orca-dev/runs/04-tail-event-features/decisions/3-1.md`
+- **선행 Task:** 2-1
+- **분야:** 없음
+- **크기:** S
+
 ### 루프마다 하는 기계적 검사 (완료 기준 10)
 
 루프 1과 루프 2의 끝에서 Coordinator가 실행한다.
@@ -360,3 +392,4 @@ Task 1-1과 1-2는 나란히 돈다(파일이 겹치지 않는다). 1-3은 둘�
 - **Task 1-3은 계획 리뷰의 PASS 없이 시작했다 (Coordinator의 잘못).** 명세는 PASS 뒤에 시작한다고 했는데, 재확인이 FAIL인 상태에서 지적을 반영하고 바로 띄웠다. 코드 리뷰(`reviews/1-code.md` 차단 2)가 짚었고 사용자가 2026-12-07에 "사실대로 기록하고 진행"을 골랐다(명세의 "사용자 지시로 줄인 것"에 적었다). Task 2-1도 이 승인으로 띄운다.
 - **코드 리뷰의 차단 1(Worker 판단)을 Task 1-3의 Worker가 고쳤다 (`e06ab96`).** 그림을 그리는 `draw`를 함수로 옮겨 `synthetic_run`이 리뷰의 재현값으로 부르고, 두 확률이 다른 합성 표로 "사건이 켜진 행만"을 확인하고, 판정 E 표의 열 이름을 화면에서 한국어로 바꿨다. 결과 JSON의 해시는 전후가 같다.
 - **Task 1-1, 1-2는 이 수정 전에 끝났다.** 수정 ⑧은 구현(`5eb6fb2`)이 이미 그렇게 돼 있다(`sigma_{t−1}`이 결측이면 결측, 창은 `min_periods` = 창 길이). `tail_counts.py`는 225, 139, 433을 출력했고 E5는 173일, E6은 425일이다(미리 센 근삿값은 173, 420).
+- **PR #23의 리뷰(`reviews/3-pr.md`)가 병합을 보류했고 루프 3으로 고친다 (2026-12-07).** ① 기존 개봉 줄을 다시 쓸 때 그 줄의 후보·모델·설정을 지금의 쌍과 비교한다. 지금까지는 Run 이름과 구간만 봐서, 탐색이 다른 쌍을 고르면 옛 쌍의 결과가 새 쌍의 이름으로 저장될 수 있었다. ② **등록 뒤에 더한 예외:** 사건 수가 10 이상이어도 켜진 평가 행의 수가 블록 길이(`h`) 이하이면 사건 행의 구간을 내지 않고 X2의 근거에서 뺀다. 원형 블록 bootstrap은 행 수가 블록 길이 이하이면 매번 같은 행을 순서만 바꿔 뽑아 구간이 한 점이 된다. 등록 글("계산 전 등록")과 노트북의 첫 셀은 고치지 않고 예외를 여기와 노트북의 별도 셀, 개발 기록에 적는다. 결과를 본 뒤에 더한 규칙이지만 실제 결과에는 해당하는 칸이 없다(사건 수 10 이상인 칸은 모두 켜진 행이 블록 길이보다 많다. 리뷰가 확인했고 Task 3-1이 결과 JSON의 해시로 다시 확인한다). 기준은 리뷰가 적은 "블록 길이 이하" 그대로이고 다른 값을 시험하지 않는다.

@@ -1,0 +1,26 @@
+- **수준:** Hard (이 Task의 "테스트"는 노트북의 합성 확인 `synthetic_run`이다)
+- **커밋:** 가능
+- **Run:** 04-tail-event-features
+- **Task:** 3-1 기존 개봉 줄의 후보 확인과 희소 사건의 구간 (커밋 메시지에는 `Task: 3-1`)
+- **커밋 메시지 형식:** 제목은 `fix(notebooks): …`. `Run:`과 `Task:` 줄은 `Co-Authored-By` 줄과 **같은 마지막 단락**에 둔다(사이에 빈 줄 없음). 커밋 뒤 `git log -1 --format='%(trailers:key=Task,valueonly)'`가 `3-1`인지 본다.
+- **Task 종류:** PR 리뷰의 지적 둘을 고치는 Task. **리허설은 이미 열려 있다. 다시 열지 않는다.**
+- **리뷰 보고서:** docs/orca-dev/runs/04-tail-event-features/reviews/3-pr.md (먼저 읽는다. 재현 입력이 적혀 있다)
+- **목표:** 리뷰의 지적 1과 2가 노트북 16에서 고쳐지고, 합성 확인이 두 경로를 잡고, 실제 결과(결과 JSON, 개봉 기록)는 바이트 단위로 그대로다.
+- **맡은 완료 기준 / 수락 기준 / 검증 명령 / 수정 가능한 파일:** 아래 "계획의 Task 원문"에 글자 그대로 있다.
+- **고치는 방향(가장 작은 수정):**
+  - 지적 1: 비교는 `open_rehearsal` 안, 기존 줄을 찾은 자리에 둔다. `try` 밖이어야 한다(`except Exception`이 `AssertionError`를 잡는다). 기록의 `config`는 JSON을 거친 값이므로 지금 쌍의 `config`도 `json.loads(json.dumps(…))`로 같은 모양으로 만들어 비교한다. `model`은 `BundlePairModel.__name__`과 비교한다. 오류 줄(`error`가 있는 줄)도 같은 비교를 지난다.
+  - 지적 2: `score`의 `if n_events >= MIN_EVENTS:`에 "켜진 평가 행의 수가 `h`보다 크다"를 더하고, 그렇지 않으면 지금의 1–9번 분기(평균만)로 간다. `hypotheses`의 X2는 `사건 행 high`가 값이 있는 (사건, 주기)만 센다. 결과 JSON의 키 이름은 바꾸지 않는다(실제 결과의 JSON이 바이트 단위로 같아야 한다). 키 `"사건 수 10 이상인 (사건, 주기)"`의 X2 쪽 값이 이제 "그 가운데 구간이 있는 것"의 수라는 점은 함수의 docstring과 예외 셀에 적는다.
+  - 예외를 적는 markdown 셀: 1절(함수) 근처나 4절(가설) 앞에 둔다. 적을 것: 무엇이 예외인지, 왜인지(원형 블록 bootstrap은 행 수가 블록 길이 이하이면 같은 행의 순서만 바꾼다), 등록 뒤(결과를 본 뒤)에 PR 리뷰의 지적으로 더했다는 것, 실제 결과에는 해당 칸이 없다는 것. "해당 칸이 없다"는 손으로 적지 말고 계산 결과에서 출력한다(예: 사건 수 10 이상인 칸의 켜진 평가 행 수 최솟값과 그 칸의 주기를 4절의 코드 셀에서 출력). 출력이 결과 JSON을 바꾸면 안 된다.
+- **지켜야 할 것:**
+  - **첫 셀(등록 글)을 고치지 않는다.** 사건의 기준값, 사건 수 기준(10), 판정 A, 판정 E, X0·X1·X3, `conclude`를 고치지 않는다. 블록 길이 조건은 "이하"(`<= h`) 그대로이고 다른 값(`2h` 등)을 넣거나 시험하지 않는다.
+  - `notebooks/period_openings.jsonl`을 지우거나 옮기거나 고치지 않는다. `open_period`를 기본 기록 경로로 부르지 않는다. 노트북 13·14·15를 실행하지 않는다. 변이한 사본으로 리허설 절의 실제 셀을 실행하지 않는다(사본은 합성 확인 셀까지만 남긴다).
+  - `coffee/` 아래의 파일과 `docs/development_log.md`, `docs/architecture.md`, `plan.md`, `spec.md`는 고치지 않는다(문서는 조율 담당이 고친다). `git add`는 자기 파일만 경로를 적어서 한다.
+  - 셀의 최상위에 `assert`, `if`, `for`, `while`, `try`를 두지 않는다. 새 `assert`가 있는 함수는 `synthetic_run`에서 닿아야 한다. 새 의존성, 억제 주석을 넣지 않는다. 주석·표의 글은 한국어로 쓴다.
+- **알아둘 것:**
+  - 지금의 노트북(커밋 `6e79d34`): 셀 4에 `score`, `hypotheses`, 셀 6에 `rehearsal_pair`, `open_rehearsal(pair, frame, log_path, score=score, opener=open_period)`, `rehearsal_result`, `save_rehearsal`, 셀 8에 합성 확인(`event_table`, `fold_free_data`, `synthetic_run`). `synthetic_run`의 (e)(f)는 임시 기록에 실제 `open_period`를 부르고, 기존 줄이 있을 때 대역이 불린 횟수 0을 확인한다.
+  - `call_verdict`는 예측 수가 30 미만이거나 `2·block` 미만이면 bootstrap을 돌리지 않고 판정 불가를 낸다. 그래서 판정 E와 X3에는 같은 문제가 없다. 고치지 않는다.
+  - `block_bootstrap_mean_diff`(`coffee/evaluate.py`)는 고치지 않는다. 다른 노트북이 쓴다.
+  - 실제 기록의 Run 4 줄: `candidate`는 `"LogisticModel · 기본+극단치 묶음(쌍) · 20거래일"`, `model`은 `"BundlePairModel"`. 실제 실행에서 비교가 통과해야 한다(재실행이 그 확인이다).
+  - 완료 보고에 검증 명령마다 출력을 적고, 일곱 변이 각각이 어떤 예외로 실패했는지 적는다.
+- **분야 문서:** 없음
+- **결정 기록:** docs/orca-dev/runs/04-tail-event-features/decisions/3-1.md
