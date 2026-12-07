@@ -40,6 +40,17 @@
 - **루프 2는 없다**(P1 기각). 리허설 코드는 쓰지 않았다.
 - **Task 1-6 (Documenter, claude-sonnet-5-5 medium): 개발 기록 44–45번, 구조 문서의 Run 5 절.** Coordinator가 커밋 전에 대조했다. 수치: 후보 8개·쌍 4개·보조 판정 4개의 표, 기준선 값, 평가 행 수, 표의 행 수(18,880 = 5 × 3,776, 노트북 출력)를 결과 JSON·사전 계산과 맞춰 봤고 모두 같았다. 규칙 문장: 표준화, 거래량 변화율, 교체일, `cot_skip`, `PooledPairModel`, `date_block_verdict`, `check_folds`, `save_explore`의 날짜 검사를 코드와 맞춰 봤고 다른 곳을 찾지 못했다. 고친 것 하나: "17개로 잘못 센 것을 누가 찾았는지"(위 시행착오).
 
+### 검증 1
+
+- **기계적 검사 (Coordinator):** 전체 테스트 268 passed, 17 skipped. `nb_check.py` OK. 완료 기준 11·12의 두 diff 모두 비어 있음. 커밋마다 파일이 그 Task의 범위 안. 노트북 첫 셀은 `plan.md`의 등록 문구와 글자까지 같고(4,277자), 등록 커밋 `f64dee9`의 노트북에는 그 셀 하나만 있다. 더해진 줄에 억제 주석·skip 표시 없음. `ruff`는 가상환경에 없어 돌리지 못했다(확인 못 함).
+- **커밋 범위:** `9e8d945..bc0af7e`. 리뷰 직전 HEAD는 지시서 커밋 `7d80a19`.
+- **코드 리뷰:** `reviews/1-code.md` (Codex gpt-6.2-sol medium, **FAIL**, 차단 3건, 사소 1건). 리뷰 뒤 HEAD와 작업 폴더는 그대로였다.
+  - 차단 1 (Task 1-3, 원인: Worker 판단): 종가가 없는 날의 양수 거래량이 `volume_chg`의 평균에서 빠진다. 지금의 탐색 캐시에는 해당 행이 0개라 결과 수치에는 영향이 없다(리뷰어의 확인).
+  - 차단 2 (Task 1-1, 원인: Worker 판단): 교체일 규칙 대조가 SB만 본다. OJ의 규칙을 15→9로 바꿔도 자료 경로 테스트 77개가 통과한다.
+  - 차단 3 (Task 1-5, 원인: Worker 판단): 노트북 표시 셀의 `.round(...)` 세 개가 함수 밖에 있다(완료 기준 9). `nb_check.py`는 이를 잡지 못한다(계획 리뷰 때 알려진 한계).
+  - 사소: 구조 문서가 "`dataset.build`는 이 코드를 부르지 않는다"고 적었는데 `adjusted_prices`가 새 `roll_adjusted`를 부른다. Coordinator가 문장을 고쳤다.
+- **처리:** 세 건 모두 Worker 판단이라 해당 Task의 Worker에게 지적 원문을 보낸다. Hard라 테스트를 먼저 쓴다: Worker 1이 차단 2의 테스트(네 자산)와 차단 1을 잡는 테스트를 더하고(`briefs/1-1-worker-fix.md`), 그 뒤 Worker 2가 `coffee/pooled.py`와 노트북을 고친다(`briefs/1-3-1-5-worker-fix.md`). 재실행한 결과 JSON이 바이트 단위로 같지 않으면 Worker는 멈추고 묻는다.
+
 ## 남은 일
 
 (Run이 끝날 때 채운다)
