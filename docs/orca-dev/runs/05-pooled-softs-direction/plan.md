@@ -30,7 +30,7 @@ softs:
   SB: {symbol: "SB=F", cot_market_code: "080732", delivery_months: [3, 5, 7, 10], ltd_month_shift: -1, ltd_from_end: 1, cot_skip: ["2017-03-28"]}
   CC: {symbol: "CC=F", cot_market_code: "073732", delivery_months: [3, 5, 7, 9, 12], ltd_month_shift: 0, ltd_from_end: 12, cot_skip: ["2010-04-20"]}
   CT: {symbol: "CT=F", cot_market_code: "033661", delivery_months: [3, 5, 7, 10, 12], ltd_month_shift: 0, ltd_from_end: 17, cot_skip: []}
-  OJ: {symbol: "OJ=F", cot_market_code: "040701", delivery_months: [1, 3, 5, 7, 9, 11], ltd_month_shift: 0, ltd_from_end: 15, cot_skip: ["2013-04-09"]}
+  OJ: {symbol: "OJ=F", cot_market_code: "040701", delivery_months: [1, 3, 5, 7, 9, 11], ltd_month_shift: 0, ltd_from_end: 15, cot_skip: ["2013-03-19", "2013-03-26", "2013-04-02", "2013-04-09"]}
 ```
 
 시장 코드는 2026-12-07에 CFTC API로 확인했다(다섯 모두 2005-01-04부터 주간 행이 있다). `cot_skip`의 근거는 `research/01-cot-other-markets.md`다. KC의 정정은 기존 표(`candidates.cot.delayed`)가 다루므로 비어 있다.
@@ -257,7 +257,7 @@ hypotheses(results) → P1·P2·P3, 종료 규칙, 리허설 후보 → save_exp
 
 - 묶음 후보 4개를 각각 5% 한쪽 검정으로 본다. 신호가 없어도 하나 이상이 AUC 조건을 넘을 확률이 최대 19%쯤이다. 규칙은 Run 2–4와 비교할 수 있게 그대로 둔다.
 - 커피를 뺀 네 자산의 교체일 달력은 거래소 문서와 대조하지 않았다. 달력의 LTD와 Yahoo 거래량이 뛰는 날이 같은 비율은 61–63%였다(커피 83%). 달력이 틀린 교체에서는 평소의 하루 수익률을 지우고 교체 점프를 남긴다. 주 판정의 타깃(커피)은 기존의 커피 보정을 쓴다.
-- COT의 공개 지연·정정 표는 커피 보고서로 조사한 것을 다섯 시장에 같이 쓴다(쓸 수 있는 날을 늦추기만 한다). CFTC 공지에서 찾은 다른 시장의 정정 셋(설탕 2017-03-28, 코코아 2010-04-20, 오렌지주스 2013-04-09 집계분)은 쓰지 않는다. 오렌지주스의 공지는 집계일을 밝히지 않아 직전 보고서로 봤다. 공지 목록은 2008-07-18부터라 그 앞의 정정은 확인하지 못했다. 2013-07-19 주부터 코코아의 포지션 분류가 바뀌어 코코아의 `cot_net_oi`에 수준 변화가 있을 수 있다.
+- COT의 공개 지연·정정 표는 커피 보고서로 조사한 것을 다섯 시장에 같이 쓴다(쓸 수 있는 날을 늦추기만 한다). CFTC 공지에서 찾은 다른 시장의 정정(설탕 2017-03-28, 코코아 2010-04-20, 오렌지주스 2013-03-19–2013-04-09의 네 집계분)은 쓰지 않는다. 공지 목록은 2008-07-18부터라 그 앞의 정정은 확인하지 못했다. 2013-07-19 주부터 코코아의 포지션 분류가 바뀌어 코코아의 `cot_net_oi`에 수준 변화가 있을 수 있다.
 - 가격의 오류 시세는 어느 자산도 정리하지 않는다(커피의 기존 연구 경로와 같다).
 - 네 자산의 교체일 달력은 계산 전에 정한 기준(거래량 일치 비율이 커피와 15%p 안)으로는 "확인하지 못했다"였다.
 - Yahoo의 거래량은 교체 직전에 줄고 LTD에 뛴다. `volume_chg`는 교체 달력의 정보를 일부 담는다.
@@ -387,14 +387,15 @@ P1이 기각이면 루프 2는 없다. 채택이면 Coordinator가 사용자에�
 Run 4의 노트북 16에서 리뷰를 거친 구조를 그대로 따른다.
 
 - **자료.** 네 자산의 원자료를 `update_all(date(2021, 12, 31), jobs=softs_jobs())`로 2021-12-31까지 받는다. 탐색 부분은 지금처럼 관측일 2019-12-31 이하로 자른 `sources`만 쓴다. 리허설 부분은 관측일 2021-12-31 이하로 자른 `sources_r`로 `build_pooled`를 한 번 더 부른다(`data_r`).
-- **`open_rehearsal(후보, data_r, 기록 경로, opener=open_period)`.** 호출 순서의 제약: 탐색의 `hypotheses`가 낸 리허설 후보가 있을 때만 부른다(없으면 부르지 않고 "리허설을 열지 않았다"를 낸다).
+- **`check_explore_unchanged(지금의 탐색 결과, 루프 1에서 커밋된 결과 JSON)`.** 2021년까지 다시 받은 자료로 계산한 탐색 결과(결과 JSON에서 `"리허설"`을 뺀 모든 키)가 루프 1에서 커밋된 `notebooks/results/pooled_softs_direction.json`과 같지 않으면 `AssertionError`로 멈춘다. 리허설 후보도 이 키들에 들어 있으므로 후보가 같다는 것도 함께 확인된다.
+- **`open_rehearsal(후보, data_r, 기록 경로, opener=open_period)`.** 호출 순서의 제약: `check_explore_unchanged`를 지난 뒤에, 탐색의 `hypotheses`가 낸 리허설 후보가 있을 때만 부른다(없으면 부르지 않고 "리허설을 열지 않았다"를 낸다). 실제 개봉 셀은 `check_explore_unchanged` → `check_rehearsal_train` → `open_rehearsal`의 순서이고, 앞의 둘 가운데 하나라도 멈추면 `open_period`는 불리지 않고 기록에 줄이 생기지 않는다.
   - 기록(`기록 경로`)에 `run`이 `05-pooled-softs-direction`이고 `period`가 `rehearsal`인 줄이 **없으면**: `opener("rehearsal", RUN, 후보 이름, 이유, data_r, COMMON_FEATURES, f"z_{h}", f"target_date_{h}", PooledPairModel, config, score=…, log_path=기록 경로)`를 정확히 한 번 부른다. `opener`가 예외를 올리면(`open_period`는 그때 이미 오류 줄을 기록했다) `Exception`을 잡아 넘어간다.
   - 줄이 **있으면**: `opener`를 부르지 않는다. 그 줄의 `candidate`, `model`, `config`가 지금의 후보와 같지 않으면 `AssertionError`로 멈춘다(저장 전이고 기록은 그대로다. 기록을 고쳐서 맞추지 않는다).
   - 어느 경우든 기록을 다시 읽어 이 Run의 줄을 돌려준다.
 - **채점.** `opener`에 넘기는 `score`는 탐색과 같은 `score(table, h)`의 결과에 평가 행의 기준일·목표일의 범위를 더한 dict다. 리허설의 fold는 `open_period` 안의 `_period_folds("rehearsal", …)`가 만든다. 개봉 전에 `check_rehearsal_train(data_r, h)`가 평가 연도 2020의 학습 행(목표일 2019-12-31 이하)으로 `check_folds`의 (가)·(나)와, 다섯 자산이 모두 학습 행에 있는지를 확인한다. 아니면 `AssertionError`로 멈춘다(기록을 쓰기 전이다).
 - **`rehearsal_result(기록의 줄, 탐색 판정)`.** 기록의 줄에서 결과와 문장을 만든다. 줄의 `error`가 있으면 결과 없이 "리허설 결과가 없다"와 오류 이름을 낸다(다시 열지 않는다). 평가 기준일·목표일이 2020-01-01–2021-12-31 밖이면 `AssertionError`.
-- **재실행.** 노트북을 다시 실행하면 `open_rehearsal`은 기록의 줄을 읽기만 하고, `rehearsal_result`가 그 줄에서 같은 결과를 만든다. 결과 JSON의 `"리허설"` 키는 기록의 줄에서만 나오므로 재실행 전후가 같다. 탐색 부분의 키들은 2019-12-31 이하로 자른 자료에서만 나오므로 2021년까지 받은 뒤에도 같아야 하고, 루프 1에서 커밋된 JSON의 탐색 부분과 같은지를 Task가 확인한다(다르면 멈추고 보고한다. 수집이 2019년의 마지막 주를 다시 받아 값이 달라졌다는 뜻이다).
-- **합성 확인(개봉 전).** 임시 기록 경로와 실제 `open_period`로: (가) 줄이 없으면 한 줄이 생긴다. (나) 같은 임시 기록으로 다시 부르면 호출 횟수를 세는 `opener` 대역이 0번 불리고 줄이 늘지 않는다. (다) 채점이 예외를 내게 한 개봉은 오류 줄 하나를 남기고 `open_rehearsal`은 예외를 올리지 않으며 `rehearsal_result`가 "리허설 결과가 없다"를 낸다. (라) 기록의 줄이 다른 후보의 것이면 `AssertionError`. Worker가 조건마다 변이로 확인해 결정 기록에 적는다.
+- **재실행.** 노트북을 다시 실행하면 `open_rehearsal`은 기록의 줄을 읽기만 하고, `rehearsal_result`가 그 줄에서 같은 결과를 만든다. 결과 JSON의 `"리허설"` 키는 기록의 줄에서만 나오므로 재실행 전후가 같다. 탐색 부분의 키들은 2019-12-31 이하로 자른 자료에서만 나오므로 2021년까지 받은 뒤에도 같아야 한다. 같은지는 개봉 전에 `check_explore_unchanged`가 확인한다(다르면 열지 않고 멈춘다. 수집이 2019년의 마지막 주를 다시 받아 값이 달라졌다는 뜻이고, Worker는 고치지 않고 보고한다).
+- **합성 확인(개봉 전).** 임시 기록 경로와 실제 `open_period`로: (가) 줄이 없으면 한 줄이 생긴다. (나) 같은 임시 기록으로 다시 부르면 호출 횟수를 세는 `opener` 대역이 0번 불리고 줄이 늘지 않는다. (다) 채점이 예외를 내게 한 개봉은 오류 줄 하나를 남기고 `open_rehearsal`은 예외를 올리지 않으며 `rehearsal_result`가 "리허설 결과가 없다"를 낸다. (라) 기록의 줄이 다른 후보의 것이면 `AssertionError`. (마) 탐색 결과가 저장된 것과 한 값이라도 다르면 `check_explore_unchanged`가 `AssertionError`이고, 그 뒤의 개봉 대역은 0번 불린다. Worker가 조건마다 변이로 확인해 결정 기록에 적는다.
 
 #### Task 2-1: 리허설 개봉 (P1이 채택일 때만)
 
@@ -406,7 +407,7 @@ Run 4의 노트북 16에서 리뷰를 거친 구조를 그대로 따른다.
 - **수락 기준:**
   - [ ] `notebooks/period_openings.jsonl`에 이 Run의 `rehearsal` 줄이 정확히 하나 있고 `git diff 3c8baea -- notebooks/period_openings.jsonl`이 줄 하나의 추가만 보인다. `sealed` 줄은 없다.
   - [ ] 노트북 17을 다시 실행한 전후에 기록 파일과 결과 JSON의 해시가 같다. 결과 JSON의 탐색 부분(`"리허설"`을 뺀 키)은 루프 1의 커밋과 같다.
-  - [ ] 합성 확인 (가)–(라)의 변이 실험이 `decisions/2-1.md`에 적혀 있고, 완료 기준 9의 검사 명령이 `OK`다.
+  - [ ] 합성 확인 (가)–(마)의 변이 실험이 `decisions/2-1.md`에 적혀 있고, 완료 기준 9의 검사 명령이 `OK`다.
 - **검증 명령:** `PY -m jupyter nbconvert --to notebook --execute --inplace notebooks/17_pooled_softs_direction.ipynb`(두 번, 전후 `shasum notebooks/period_openings.jsonl notebooks/results/pooled_softs_direction.json`), `PY docs/orca-dev/runs/04-tail-event-features/evidence/nb_check.py notebooks/17_pooled_softs_direction.ipynb`, `git diff 3c8baea -- notebooks/period_openings.jsonl`, `PY -m pytest -q`
 - **수정 가능한 파일:** `notebooks/17_pooled_softs_direction.ipynb`, `notebooks/results/pooled_softs_direction.json`, `notebooks/period_openings.jsonl`(개봉이 한 줄을 더한다. 손으로 고치지 않는다)
 - **선행 Task:** 1-5, 루프 1의 코드 리뷰 PASS, 사용자에게 알림
@@ -430,3 +431,4 @@ Run 4의 노트북 16에서 리뷰를 거친 구조를 그대로 따른다.
 ## 구현 중 정한 것
 
 - **계획 리뷰(첫 리뷰, `reviews/0-plan.md`, FAIL 차단 6건)를 반영해 고친 것 (2026-12-07).** ① 비교 기준 커밋을 `3c8baea`로 고정. ② 수집 경로(`softs_jobs`, `AGENTS.md`의 문장)와 다른 시장의 COT 정정(`cot_skip`, `research/01-cot-other-markets.md`). ③ 사전 계산의 상관을 2011년까지의 가격만으로 다시 계산(`research/00-precheck-result.md`). ④ 0.535·0.564를 참고 추정치로 고쳐 적음(등록 글의 "출발점"). ⑤ `check_folds`와 `PooledPairModel`의 `KeyError`. ⑥ "루프 2의 계약"과 Task 2-1. 사소한 지적 셋(완료 기준 9의 검사 범위, `clean_sources`의 사실, 교체일 달력의 사전 기준 판정)도 반영했다. `build_pooled`가 `clean_sources`를 부르지 않게 한 것은 사소 2를 반영하며 Coordinator가 정했다(가격을 바꾸지 않는 함수라 부를 이유가 없다).
+- **계획 리뷰의 재확인(`reviews/0-plan-2.md`, FAIL 차단 2건) 뒤에 고친 것 (2026-12-07).** 리뷰 한도를 다 써서 사용자에게 올렸고, 사용자가 "추천적용"으로 정했다. ① 오렌지주스의 `cot_skip`을 공지(2013-04-17) 직전 4주의 집계분(2013-03-19, 03-26, 04-02, 04-09)으로 넓혔다. ② 탐색 결과가 루프 1의 JSON과 같은지를 `open_period` 호출 전에 확인한다(`check_explore_unchanged`). 이 두 수정은 계획 리뷰를 다시 받지 않았다(세 번째 리뷰는 한도 밖이다). 루프 1의 코드 리뷰와 PR 리뷰가 본다.

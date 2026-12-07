@@ -19,10 +19,10 @@
 |---|---|---|---|
 | 설탕 `080732` | 2017-03-28 | 2017-04-04 정정 | `April 4, 2017: Due to position reporting errors affecting several contract markets caused by account transfers and other updates, today we have published updated commitment reports for as of date March 28, 2017. The following markets are affected: … ICUS Sugar #11 (CFTC ID 080732) …` |
 | 코코아 `073732` | 2010-04-20 | 2010-04-23에 내지 않고 2010-04-28에 냄 | `April 28, 2010: The reports published on April 23, 2010 for trade date April 20, 2010 now include ICE OTC Henry Hub Natural Gas (CFTC ID 023391) and ICE Futures U.S. Cocoa (CFTC ID 073732).` |
-| 오렌지주스 `040701` | 밝히지 않음 (2013-04-09로 본다) | 2013-04-17 정정 | `April 17, 2013 : Due to position reporting errors in ICUS Frozen Concentrated Orange Juice (CFTC #040701) caused by account transfers, we have published updated commitment reports for this contract market today.` |
+| 오렌지주스 `040701` | 밝히지 않음 (공지 직전 4주: 2013-03-19, 03-26, 04-02, 04-09) | 2013-04-17 정정 | `April 17, 2013 : Due to position reporting errors in ICUS Frozen Concentrated Orange Juice (CFTC #040701) caused by account transfers, we have published updated commitment reports for this contract market today.` |
 
-- **처리:** 이 세 집계분은 그 자산의 피처에 쓰지 않는다(`softs.<자산>.cot_skip`). 정정된 값이 정정 전부터 쓰이는 일을 막는 가장 단순한 방법이다. 주간 보고서 하나가 빠지면 직전 보고서의 값이 한 주 더 쓰인다(만료가 14일이라 대개 빈 날이 생기지 않는다. 확인하지는 않았다).
-- 오렌지주스의 공지는 집계일을 밝히지 않았다. 공지일(수요일) 직전에 나와 있던 보고서의 집계일 2013-04-09로 본다. 그 앞의 보고서가 대상이었을 수 있다는 것은 확인하지 못했다.
+- **처리:** 이 집계분들(설탕 하나, 코코아 하나, 오렌지주스 넷)은 그 자산의 피처에 쓰지 않는다(`softs.<자산>.cot_skip`). 정정된 값이 정정 전부터 쓰이는 일을 막는 가장 단순한 방법이다. 주간 보고서 하나가 빠지면 직전 보고서의 값이 한 주 더 쓰인다(만료가 14일이라 대개 빈 날이 생기지 않는다. 확인하지는 않았다).
+- 오렌지주스의 공지는 집계일을 밝히지 않았다. 계획 리뷰의 재확인(`reviews/0-plan-2.md` 차단 1)이 직전 보고서 하나만 빼는 것으로는 모자랄 수 있다고 짚었고, 사용자가 2026-12-07에 공지 직전 4주의 집계분을 빼기로 정했다. 네 주가 이어서 빠지면 그 사이에 직전 값이 만료돼 오렌지주스의 COT 피처가 몇 주 결측이 된다.
 - 면화는 2019-03-26 말고는 이름이 나온 정정이 없다.
 
 ## 값이 바뀌지 않는 공지 (처리하지 않는다)
