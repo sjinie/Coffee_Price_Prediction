@@ -702,4 +702,9 @@
   - Task 1-2의 Worker가 빈 입력에서 `binary_verdict`가 `Mean of empty slice` 경고를 낸다는 것을 찾아 Task 1-4의 지시서에 전하게 했다(기존 동작이고 결과는 판정 불가다).
   - Task 1-5의 Worker가 합성 확인의 변이 19개를 돌려 18개에서 실패하는 것을 보였고, `check_folds`의 "모든 학습 행의 타깃에 두 클래스"는 다른 조건이 성립하면 늘 성립해 잡을 수 없다는 것을 찾았다.
   - Worker 둘의 완료 보고 전송이 승인 대기로 멈췄고 사용자가 Orca 화면에서 허용했다. 조율 AI는 커밋과 전체 테스트(Task 1-4 뒤 268 passed, 17 skipped)를 직접 확인한 뒤 다음 Task를 띄웠다.
-- 근거: `docs/orca-dev/runs/05-pooled-softs-direction/record.md`, `spec.md`, `reviews/0-plan.md`, `0-plan-2.md`, `research/00-precheck-result.md`, `decisions/`
+- 코드 리뷰도 Codex gpt-6.2-sol이 했다. 첫 리뷰 FAIL(차단 3건) → 수정 → 재확인 PASS. 세 건 모두 코드 리뷰 AI가 찾았고 원인은 Worker의 판단이었다. (이 항목은 리뷰가 끝난 뒤 조율 AI가 덧붙였고 리뷰를 받지 않았다.)
+  - 종가가 없는 날의 양수 거래량이 `volume_chg`의 평균에서 빠졌다(종가 결측 행을 뺀 표에서 거래량도 읽었다). 탐색에 쓴 가격 파일 다섯에는 그런 행이 없어 결과는 바뀌지 않았다(재실행한 결과 JSON이 바이트 단위로 같다). 거래량을 원래 표에서 읽게 고쳤다.
+  - 교체일 규칙을 대조하는 테스트가 설탕만 봤다. 오렌지주스의 규칙을 15에서 9로 바꿔도 자료 경로 테스트 77개가 통과했다. 네 자산을 모두 대조하게 넓혔고, 리뷰 AI가 자산 하나씩 규칙을 틀리게 바꿔 네 번 모두 테스트가 실패하는 것을 확인했다.
+  - 노트북 17의 표시 셀에서 표를 반올림하는 계산 세 개가 함수 밖에 있었다. `nb_check.py`는 이를 잡지 못한다(Run 4에서도 같은 종류가 남았다). 함수 안으로 옮겼다.
+  - 사소한 지적 하나: 구조 문서가 "`dataset.build`는 새 코드를 부르지 않는다"고 적었는데 `adjusted_prices`가 새 `roll_adjusted`를 부른다(문서 담당의 글이고 조율 AI가 대조에서 놓쳤다). 조율 AI가 문장을 고쳤다. 커피의 보정 결과가 Run 전과 같다는 것은 리뷰 AI가 탐색 구간 3,776행에서, 조율 AI가 전체 5,516행(2005-01-03–2026-12-02)에서 확인했다.
+- 근거: `docs/orca-dev/runs/05-pooled-softs-direction/record.md`, `spec.md`, `reviews/0-plan.md`, `0-plan-2.md`, `reviews/1-code.md`, `1-code-2.md`, `research/00-precheck-result.md`, `decisions/`
