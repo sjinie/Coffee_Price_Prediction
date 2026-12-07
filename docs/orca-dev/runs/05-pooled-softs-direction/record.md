@@ -7,7 +7,7 @@
 - 이어지는 이전 Run: docs/orca-dev/runs/04-tail-event-features/record.md
 - 목표: 커피의 5·20거래일 방향 예측이 기준선을 유의하게 넘는지를, 소프트 원자재 선물 다섯을 함께 학습한 설계로 시험한다.
 - 결과: 진행 중
-- 마지막으로 끝난 단계: 2. 설계 (계획 리뷰는 두 번 다 FAIL, 사용자 결정으로 진행)
+- 마지막으로 끝난 단계: 2. 설계 (계획 리뷰는 두 번 다 FAIL, 사용자 결정으로 진행). 3. 구현이 진행 중
 - 기준 커밋: (첫 Worker를 띄우기 직전의 커밋. 아래 "루프 1"에 적는다)
 
 ## 루프별 기록
@@ -27,6 +27,11 @@
   - KC 학습 행이 없는 fold와 학습에 없는 자산의 기준선(결측이 Brier 탈락으로 조용히 바뀜)을 계약에 두지 않았다.
   - `clean_sources`가 커피 가격을 정리한다고 적었다. 이 함수는 가격을 바꾸지 않는다.
   - 공통 피처를 17개라고 잘못 셌다(18개, COT·달러를 더해 22개).
+
+### 루프 1
+
+- **기준 커밋:** `9e8d945` (첫 Worker를 띄우기 직전).
+- **Task 1-2 (Worker 2, claude-opus-5-5 medium): 모델과 판정의 테스트.** 커밋 `5c69000`. `tests/test_models.py`에 `PooledPairModel` 테스트 6개, `tests/test_validation.py`에 `date_block_verdict` 테스트 8개. 지금 코드에서 14개가 기능이 없어 실패한다(`ImportError`/`AttributeError`). Worker가 임시 참조 구현을 꽂아 14개가 통과하는 것을 확인했다(참조 구현은 커밋하지 않았다). 지시와 다르게 한 것 없음. 결정은 `decisions/1-2.md`. 제안: 빈 입력에서 `binary_verdict`가 `Mean of empty slice` 경고를 낸다(Task 1-4의 지시서에 전했다).
 
 ## 남은 일
 
