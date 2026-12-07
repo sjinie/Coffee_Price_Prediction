@@ -314,6 +314,34 @@ class BundlePairModel:
         return pd.DataFrame({"p_base": self.base_.predict(data, rows), "p_tail": self.tail_.predict(data, rows)})
 
 
+class PooledPairModel:
+    """같은 분류기를 single 자산의 학습 행만으로 한 번, 모든 학습 행으로 한 번 학습한다."""
+
+    def __init__(self, features, base: str, params: dict | None = None, single: str = "KC"):
+        self.features = list(features)
+        self.base, self.params, self.single = BASE_CLASSIFIERS[base], params or {}, single
+
+    def fit(self, data, rows, y):
+        rows, y = np.asarray(rows), np.asarray(y)
+        assets = data["asset"].to_numpy()[rows]
+        keep = assets == self.single
+        # y는 z_h이고 기존 분류기가 y > 0을 배운다
+        self.single_ = self.base(self.features, **self.params).fit(data, rows[keep], y[keep])
+        self.pooled_ = self.base(self.features, **self.params).fit(data, rows, y)
+        self.rates_ = {asset: float(np.mean(y[assets == asset] > 0)) for asset in dict.fromkeys(assets)}
+        return self
+
+    def predict(self, data, rows) -> pd.DataFrame:
+        assets = data["asset"].to_numpy()[rows]
+        base = np.array([self.rates_[asset] for asset in assets], dtype=float)
+        return pd.DataFrame({
+            "asset": assets,
+            "p_single": self.single_.predict(data, rows),
+            "p_pooled": self.pooled_.predict(data, rows),
+            "base": base,
+        })
+
+
 class ShrunkProbability:
     """분류기의 상승 확률을 학습 구간 상승 비율 쪽으로 당긴다.
 

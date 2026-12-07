@@ -145,16 +145,19 @@ COT_COLUMNS = {  # CFTC API 열 이름 → 저장 열 이름
 }
 
 
-def fetch_cot(start: date, end: date) -> pd.DataFrame:
-    """CFTC COT Legacy(선물만)의 Coffee C 주간 포지션. date는 집계일(화요일)이다.
+def fetch_cot(start: date, end: date, market_code: str | None = None) -> pd.DataFrame:
+    """CFTC COT Legacy(선물만)의 주간 포지션. date는 집계일(화요일)이다.
+    market_code가 None이면 설정의 Coffee C 시장을 조회한다.
 
     공개 시점(집계일 + 7일, 지연·정정 집계분은 설정의 delayed 표)은 피처 단계가 적용한다.
     필요한 열이 없거나 숫자로 바꿀 수 없으면 SourceError.
     """
     spec = SETTINGS["candidates"]["cot"]
+    if market_code is None:
+        market_code = spec["market_code"]
     response = _get(spec["url"], {
         "$select": ",".join(COT_COLUMNS),
-        "$where": (f"cftc_contract_market_code='{spec['market_code']}' AND report_date_as_yyyy_mm_dd "
+        "$where": (f"cftc_contract_market_code='{market_code}' AND report_date_as_yyyy_mm_dd "
                    f"between '{start.isoformat()}T00:00:00' and '{end.isoformat()}T00:00:00'"),
         "$order": "report_date_as_yyyy_mm_dd",
         "$limit": 50000,  # Socrata 기본 상한(1,000행)보다 2005년부터의 주간 행이 많다
@@ -187,6 +190,18 @@ def candidate_jobs():
     vix = candidates["macro"]["vix"]
     yield "candidate_vix", partial(fetch_macro, vix["series"], vix["assumed_lag_days"]), ["value"], start
     yield "candidate_cot", fetch_cot, list(COT_COLUMNS.values())[1:], start
+
+
+def softs_jobs():
+    """묶음 학습용 네 자산(KC 제외)의 가격·COT 목록. 형식은 source_jobs와 같다. 일일 배치는 받지 않는다.
+    KC는 기존 소스 "prices"와 "candidate_cot"를 쓴다."""
+    start = date.fromisoformat(SETTINGS["collect_start"])
+    for asset, spec in SETTINGS["softs"].items():
+        if asset == "KC":
+            continue
+        name = asset.lower()
+        yield f"soft_{name}_prices", partial(fetch_yahoo, spec["symbol"]), ["close"], start
+        yield f"soft_{name}_cot", partial(fetch_cot, market_code=spec["cot_market_code"]), list(COT_COLUMNS.values())[1:], start
 
 
 def source_jobs():

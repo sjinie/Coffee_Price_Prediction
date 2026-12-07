@@ -201,3 +201,92 @@ def test_adjusted_prices_does_not_mutate_input_close():
 
     adjusted_prices(close)
     pd.testing.assert_series_equal(close, original)
+
+
+def test_roll_adjusted_default_matches_adjusted_prices():
+    """완료 기준 2(a): roll_adjusted의 기본 인자(KC 규칙)는 adjusted_prices의 log_price·ret·roll_day와 같다."""
+    from coffee import rollover
+
+    sessions = trading_sessions("2020-01-01", "2021-12-31")
+    close, roll_days = _synthetic_close(sessions)
+    # 교체일 이연과 일반 결측이 함께 있는 입력에서도 동일한지 확인한다
+    close.loc[roll_days[0]] = np.nan
+    close.loc[pd.Timestamp("2020-02-10")] = np.nan
+
+    res = rollover.roll_adjusted(close)
+    expected = adjusted_prices(close)[["log_price", "ret", "roll_day"]]
+
+    assert list(res.columns) == ["log_price", "ret", "roll_day"]
+    pd.testing.assert_frame_equal(res, expected)
+
+
+def test_roll_adjusted_previous_month_last_session_defers_when_next_close_missing():
+    """완료 기준 2(b): month_shift=-1, from_end=1이면 LTD는 인도월 전달의 마지막 거래일이고 교체일은 그 뒤 첫 종가일이다."""
+    from coffee import rollover
+
+    sessions = trading_sessions("2020-01-01", "2020-12-31")
+    months = (3, 5, 7, 10)
+    ltds = [sessions[sessions.month == m - 1][-1] for m in months]
+
+    rng = np.random.default_rng(1)
+    daily_ret = rng.normal(0.0, 0.005, len(sessions))
+    daily_ret[0] = 0.0
+    roll_jump = 0.10
+
+    expected_roll_days = []
+    for i, ltd in enumerate(ltds):
+        pos = sessions.get_loc(ltd) + 1
+        if i == 1:  # 5월물(LTD=4월 마지막 거래일): 다음 거래일 종가 결측 → 그다음 거래일이 교체일
+            daily_ret[pos + 1] = roll_jump
+            expected_roll_days.append(sessions[pos + 1])
+        else:
+            daily_ret[pos] = roll_jump
+            expected_roll_days.append(sessions[pos])
+
+    close = pd.Series(100.0 * np.exp(np.cumsum(daily_ret)), index=sessions, name="close")
+    missing_after_apr_ltd = sessions[sessions.get_loc(ltds[1]) + 1]
+    close.loc[missing_after_apr_ltd] = np.nan
+
+    res = rollover.roll_adjusted(close, months=months, month_shift=-1, from_end=1)
+
+    assert list(res.columns) == ["log_price", "ret", "roll_day"]
+    assert not res.loc[missing_after_apr_ltd, "roll_day"]
+    assert list(res.index[res["roll_day"]]) == expected_roll_days
+    for day in expected_roll_days:
+        pos = sessions.get_loc(day)
+        assert np.isnan(res.loc[day, "ret"])
+        assert np.isclose(res.loc[day, "log_price"], res["log_price"].iloc[pos - 1])
+
+
+def test_roll_adjusted_from_end_17_uses_seventeenth_from_end():
+    """완료 기준 2(c): from_end=17이면 LTD가 인도월 끝에서 17번째 거래일이다."""
+    from coffee import rollover
+
+    sessions = trading_sessions("2020-01-01", "2020-12-31")
+    months = (3, 5, 7, 10, 12)
+    ltds = [sessions[sessions.month == m][-17] for m in months]
+
+    rng = np.random.default_rng(2)
+    daily_ret = rng.normal(0.0, 0.005, len(sessions))
+    daily_ret[0] = 0.0
+    roll_jump = 0.10
+
+    expected_roll_days = []
+    for ltd in ltds:
+        pos = sessions.get_loc(ltd) + 1
+        daily_ret[pos] = roll_jump
+        expected_roll_days.append(sessions[pos])
+
+    close = pd.Series(100.0 * np.exp(np.cumsum(daily_ret)), index=sessions, name="close")
+    res = rollover.roll_adjusted(close, months=months, month_shift=0, from_end=17)
+
+    assert list(res.columns) == ["log_price", "ret", "roll_day"]
+    assert list(res.index[res["roll_day"]]) == expected_roll_days
+    for day in expected_roll_days:
+        pos = sessions.get_loc(day)
+        assert np.isnan(res.loc[day, "ret"])
+        assert np.isclose(res.loc[day, "log_price"], res["log_price"].iloc[pos - 1])
+
+    raw_total = np.log(close.iloc[-1] / close.iloc[0])
+    adj_total = res["log_price"].iloc[-1] - res["log_price"].iloc[0]
+    assert np.isclose(adj_total, raw_total - len(expected_roll_days) * roll_jump)

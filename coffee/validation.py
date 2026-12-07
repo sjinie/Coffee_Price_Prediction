@@ -450,3 +450,38 @@ def count_events(positions, gap: int) -> int:
     if len(pos) == 0:
         return 0
     return int(1 + np.sum(np.diff(pos) - 1 >= gap))
+
+
+def date_block_verdict(dates, up, prob_up, base_rate, block: int) -> dict:
+    """binary_verdict와 같은 키를 돌려준다. AUC의 bootstrap만 날짜 블록 단위로 바꾼다."""
+    result = binary_verdict(up, prob_up, base_rate, block)
+    up_bool = np.asarray(up, dtype=bool)
+    if not (up_bool.any() and not up_bool.all()):
+        return result
+
+    prob = np.asarray(prob_up, dtype=float)
+    date_values = pd.DatetimeIndex(dates).to_numpy()
+    # 서로 다른 날짜를 오름차순으로 놓고, 같은 날짜 안에서는 입력 순서를 유지한다
+    order = np.argsort(date_values, kind="stable")
+    _, start_idx = np.unique(date_values[order], return_index=True)
+    groups = np.split(order, start_idx[1:])
+
+    boot_aucs = []
+    for date_idx in _block_samples(len(groups), block, N_RESAMPLE, SEED):
+        idx = np.concatenate([groups[i] for i in date_idx])
+        sample_up = up_bool[idx]
+        if sample_up.any() and not sample_up.all():
+            boot_aucs.append(roc_auc_score(sample_up, prob[idx]))
+    auc_valid = float(len(boot_aucs) / N_RESAMPLE)
+    undetermined = auc_valid < 0.5
+    auc_q05 = float("nan") if undetermined else float(np.percentile(boot_aucs, 5))
+    pass_auc = bool((not undetermined) and (auc_q05 > 0.5))
+
+    result.update({
+        "auc_q05": auc_q05,
+        "auc_valid": auc_valid,
+        "pass_auc": pass_auc,
+        "undetermined": undetermined,
+        "passed": bool((not undetermined) and pass_auc and result["pass_f1"] and result["pass_brier"]),
+    })
+    return result
