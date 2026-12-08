@@ -30,8 +30,8 @@
 | `jev.py` | Google News RSS 수집, 하루 2건 선정, Jev 배치 분류 |
 | `db.py`, `schema.sql` | SQL은 이 두 파일에만 있다. `db.py`는 API 이미지용으로 pandas 없이 동작한다. `forecasts.horizon CHECK`는 레거시 `5`와 신규 `(20, 60, 120)`을 함께 허용한다 |
 | `pipeline.py` | `migrate`, `backfill`, `daily`, `weather` 명령과 종료 코드(`make_forecasts`는 260일 달력 버퍼로 `h=120` 목표일 계산) |
-| `api.py` | 읽기 전용 FastAPI (`HORIZONS = (20, 60, 120)`) |
-| `portfolio.py` | 화면용 연구 자료(`frontend/src/research-data.json`) 생성 (`build_serving_dataset` + 노트북 18–22 결과) |
+| `api.py` | 읽기 전용 FastAPI (`HORIZONS = (20, 60, 120)` — `latest`·`history` 모두 같은 지평으로 조회해 전환 중에도 계약 일치를 보장) |
+| `portfolio.py` | 화면용 연구 자료(`frontend/src/research-data.json`) 생성 (`build_serving_dataset` + 노트북 18–22 결과; `horizon_moves`는 탐색 마감 `<= 2019-12-31` 기준일·목표일 행만 사용) |
 
 화면(`frontend/src/`)은 포트폴리오 한 페이지다. 구성과 콘텐츠 계약은 아래 '화면'에 있다. 차트 눈금·경로, 주간 집계, 연간 시계 격자, 적중률, 위험 등급 같은 계산은 `lib.js`에 모아 `node --test`로 검사한다. 차트 라이브러리 없이 SVG로 그린다.
 
@@ -277,7 +277,7 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 - **다중공선성 피처 압축 및 경량 DL·파운데이션 비교 (`23_feature_compression_vif.ipynb`, `24_dl_and_foundation_models.ipynb`).**
   - 기존 서빙 62·기후주기 34피처의 변동성 중복(`vol_*`/`log_vol_*`)과 브라질 3산지 중복을 `br_rain30_anom`, `vol_spread_20_60`, `vol_spread_5_20` 등으로 압축(`COMPRESSED_SERVING_FEATURES` 36개, `COMPRESSED_CLIMATE_CYCLE_FEATURES` 26개; 탐색 `max_VIF 289.20→3.61`, `VIF>5` 0건)했다.
   - 압축 피처 위에서 경량 PyTorch 모델(`DLinear`/`TCNN`/`iTransformer`), 비선형 CRPS·분위 변동성 신경망, Amazon Chronos 제로샷을 탐색(`2012–2019`)으로 비교했으나, 저신호/소표본 지평(`20·120일`)에서는 **`CT_Mean_Comp26`**(`120d ΔRMSE -3.29%, AUC 0.752, DM p=0.0352`)이, 분기 비선형 상호작용 지평(`60일`)에서는 **`TS_CatBoost_Comp36`**(`ΔRMSE -0.46%, AUC 0.607, DM p=0.0414`)이 가장 우수했고 변동성도 `B1_HAR` 우위였다.
-  - 이에 따라 `22_freeze_model_20_60_120.ipynb`를 압축 피처 조합(`20·120일 CT_Mean_Comp26` + `60일 TS_CatBoost_Comp36`)으로 재실행해 `model_artifacts/2026-12-08/distribution/`을 교체 동결했다(탐색 CRPS vs B1 `-0.48% / -0.68% / -3.59%`, 리허설 재사용 확인 `+0.27% / +1.97% / -0.33%`, `threshold=None` 유지). 상세 원인 분석은 [실험 보고서](horizon_20_60_120_report.md) 6–8장에 적었다.
+  - 이에 따라 `22_freeze_model_20_60_120.ipynb`를 압축 피처 조합(`20·120일 CT_Mean_Comp26` + `60일 TS_CatBoost_Comp36`)과 `FINAL_TRAIN_END = 2021-12-31`(기준일·목표일 `<= 2021-12-31`, `fit_oos_calibrated`)로 재실행하고 리허설 분포·HAR 평가를 `open_period("rehearsal", ...)`(`period_openings.jsonl` 총 15행, 봉인 0건)에 기록해 `model_artifacts/2026-12-08/distribution/`을 교체 동결했다(탐색 CRPS vs B1 `-0.48% / -0.68% / -3.59%`, 리허설 재사용 확인 `+0.31% / +2.00% / -0.54%`, `threshold=None` 유지). 상세 원인 분석은 [실험 보고서](horizon_20_60_120_report.md) 6–8장에 적었다.
 
 ### 후보 소스의 시점 규칙
 
@@ -298,7 +298,7 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 ## 서비스 출력
 
-모든 출력은 지평마다 분포 모델 하나(`model_artifacts/2026-12-08/distribution/h{20,60,120}.joblib`)에서 나온다. DB 예측 열은 이전과 같다(`forecasts.horizon CHECK`는 레거시 `5`와 `20·60·120`을 모두 허용하고 API는 `20·60·120`만 조회한다).
+모든 출력은 지평마다 분포 모델 하나(`model_artifacts/2026-12-08/distribution/h{20,60,120}.joblib`, `train_end = 2021-12-31`)에서 나온다. DB 예측 열은 이전과 같다(`forecasts.horizon CHECK`는 레거시 `5`와 `20·60·120`을 모두 허용하고 API는 `/api/forecasts/latest`·`/api/forecasts/history` 모두 `20·60·120`만 조회해 레거시 DB 행을 보존하면서 서빙 계약을 일치시킨다). 참고로 모델은 월물 교체 점프를 뺀 보정 수익률을 예측해 `origin_close`에 곱해 가격을 내지만 실시간 대시보드의 `actual_close`는 원자료 `prices.close`를 비교하므로 교체일이 포함된 기간에는 교체 점프 차이가 섞일 수 있다.
 
 | 출력(DB 열) | 계산 | 지평 |
 |---|---|---|

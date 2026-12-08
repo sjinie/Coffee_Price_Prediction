@@ -168,11 +168,22 @@ def read_weather(conn, region: str, start: date) -> dict:
     return result
 
 
-def read_latest_forecasts(conn) -> list[dict]:
+def read_latest_forecasts(conn, horizons: tuple[int, ...] | list[int] | None = None) -> list[dict]:
+    """활성 모델의 최신 기준일 예측을 지평 오름차순으로 읽는다. horizons를 주면 해당 지평만 조회한다."""
+    if horizons is None:
+        return conn.execute(
+            "SELECT f.* FROM forecasts f JOIN models m ON m.model_version = f.model_version AND m.is_active "
+            "WHERE f.origin_date = (SELECT max(origin_date) FROM forecasts WHERE model_version = m.model_version) "
+            "ORDER BY f.horizon").fetchall()
+    allowed = list(horizons)
+    if not allowed:
+        return []
     return conn.execute(
         "SELECT f.* FROM forecasts f JOIN models m ON m.model_version = f.model_version AND m.is_active "
-        "WHERE f.origin_date = (SELECT max(origin_date) FROM forecasts WHERE model_version = m.model_version) "
-        "ORDER BY f.horizon").fetchall()
+        "WHERE f.horizon = ANY(%s) AND f.origin_date = ("
+        "SELECT max(origin_date) FROM forecasts WHERE model_version = m.model_version AND horizon = ANY(%s)"
+        ") ORDER BY f.horizon",
+        (allowed, allowed)).fetchall()
 
 
 def read_forecast_history(conn, horizon: int, start: date) -> list[dict]:

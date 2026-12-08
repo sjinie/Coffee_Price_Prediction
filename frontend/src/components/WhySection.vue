@@ -61,7 +61,7 @@ const periodSeries = PERIODS.map(([key, name, color]) => ({ key, name, color }))
 const P = RESEARCH.periods
 const R = RESEARCH.results
 
-// 문제 정의: 2005년부터 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
+// 문제 정의: 탐색 마감(2005–2019, 기준일·목표일 ≤ 2019-12-31)에서 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
 // coffee.portfolio가 모델 목표 y_h(월물 교체 점프 제거)와 같은 거래 세션 달력으로 계산한다
 const moveRows = HORIZONS.map(h => ({ label: `${h}일`, values: RESEARCH.moves[h] }))
 // 피처·방법론 단계별 기여 (ΔRMSE% vs Naive)
@@ -103,7 +103,7 @@ const evaluationNotes = {
         <p v-else class="cap" role="status">{{ PRICE_TEXT[priceState] }} <button v-if="priceState === 'error'" class="text-button" type="button" @click="emit('retry-prices')">다시 시도</button></p>
         <DotPlot :rows="moveRows" :domain="[-40, 60]" :format="pct(0)" label="지평별 h거래일 뒤 가격 변화의 하위 10%, 중앙값, 상위 10%"
           :series="[{ key: 'q10', name: '하위 10%', color: 'cyan' }, { key: 'q50', name: '중앙값', color: 'ink' }, { key: 'q90', name: '상위 10%', color: 'amber' }]">
-          2005년부터 모든 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
+          2005–2019년 탐색 마감(기준일·목표일 ≤ 2019-12-31) 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
         </DotPlot>
       </WhyChapter>
 

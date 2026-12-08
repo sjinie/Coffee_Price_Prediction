@@ -55,7 +55,7 @@ def weather(region: str = "br_sul_minas"):
 
 @app.get("/api/forecasts/latest")
 def latest_forecasts():
-    return _read(db.read_latest_forecasts)
+    return _read(db.read_latest_forecasts, HORIZONS)
 
 
 @app.get("/api/forecasts/history")

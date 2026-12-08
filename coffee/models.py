@@ -857,11 +857,14 @@ class PyTorchDLinearModel:
 
     def __init__(self, features, lookback: int = LOOKBACK, kernel: int = 25, lr: float = 1e-3,
                  weight_decay: float = 1e-2, epochs: int = 80, batch_size: int = 64,
-                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
+                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42,
+                 horizon: int | None = None, target_date_col: str | None = None):
         self.features = list(features)
         self.lookback, self.kernel = lookback, kernel
         self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
         self.loss, self.fit_intercept, self.clip, self.seed = loss, fit_intercept, clip, seed
+        self.horizon = horizon
+        self.target_date_col = target_date_col
 
     def _decompose(self, data, rows):
         values = _transform_scaled(data[self.features].to_numpy(float), self.center_, self.spread_, self.clip)
@@ -896,21 +899,9 @@ class PyTorchDLinearModel:
         import torch.nn as nn
 
         torch.manual_seed(self.seed)
-        rows = np.asarray(rows, dtype=int)
-        y = np.asarray(y, dtype=float)
-        order = np.argsort(rows)
-        rows_s, y_s = rows[order], y[order]
-
-        n = len(rows_s)
-        if n >= 40:
-            val_len = max(8, n // 5)
-            gap = min(self.lookback, max(0, n - val_len - 16))
-            tr_end = n - val_len - gap
-            tr_rows, tr_y = rows_s[:tr_end], y_s[:tr_end]
-            va_rows, va_y = rows_s[n - val_len:], y_s[n - val_len:]
-        else:
-            tr_rows, tr_y = rows_s, y_s
-            va_rows, va_y = None, None
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(
+            data, rows, y, self.lookback, horizon=self.horizon, target_date_col=self.target_date_col
+        )
 
         self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
         y_std = float(np.std(tr_y))
@@ -976,18 +967,33 @@ class PyTorchDLinearModel:
         return np.asarray(pred, dtype=float) * self.y_scale_
 
 
-def _chronological_split(rows: np.ndarray, y: np.ndarray, gap: int):
-    """시계열 순서대로 학습 행과 최근 20% 내부 검증 행(사이 gap만큼 격리)을 나눈다."""
+def _chronological_split(data: pd.DataFrame, rows: np.ndarray, y: np.ndarray, min_gap: int,
+                         horizon: int | None = None, target_date_col: str | None = None):
+    """시계열 순서대로 학습 행과 최근 20% 내부 검증 행(지평·target_date 기반 embargo 격리)을 나눈다."""
     rows = np.asarray(rows, dtype=int)
     y = np.asarray(y, dtype=float)
     order = np.argsort(rows)
     rows_s, y_s = rows[order], y[order]
     n = len(rows_s)
-    if n < max(40, gap + 24):
+    if n < 40:
         return rows_s, y_s, None, None
+    gap = max(int(min_gap), int(horizon) if horizon is not None else 0)
     val_len = max(8, n // 5)
-    tr_end = n - val_len - min(gap, max(0, n - val_len - 16))
-    return rows_s[:tr_end], y_s[:tr_end], rows_s[n - val_len:], y_s[n - val_len:]
+    va_rows, va_y = rows_s[n - val_len:], y_s[n - val_len:]
+    cand_rows, cand_y = rows_s[:n - val_len], y_s[:n - val_len]
+
+    td_col = target_date_col or (f"target_date_{horizon}" if horizon is not None else None)
+    if td_col is not None and td_col in data.columns and isinstance(data.index, pd.DatetimeIndex):
+        val_origin = np.datetime64(pd.Timestamp(data.index[va_rows[0]]))
+        cand_td = pd.to_datetime(data[td_col]).to_numpy()[cand_rows]
+        keep = pd.notna(cand_td) & (cand_td < val_origin)
+    else:
+        keep = cand_rows <= (int(va_rows[0]) - gap)
+
+    tr_rows, tr_y = cand_rows[keep], cand_y[keep]
+    if len(tr_rows) < 16:
+        return rows_s, y_s, None, None
+    return tr_rows, tr_y, va_rows, va_y
 
 
 def _train_torch_net(net, tr_tensors: tuple, tr_target, va_tensors: tuple | None, va_target,
@@ -1038,11 +1044,14 @@ class _PyTorchWindowBase:
     """과거 lookback 거래일 창 입력을 쓰는 경량 PyTorch 시계열 회귀 모델 공통 기반."""
 
     def __init__(self, features, lookback: int, lr: float, weight_decay: float,
-                 epochs: int, batch_size: int, loss: str, fit_intercept: bool, clip: float, seed: int):
+                 epochs: int, batch_size: int, loss: str, fit_intercept: bool, clip: float, seed: int,
+                 horizon: int | None = None, target_date_col: str | None = None):
         self.features = list(features)
         self.lookback = lookback
         self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
         self.loss, self.fit_intercept, self.clip, self.seed = loss, fit_intercept, clip, seed
+        self.horizon = horizon
+        self.target_date_col = target_date_col
 
     def _windows(self, data, rows) -> np.ndarray:
         values = _transform_scaled(data[self.features].to_numpy(float), self.center_, self.spread_, self.clip)
@@ -1053,7 +1062,9 @@ class _PyTorchWindowBase:
         import torch.nn as nn
 
         torch.manual_seed(self.seed)
-        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y, self.lookback)
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(
+            data, rows, y, self.lookback, horizon=self.horizon, target_date_col=self.target_date_col
+        )
         self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
         y_std = float(np.std(tr_y))
         self.y_scale_ = y_std if y_std > 0 else 1.0
@@ -1089,8 +1100,10 @@ class PyTorchTemporalCNNModel(_PyTorchWindowBase):
     def __init__(self, features, lookback: int = 40, hidden: int = 16, kernel_size: int = 5,
                  dropout: float = 0.3, lr: float = 1e-2, weight_decay: float = 0.1,
                  epochs: int = 60, batch_size: int = 64, loss: str = "huber",
-                 fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
-        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed)
+                 fit_intercept: bool = False, clip: float = CLIP, seed: int = 42,
+                 horizon: int | None = None, target_date_col: str | None = None):
+        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed,
+                         horizon=horizon, target_date_col=target_date_col)
         self.hidden, self.kernel_size, self.dropout = hidden, kernel_size, dropout
 
     def _build_net(self):
@@ -1123,8 +1136,10 @@ class PyTorchITransformerModel(_PyTorchWindowBase):
     def __init__(self, features, lookback: int = 40, d_model: int = 16, nhead: int = 2,
                  dim_feedforward: int = 32, dropout: float = 0.3, lr: float = 1e-2,
                  weight_decay: float = 0.1, epochs: int = 60, batch_size: int = 64,
-                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42):
-        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed)
+                 loss: str = "huber", fit_intercept: bool = False, clip: float = CLIP, seed: int = 42,
+                 horizon: int | None = None, target_date_col: str | None = None):
+        super().__init__(features, lookback, lr, weight_decay, epochs, batch_size, loss, fit_intercept, clip, seed,
+                         horizon=horizon, target_date_col=target_date_col)
         self.d_model, self.nhead, self.dim_feedforward, self.dropout = d_model, nhead, dim_feedforward, dropout
 
     def _build_net(self):
@@ -1158,7 +1173,7 @@ class NeuralCRPSVolatilityModel:
 
     def __init__(self, scale_features=(), har: bool = True, hidden: int = 16, dropout: float = 0.3,
                  lr: float = 1e-2, weight_decay: float = 0.1, epochs: int = 80, batch_size: int = 64,
-                 horizon: int = 20, clip: float = CLIP, seed: int = 42):
+                 horizon: int = 20, clip: float = CLIP, seed: int = 42, target_date_col: str | None = None):
         self.scale_features = list(scale_features)
         self.har = bool(har)
         self.har_features = list(HAR_FEATURES) if self.har else []
@@ -1166,6 +1181,7 @@ class NeuralCRPSVolatilityModel:
         self.hidden, self.dropout = hidden, dropout
         self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
         self.horizon = int(horizon)
+        self.target_date_col = target_date_col
         self.clip, self.seed = clip, seed
 
     def _split_inputs(self, data, rows):
@@ -1209,7 +1225,9 @@ class NeuralCRPSVolatilityModel:
         torch.manual_seed(self.seed)
         rows = np.asarray(rows, dtype=int)
         y_arr = np.asarray(y, dtype=float)
-        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y_arr, max(20, self.horizon))
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(
+            data, rows, y_arr, max(20, self.horizon), horizon=self.horizon, target_date_col=self.target_date_col
+        )
         self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
         y_std = float(np.std(tr_y))
         self.y_scale_ = y_std if y_std > 0 else 1.0
@@ -1291,13 +1309,15 @@ class NeuralQuantileRangeModel:
 
     def __init__(self, features=(), har: bool = True, hidden: int = 16, dropout: float = 0.3,
                  lr: float = 1e-2, weight_decay: float = 0.1, epochs: int = 80, batch_size: int = 64,
-                 horizon: int = 20, levels=LEVELS, clip: float = CLIP, seed: int = 42):
+                 horizon: int = 20, levels=LEVELS, clip: float = CLIP, seed: int = 42,
+                 target_date_col: str | None = None):
         self.har = bool(har)
         self.har_features = list(HAR_FEATURES) if self.har else []
         self.features = list(dict.fromkeys(list(features) + self.har_features))
         self.hidden, self.dropout = hidden, dropout
         self.lr, self.weight_decay, self.epochs, self.batch_size = lr, weight_decay, epochs, batch_size
         self.horizon = int(horizon)
+        self.target_date_col = target_date_col
         self.levels = tuple(float(q) for q in levels)
         if len(self.levels) != 3 or not (0.0 < self.levels[0] < self.levels[1] < self.levels[2] < 1.0):
             raise ValueError(f"levels는 오름차순 3개 분위수여야 합니다: {self.levels}")
@@ -1340,7 +1360,9 @@ class NeuralQuantileRangeModel:
         import torch
 
         torch.manual_seed(self.seed)
-        tr_rows, tr_y, va_rows, va_y = _chronological_split(rows, y, max(20, self.horizon))
+        tr_rows, tr_y, va_rows, va_y = _chronological_split(
+            data, rows, y, max(20, self.horizon), horizon=self.horizon, target_date_col=self.target_date_col
+        )
         self.center_, self.spread_ = _fit_scaler(data[self.features].to_numpy(float)[tr_rows], self.clip)
         y_std = float(np.std(tr_y))
         self.y_scale_ = y_std if y_std > 0 else 1.0
@@ -1785,6 +1807,42 @@ class CalibratedClassifierModel:
         return np.clip(self.base_rate_ + self.weight_ * (raw - self.base_rate_), 0.0, 1.0)
 
 
+def crps_from_shape(mu, sigma, shape, y) -> np.ndarray:
+    """중앙값 0의 표준화 잔차 모양 `shape`과 (mu, sigma)가 만드는 경험적 분포의 행별 CRPS."""
+    mu_arr = np.asarray(mu, dtype=float)
+    sigma_arr = np.asarray(sigma, dtype=float)
+    y_arr = np.asarray(y, dtype=float)
+    s = np.sort(np.asarray(shape, dtype=float))
+    m = len(s)
+    half_spread = float(np.sum((2 * np.arange(1, m + 1) - m - 1) * s) / m ** 2)
+    u = (y_arr - mu_arr) / sigma_arr
+    cum = np.concatenate([[0.0], np.cumsum(s)])
+    k = np.searchsorted(s, u, side="right")
+    mean_abs = (k * u - cum[k] + (cum[-1] - cum[k]) - (m - k) * u) / m
+    return sigma_arr * (mean_abs - half_spread)
+
+
+def _expanding_oos_splits(data: pd.DataFrame, rows: np.ndarray, td_col: str, start_year: int):
+    """rows 내부에서 연도별 (학습 위치 마스크, 검증 위치 마스크)를 만든다. 목표일 embargo를 지킨다."""
+    if not isinstance(data.index, pd.DatetimeIndex):
+        return []
+    origin = data.index[rows]
+    years = sorted(int(yr) for yr in origin.year.unique() if int(yr) >= int(start_year))
+    if not years:
+        return []
+    tdate = pd.to_datetime(data[td_col]).to_numpy()[rows] if td_col in data.columns else None
+    splits = []
+    for yr in years:
+        train_end = pd.Timestamp(f"{yr - 1}-12-31")
+        tr_mask = origin <= train_end
+        if tdate is not None:
+            tr_mask &= pd.notna(tdate) & (tdate <= np.datetime64(train_end))
+        va_mask = origin.year == yr
+        if tr_mask.any() and va_mask.any():
+            splits.append((tr_mask, va_mask))
+    return splits
+
+
 class HorizonDistributionModel:
     """지평별 대표 회귀 모델 μ(x) + HAR 조건부 변동성 σ(x) × OOS 잔차 모양 Z를 결합한 서빙 분포 모델."""
 
@@ -1802,6 +1860,22 @@ class HorizonDistributionModel:
         self.mean_model_ = copy.deepcopy(self.mean_model).fit(data, rows, y_arr)
         self.scale_model_ = DistributionModel(mean_features=[], scale_features=[], har=True).fit(data, rows, y_arr)
         return self.calibrate(self.residuals(data, rows, y_arr))
+
+    def fit_oos_calibrated(self, data, rows, y, target_date_col: str | None = None, start_year: int = 2012):
+        """rows 전체로 모델을 학습한 뒤, rows 내부의 연도별 expanding OOS 잔차만으로 분포 모양 Z를 보정한다."""
+        rows = np.asarray(rows, dtype=int)
+        y_arr = np.asarray(y, dtype=float)
+        self.fit(data, rows, y_arr)
+        td_col = target_date_col or f"target_date_{self.horizon}"
+        oos = [
+            HorizonDistributionModel(copy.deepcopy(self.mean_model), horizon=self.horizon)
+            .fit(data, rows[tr], y_arr[tr])
+            .residuals(data, rows[va], y_arr[va])
+            for tr, va in _expanding_oos_splits(data, rows, td_col, start_year)
+        ]
+        if oos:
+            self.calibrate(np.concatenate(oos))
+        return self
 
     def distribution(self, data, rows) -> tuple[np.ndarray, np.ndarray]:
         mu = np.asarray(self.mean_model_.predict(data, rows), dtype=float)
@@ -1835,17 +1909,67 @@ class HorizonDistributionModel:
 
     def crps(self, data, rows, y) -> np.ndarray:
         mu, sigma = self.distribution(data, rows)
-        u = (np.asarray(y, float) - mu) / sigma
-        m, cum = len(self.shape_), np.concatenate([[0.0], np.cumsum(self.shape_)])
-        k = np.searchsorted(self.shape_, u, side="right")
-        mean_abs = (k * u - cum[k] + (cum[-1] - cum[k]) - (m - k) * u) / m
-        return sigma * (mean_abs - self.half_spread_)
+        return crps_from_shape(mu, sigma, self.shape_, y)
 
     def describe(self) -> str:
         if self.description:
             return self.description
         base_name = getattr(self.mean_model, "name", type(self.mean_model).__name__)
         return f"{base_name} (중심 μ: 피처 {len(self.mean_model.features)}개) + HAR 변동성 σ(x) × OOS 잔차 Z"
+
+
+class DistributionEvalModel:
+    """walk_forward·open_period를 거쳐 지평 분포 모델과 B1(HAR) 기준선 예측을 함께 내는 평가 래퍼."""
+
+    def __init__(self, mean_model, horizon: int, target_date_col: str | None = None, min_history_years: int = 3):
+        mean_model = _build_model_spec(mean_model)
+        self.mean_model = mean_model
+        self.horizon = int(horizon)
+        self.target_date_col = target_date_col
+        self.min_history_years = int(min_history_years)
+        self.name = f"DistributionEval(h={self.horizon})"
+        self.features = list(dict.fromkeys(list(mean_model.features) + list(HAR_FEATURES)))
+
+    def fit(self, data, rows, y):
+        rows = np.asarray(rows, dtype=int)
+        y_arr = np.asarray(y, dtype=float)
+        self.dist_model_ = HorizonDistributionModel(copy.deepcopy(self.mean_model), horizon=self.horizon).fit(
+            data, rows, y_arr
+        )
+        self.b1_model_ = DistributionModel(mean_features=[], scale_features=[], har=True).fit(data, rows, y_arr)
+
+        if isinstance(data.index, pd.DatetimeIndex):
+            start_yr = int(data.index[rows].year.min()) + self.min_history_years
+            td_col = self.target_date_col or f"target_date_{self.horizon}"
+            oos_m, oos_b1 = [], []
+            for tr, va in _expanding_oos_splits(data, rows, td_col, start_yr):
+                sub_m = HorizonDistributionModel(copy.deepcopy(self.mean_model), horizon=self.horizon).fit(
+                    data, rows[tr], y_arr[tr]
+                )
+                sub_b1 = DistributionModel(mean_features=[], scale_features=[], har=True).fit(
+                    data, rows[tr], y_arr[tr]
+                )
+                oos_m.append(sub_m.residuals(data, rows[va], y_arr[va]))
+                oos_b1.append(sub_b1.residuals(data, rows[va], y_arr[va]))
+            if oos_m:
+                self.dist_model_.calibrate(np.concatenate(oos_m))
+                self.b1_model_.calibrate(np.concatenate(oos_b1))
+        return self
+
+    def predict(self, data, rows) -> pd.DataFrame:
+        mu_m, sigma_m = self.dist_model_.distribution(data, rows)
+        _, sigma_b1 = self.b1_model_.distribution(data, rows)
+        q_m = self.dist_model_.quantiles(data, rows)
+        prob_up = self.dist_model_.prob_up(data, rows)
+        return pd.DataFrame({
+            "mu_m": mu_m,
+            "sigma_m": sigma_m,
+            "sigma_b1": sigma_b1,
+            "low": q_m[:, 0],
+            "mid": q_m[:, 1],
+            "high": q_m[:, 2],
+            "prob_up": prob_up,
+        }, index=data.index[rows])
 
 
 RESEARCH_MODELS = {
@@ -1873,6 +1997,7 @@ RESEARCH_MODELS = {
     "CausalFeatureSelectorModel": CausalFeatureSelectorModel,
     "CalibratedClassifierModel": CalibratedClassifierModel,
     "HorizonDistributionModel": HorizonDistributionModel,
+    "DistributionEvalModel": DistributionEvalModel,
 }
 
 

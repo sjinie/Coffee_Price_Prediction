@@ -125,6 +125,38 @@ def test_api_reads_active_model_rows(conn, monkeypatch):
     assert client.get("/api/status").json()["runs"][0]["status"] == "success"
 
 
+def test_cutover_latest_and_history_align_serving_horizons_while_preserving_legacy_5d(conn, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from coffee.api import HORIZONS, app
+
+    # 전환 중 레거시 2026-10-06 모델(5·20·60)이 활성이어도 latest와 history의 서빙 지평(20·60·120)은 같아야 한다.
+    db.activate_model(conn, "2026-10-06", "2025-12-31", {"distribution": {"horizons": {}}})
+    rows = [forecast(date(2026, 12, 7), h, version="2026-10-06", kind="live") for h in (5, 20, 60)]
+    # 5일 레거시 행만 더 최신 날짜에 있는 경계 상황에서도 20·60의 최신 기준일(12-07)을 잃지 않는다.
+    rows.append(forecast(date(2026, 12, 8), 5, version="2026-10-06", kind="live"))
+    db.insert_forecasts(conn, rows)
+    conn.commit()
+    assert conn.execute("SELECT count(*) AS n FROM forecasts WHERE horizon = 5").fetchone()["n"] == 2
+
+    monkeypatch.setenv("DATABASE_URL", URL)
+    client = TestClient(app)
+
+    latest = client.get("/api/forecasts/latest").json()
+    assert [row["horizon"] for row in latest] == [20, 60]
+    assert {row["origin_date"] for row in latest} == {"2026-12-07"}
+    assert all(row["horizon"] in HORIZONS for row in latest)
+
+    for item in latest:
+        history_res = client.get("/api/forecasts/history", params={"horizon": item["horizon"], "days": 3650})
+        assert history_res.status_code == 200
+        assert [row["origin_date"] for row in history_res.json()] == ["2026-12-07"]
+
+    assert client.get("/api/forecasts/history", params={"horizon": 5}).status_code == 422
+    res_120 = client.get("/api/forecasts/history", params={"horizon": 120, "days": 3650})
+    assert res_120.status_code == 200 and res_120.json() == []
+
+
 WEATHER_FIELDS = ("precip", "t_mean", "t_min", "t_max")
 
 
