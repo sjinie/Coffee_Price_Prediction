@@ -1,0 +1,24 @@
+# Orca 워크트리 훅. 스크립트는 워크트리 폴더에서 실행된다.
+# ORCA_ROOT_PATH: 원래 저장소, ORCA_WORKTREE_PATH: 새 워크트리
+# CI(.github/workflows/ci.yml)와 같은 의존성을 설치한다. Python은 AGENTS.md의 외부 venv를 같이 쓴다.
+scripts:
+  setup: |
+    set -euo pipefail
+    VENV="$HOME/.virtualenvs/coffee-price-prediction"
+    [ -x "$VENV/bin/python" ] || python3.12 -m venv "$VENV"
+    if command -v uv >/dev/null; then
+      uv pip install --python "$VENV/bin/python" -r requirements.txt
+    else
+      "$VENV/bin/python" -m pip install -r requirements.txt
+    fi
+    (cd frontend && npm ci)
+    # git에 없는 수집 데이터와 비밀값은 원래 저장소 것을 링크한다(복사하면 갈라진다).
+    for f in data .env; do
+      if [ -e "$ORCA_ROOT_PATH/$f" ] && [ ! -e "$f" ]; then ln -s "$ORCA_ROOT_PATH/$f" "$f"; fi
+    done
+  archive: |
+    set -uo pipefail
+    # 이 워크트리에서 띄운 compose 컨테이너만 내린다. -v를 쓰지 않아 DB 볼륨은 남긴다.
+    if command -v docker >/dev/null && [ -n "$(docker compose ps -q 2>/dev/null)" ]; then
+      docker compose down --remove-orphans
+    fi
