@@ -91,11 +91,11 @@ def test_climate_summary_counts_cold_days_and_keeps_frost_feature_in_winter(sour
 def test_targets_use_actual_prices_and_skip_missing(sources):
     sources["prices"].loc[sources["prices"]["date"] == "2016-03-10", "close"] = np.nan
     data = build_dataset(sources)
-    assert np.isnan(data.loc["2016-03-10", "y_5"])
+    assert np.isnan(data.loc["2016-03-10", "y_20"])
     origin = data.index.get_loc(pd.Timestamp("2016-03-01"))
-    expected = np.log(data["close"].iloc[origin + 5] / data["close"].iloc[origin])
-    assert np.isclose(data["y_5"].iloc[origin], expected)
-    assert data["target_date_5"].iloc[origin] == data.index[origin + 5]
+    expected = np.log(data["close"].iloc[origin + 20] / data["close"].iloc[origin])
+    assert np.isclose(data["y_20"].iloc[origin], expected)
+    assert data["target_date_20"].iloc[origin] == data.index[origin + 20]
     assert not np.isnan(data.loc["2016-03-11", "ret_1"])  # 피처는 마지막으로 알려진 종가로 계산
     daily = np.log(data["close"]).diff()
     assert np.isclose(data["v_20"].iloc[origin], np.log(daily.iloc[origin + 1: origin + 21].std()))

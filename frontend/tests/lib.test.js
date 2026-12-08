@@ -8,6 +8,7 @@ import {
 } from '../src/lib.js'
 
 test('지평별 모델 이름은 지평 항목이 묶음보다 우선하고, 그 지평의 모델이 없으면 null이다', () => {
+  assert.deepEqual(lib.HORIZONS, [20, 60, 120])
   const metadata = {
     direction: { algorithm: 'LightGBM', horizons: { 5: {}, 20: { algorithm: 'Logistic' } } },
     volatility: { algorithm: 'HAR', horizons: { 20: {} } },

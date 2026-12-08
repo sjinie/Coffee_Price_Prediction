@@ -68,6 +68,56 @@ EXTRA_GROUPS = {
 EXTRA_FEATURES = [name for group in EXTRA_GROUPS.values() for name in group]
 # 통합 분포 모델(노트북 07)의 희소 신호. 기사가 없는 날과 수집 전 기간은 0(중립)이다.
 NEWS_FEATURES = ["news_score"]
+# 연구용 후보 소스 피처(Run 1). 예측에 쓸지는 Run 2에서 정한다.
+CANDIDATE_FEATURES = ["cot_net_oi", "cot_net_oi_chg_4w", "dollar_chg_20", "dollar_chg_60", "log_vix", "vix_chg_20"]
+
+# Run 2–4에서 사용한 기본 정상 피처 45개(노트북 12 기준 유지·그대로 둠, 후보 소스 제외)
+STATIONARY_BASE_45 = [
+    "ret_1", "ret_5", "ret_20", "ret_60", "vol_5", "vol_20", "vol_60", "ma_gap_60",
+    "log_vol_5", "log_vol_20", "log_vol_60", "vol_ratio_5_60", "vol_ratio_20_60",
+    "brl_chg_20", "cop_chg_20", "oil_chg_20", "freight_chg_60", "brl_chg_60", "oil_chg_60", "freight_chg_120",
+    "br_sul_minas_rain_anom", "br_sul_minas_spi90", "br_sul_minas_heat_anom",
+    "br_cerrado_rain_anom", "br_cerrado_spi90", "br_cerrado_heat_anom",
+    "br_alta_mogiana_rain_anom", "br_alta_mogiana_spi90", "br_alta_mogiana_heat_anom",
+    "co_huila_rain_anom", "co_huila_spi90", "co_huila_heat_anom",
+    "enso_chg_3m", "br_rain90_z", "br_heat30_z", "br_drought_days90", "co_wet_days90",
+    "br_cold_days30", "enso_state", "br_tmin7_z_frost", "br_rain30_z_flowering",
+    "month_sin", "month_cos", "biennial_sin", "biennial_cos",
+]
+
+# Run 1에서 비정상으로 분류됐으나 20일 차분 시 정상화되는 18개 피처(log_vix는 vix_chg_20으로 이미 포함)
+DIFF_20_SOURCES = [
+    "br_sul_minas_temp_anom", "br_sul_minas_cold_anom",
+    "br_cerrado_temp_anom", "br_cerrado_cold_anom",
+    "br_alta_mogiana_temp_anom", "br_alta_mogiana_cold_anom",
+    "co_huila_temp_anom",
+    "co_caldas_rain_anom", "co_caldas_spi90", "co_caldas_temp_anom",
+    "co_antioquia_rain_anom", "co_antioquia_spi90", "co_antioquia_temp_anom",
+    "enso", "br_temp30_z", "br_tmin7_z", "co_rain90_z", "co_temp30_z",
+]
+
+ENGINEERED_GROUPS = {
+    "stationary_diff": [f"{col}_diff_20" for col in DIFF_20_SOURCES],
+    "long_price": [
+        "ret_120", "ret_250", "ma_gap_120", "ma_gap_250", "zscore_120", "zscore_250",
+        "runup_250", "drawdown_250", "big_move_n20", "vol_120", "vol_ratio_20_120", "vol_ratio_60_120", "ret_skew_60",
+    ],
+    "producer_fx": [
+        "kc_brl_chg_20", "kc_brl_chg_60", "kc_brl_chg_120", "kc_cop_chg_20", "kc_cop_chg_60",
+        "kc_dollar_chg_60", "kc_oil_spread_60", "brl_accel_20_60", "dollar_accel_20_60",
+    ],
+    "climate_agro": [
+        "supply_stress_idx", "br_rain90_z_ma60", "co_huila_spi90_ma60", "co_huila_heat_ma60",
+        "br_rain90_z_chg_20", "co_huila_spi90_chg_20", "supply_stress_chg_20",
+        "enso_x_biennial_sin", "enso_x_biennial_cos", "enso_x_month_sin", "enso_x_month_cos",
+        "enso_x_br_rain90", "enso_x_co_spi90",
+        "br_cold_excess_21", "br_cold_since", "br_drought_excess_63", "br_drought_since",
+    ],
+    "positioning_risk": [
+        "cot_net_oi_chg_60", "cot_z_250", "cot_net_pct_3y", "cot_x_ret60", "vix_z_250",
+    ],
+}
+ENGINEERED_FEATURES = [name for group in ENGINEERED_GROUPS.values() for name in group]
 
 
 def trading_sessions(start, end) -> pd.DatetimeIndex:
@@ -99,6 +149,29 @@ def asof(values: pd.DataFrame, sessions: pd.DatetimeIndex, max_age: pd.Timedelta
     return joined.set_index("date")
 
 
+RESEARCH_MIN_OBS = {5: 4, 20: 19, 60: 58}  # 연구 경로: 교체일·종가 없는 날의 결측을 건너뛰고 계산한다
+
+
+def _price_features(level: pd.Series, daily: pd.Series, min_obs: dict[int, int] | None = None) -> pd.DataFrame:
+    """가격 수준(결측 없이 이어진 값)과 일간 로그수익률에서 ret_*, vol_*, log_vol_*, ma_gap_60, vol_ratio_*를 만든다.
+
+    min_obs는 변동성 창(5·20·60거래일)마다 필요한 최소 관측 수다. None이면 창 길이와 같다(지금의 운영 동작).
+    """
+    log_price = np.log(level)
+    features = pd.DataFrame(index=level.index)
+    for days in (1, 5, 20, 60):
+        features[f"ret_{days}"] = log_price - log_price.shift(days)
+    for days in (5, 20, 60):
+        required = days if min_obs is None else min_obs[days]
+        features[f"vol_{days}"] = daily.rolling(days, min_periods=required).std()
+        features[f"log_vol_{days}"] = np.log(features[f"vol_{days}"])  # 변동성 모델(HAR)용
+    features["ma_gap_60"] = log_price - np.log(level.rolling(60, min_periods=60).mean())
+    # 단기 위험: 최근 변동성이 평소(60일)보다 얼마나 큰가
+    features["vol_ratio_5_60"] = features["vol_5"] / features["vol_60"]
+    features["vol_ratio_20_60"] = features["vol_20"] / features["vol_60"]
+    return features
+
+
 def price_features(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     """가격 피처.
 
@@ -108,19 +181,8 @@ def price_features(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataF
     """
     close = prices.set_index("date")["close"].reindex(sessions)
     known = close.ffill()
-    log_price = np.log(known)
-    daily = log_price.diff()
-    features = pd.DataFrame({"close": close}, index=sessions)
-    for days in (1, 5, 20, 60):
-        features[f"ret_{days}"] = log_price - log_price.shift(days)
-    for days in (5, 20, 60):
-        features[f"vol_{days}"] = daily.rolling(days, min_periods=days).std()
-        features[f"log_vol_{days}"] = np.log(features[f"vol_{days}"])  # 변동성 모델(HAR)용
-    features["ma_gap_60"] = log_price - np.log(known.rolling(60, min_periods=60).mean())
-    # 단기 위험: 최근 변동성이 평소(60일)보다 얼마나 큰가
-    features["vol_ratio_5_60"] = features["vol_5"] / features["vol_60"]
-    features["vol_ratio_20_60"] = features["vol_20"] / features["vol_60"]
-    return features
+    daily = np.log(known).diff()
+    return pd.DataFrame({"close": close}, index=sessions).join(_price_features(known, daily))
 
 
 def _quantile(ordered: list, p: float) -> float:
@@ -382,6 +444,41 @@ def cycle_features(sessions: pd.DatetimeIndex) -> pd.DataFrame:
     }, index=sessions)
 
 
+def candidate_features(sources: dict, sessions: pd.DatetimeIndex) -> pd.DataFrame:
+    """후보 소스 피처.
+
+    - cot_net_oi: (noncomm_long − noncomm_short) / open_interest. 쓸 수 있는 날은 집계일 + 7일과
+      설정의 delayed 표가 정한 날 가운데 늦은 쪽이다. 쓸 수 있게 된 날부터 14일이 지난 값은 결측이다.
+    - cot_net_oi_chg_4w: cot_net_oi의 20거래일 변화.
+    - dollar_chg_20, dollar_chg_60: 달러 인덱스 종가의 로그 변화. 관측 다음 날부터 쓴다(페소 환율과 같은 규칙).
+    - log_vix, vix_chg_20: VIX의 로그와 그 20거래일 변화. 공개일 다음 날부터 쓴다(기존 거시 지표와 같은 규칙).
+    """
+    cot_spec = SETTINGS["candidates"]["cot"]
+    raw_cot = sources["candidate_cot"].dropna(subset=["noncomm_long", "noncomm_short", "open_interest"])
+    raw_cot = raw_cot[raw_cot["open_interest"] > 0]
+    available = raw_cot["date"] + pd.Timedelta(days=cot_spec["availability_lag_days"])
+    for delay in cot_spec["delayed"]:
+        in_range = raw_cot["date"].between(pd.Timestamp(delay["from"]), pd.Timestamp(delay["to"]))
+        available = available.where(~in_range, available.clip(lower=pd.Timestamp(delay["available"])))
+    cot_values = pd.DataFrame({
+        "observed_at": raw_cot["date"],
+        "available_at": available,
+        "value": (raw_cot["noncomm_long"] - raw_cot["noncomm_short"]) / raw_cot["open_interest"],
+    })
+    cot = asof(cot_values, sessions, MAX_AGE["daily"])["value"]
+    dollar = _series(sources, "candidate_dollar", sessions, 1, "daily", column="close", release=None)
+    vix = _series(sources, "candidate_vix", sessions, 1, "daily")
+    log_vix = np.log(vix)
+    return pd.DataFrame({
+        "cot_net_oi": cot,
+        "cot_net_oi_chg_4w": cot.diff(20),
+        "dollar_chg_20": np.log(dollar).diff(20),
+        "dollar_chg_60": np.log(dollar).diff(60),
+        "log_vix": log_vix,
+        "vix_chg_20": log_vix.diff(20),
+    }, index=sessions)
+
+
 def targets(close: pd.Series) -> pd.DataFrame:
     """y_h = ln(P[t+h] / P[t]), v_h = ln(t+1~t+h 일간 수익률의 표준편차). 가격이 없으면 결측이다."""
     sessions = pd.Series(close.index, index=close.index)
@@ -413,3 +510,294 @@ def add_news(data: pd.DataFrame, articles: pd.DataFrame | None, mode: str) -> pd
     if articles is None or articles.empty:
         return data.assign(news_score=0.0)
     return data.assign(news_score=daily_news(articles, data.index, mode)["news_score"].fillna(0.0))
+
+
+# 극단치 피처(Run 4). 기준값은 바꿔 보지 않는 실험이라 인자로 열지 않고 여기 한 곳에 둔다.
+TAIL_FEATURES = ["big_move_n20", "drawdown_250", "cot_net_pct_3y", "br_cold_excess_21", "br_cold_since",
+                 "br_drought_excess_63", "br_drought_since"]
+BIG_MOVE_SIGMA = 2        # |ret_t| > 2·sigma_{t−1}이면 큰 움직임
+BIG_MOVE_WINDOW = 20
+DRAWDOWN_WINDOW = 250
+COT_PCT_WINDOW = 756      # 직전 약 3년
+COT_PCT_MIN_OBS = 504     # 직전 창에서 결측이 아닌 값이 이보다 적으면 결측
+COLD_Z = -2
+COLD_WINDOW = 21
+DROUGHT_Z = -1.5
+DROUGHT_WINDOW = 63
+SINCE_CAP = 250
+
+
+def _cot_percentile(cot: pd.Series) -> pd.Series:
+    """직전 COT_PCT_WINDOW행(오늘 제외)의 결측 아닌 값 가운데 오늘 값보다 작은 값의 비율."""
+    values = cot.to_numpy(float)
+    out = np.full(len(values), np.nan)
+    for t in range(len(values)):
+        past = values[max(0, t - COT_PCT_WINDOW):t]
+        past = past[~np.isnan(past)]
+        if not np.isnan(values[t]) and len(past) >= COT_PCT_MIN_OBS:
+            out[t] = np.mean(past < values[t])
+    return pd.Series(out, index=cot.index)
+
+
+def _rows_since(z: pd.Series, threshold: float) -> pd.Series:
+    """z ≤ threshold였던 가장 최근 행부터 지난 행 수(SINCE_CAP에서 자름). 첫 유효값 앞은 결측."""
+    position = np.arange(len(z))
+    last_hit = pd.Series(np.where(z <= threshold, position, np.nan), index=z.index).ffill()
+    since = (position - last_hit).clip(upper=SINCE_CAP).fillna(SINCE_CAP)
+    return since.where(z.notna().cummax())
+
+
+def tail_features(frame: pd.DataFrame) -> pd.DataFrame:
+    """극단치 피처 7개(TAIL_FEATURES의 순서와 이름). frame은 거래일이 한 행인 표이고
+    열 ret, log_price, sigma, cot_net_oi, br_tmin7_z_frost, br_rain90_z를 가진다(dataset.build의 결과).
+    돌려주는 표의 인덱스는 frame과 같다. 모든 값은 그 행과 그 앞 행의 입력만으로 계산한다."""
+    prev_sigma = frame["sigma"].shift(1)
+    # 수익률 결측은 0(비교가 False), 전날 sigma 결측은 결측
+    big = (frame["ret"].abs() > BIG_MOVE_SIGMA * prev_sigma).astype(float).where(prev_sigma.notna())
+    log_price = frame["log_price"]
+    frost, rain = frame["br_tmin7_z_frost"], frame["br_rain90_z"]
+    cot_pct = _cot_percentile(frame["cot_net_oi"]) if "cot_net_oi" in frame.columns else pd.Series(np.nan, index=frame.index)
+    return pd.DataFrame({
+        "big_move_n20": big.rolling(BIG_MOVE_WINDOW, min_periods=BIG_MOVE_WINDOW).sum(),
+        "drawdown_250": log_price - log_price.rolling(DRAWDOWN_WINDOW, min_periods=DRAWDOWN_WINDOW).max(),
+        "cot_net_pct_3y": cot_pct,
+        "br_cold_excess_21": (COLD_Z - frost).clip(lower=0).rolling(COLD_WINDOW, min_periods=COLD_WINDOW).sum(),
+        "br_cold_since": _rows_since(frost, COLD_Z),
+        "br_drought_excess_63": (DROUGHT_Z - rain).clip(lower=0).rolling(DROUGHT_WINDOW, min_periods=DROUGHT_WINDOW).sum(),
+        "br_drought_since": _rows_since(rain, DROUGHT_Z),
+    }, index=frame.index)
+
+
+def _rolling_z(series: pd.Series, window: int = 250, min_periods: int = 120) -> pd.Series:
+    """과거 창(오늘 포함)만의 평균·표준편차로 계산한 인과적 z-score."""
+    mean = series.rolling(window, min_periods=min_periods).mean()
+    std = series.rolling(window, min_periods=min_periods).std()
+    return ((series - mean) / std.where(std > 0)).where(series.notna())
+
+
+def engineered_features(frame: pd.DataFrame, sources: dict | None = None) -> pd.DataFrame:
+    """20·60·120거래일 재편용 도메인 엔지니어링 피처.
+
+    frame은 coffee.dataset.build의 결과(보정 가격·거시·기후·후보 피처 포함)이며,
+    모든 계산은 각 행 t 이하의 과거 값만 사용한다. 반환 열 순서는 ENGINEERED_FEATURES와 같다.
+    """
+    _ = sources  # 호출 인터페이스를 dataset.build 입력과 맞추되 실제 계산은 frame의 as-of 열만 쓴다
+    log_p = frame["log_price"]
+    level = np.exp(log_p)
+    ret = frame["ret"]
+    tail = tail_features(frame)
+
+    out = {}
+    for col in DIFF_20_SOURCES:
+        out[f"{col}_diff_20"] = frame[col].diff(20)
+
+    ret_120 = log_p - log_p.shift(120)
+    vol_120 = ret.rolling(120, min_periods=114).std()
+    out.update({
+        "ret_120": ret_120,
+        "ret_250": log_p - log_p.shift(250),
+        "ma_gap_120": log_p - np.log(level.rolling(120, min_periods=120).mean()),
+        "ma_gap_250": log_p - np.log(level.rolling(250, min_periods=250).mean()),
+        "zscore_120": _rolling_z(log_p, 120, 120),
+        "zscore_250": _rolling_z(log_p, 250, 250),
+        "runup_250": log_p - log_p.rolling(250, min_periods=250).min(),
+        "drawdown_250": tail["drawdown_250"],
+        "big_move_n20": tail["big_move_n20"],
+        "vol_120": vol_120,
+        "vol_ratio_20_120": frame["vol_20"] / vol_120,
+        "vol_ratio_60_120": frame["vol_60"] / vol_120,
+        "ret_skew_60": ret.rolling(60, min_periods=55).skew(),
+    })
+
+    nan_series = pd.Series(np.nan, index=frame.index)
+    kc_dollar_chg_60 = frame["ret_60"] + frame["dollar_chg_60"] if "dollar_chg_60" in frame.columns else nan_series
+    dollar_accel_20_60 = (
+        frame["dollar_chg_20"] - frame["dollar_chg_60"] / 3.0
+        if {"dollar_chg_20", "dollar_chg_60"} <= set(frame.columns)
+        else nan_series
+    )
+    out.update({
+        "kc_brl_chg_20": frame["ret_20"] + frame["brl_chg_20"],
+        "kc_brl_chg_60": frame["ret_60"] + frame["brl_chg_60"],
+        "kc_brl_chg_120": ret_120 + frame["brl_chg_120"],
+        "kc_cop_chg_20": frame["ret_20"] + frame["cop_chg_20"],
+        "kc_cop_chg_60": frame["ret_60"] + frame["cop_chg_60"],
+        "kc_dollar_chg_60": kc_dollar_chg_60,
+        "kc_oil_spread_60": _rolling_z(frame["ret_60"], 250, 120) - _rolling_z(frame["oil_chg_60"], 250, 120),
+        "brl_accel_20_60": frame["brl_chg_20"] - frame["brl_chg_60"] / 3.0,
+        "dollar_accel_20_60": dollar_accel_20_60,
+    })
+
+    supply_stress = (-frame["br_rain90_z"] + frame["br_heat30_z"] + frame["co_rain90_z"] + frame["co_temp30_z"]) / 4.0
+    out.update({
+        "supply_stress_idx": supply_stress,
+        "br_rain90_z_ma60": frame["br_rain90_z"].rolling(60, min_periods=50).mean(),
+        "co_huila_spi90_ma60": frame["co_huila_spi90"].rolling(60, min_periods=50).mean(),
+        "co_huila_heat_ma60": frame["co_huila_heat_anom"].rolling(60, min_periods=50).mean(),
+        "br_rain90_z_chg_20": frame["br_rain90_z"].diff(20),
+        "co_huila_spi90_chg_20": frame["co_huila_spi90"].diff(20),
+        "supply_stress_chg_20": supply_stress.diff(20),
+        "enso_x_biennial_sin": frame["enso_state"] * frame["biennial_sin"],
+        "enso_x_biennial_cos": frame["enso_state"] * frame["biennial_cos"],
+        "enso_x_month_sin": frame["enso_state"] * frame["month_sin"],
+        "enso_x_month_cos": frame["enso_state"] * frame["month_cos"],
+        "enso_x_br_rain90": frame["enso_state"] * frame["br_rain90_z"],
+        "enso_x_co_spi90": frame["enso_state"] * frame["co_huila_spi90"],
+        "br_cold_excess_21": tail["br_cold_excess_21"],
+        "br_cold_since": tail["br_cold_since"],
+        "br_drought_excess_63": tail["br_drought_excess_63"],
+        "br_drought_since": tail["br_drought_since"],
+    })
+
+    cot_chg_60 = frame["cot_net_oi"].diff(60) if "cot_net_oi" in frame.columns else nan_series
+    cot_z_250 = _rolling_z(frame["cot_net_oi"], 250, 120) if "cot_net_oi" in frame.columns else nan_series
+    cot_x_ret60 = frame["cot_net_oi"] * frame["ret_60"] if "cot_net_oi" in frame.columns else nan_series
+    vix_z_250 = _rolling_z(frame["log_vix"], 250, 120) if "log_vix" in frame.columns else nan_series
+    out.update({
+        "cot_net_oi_chg_60": cot_chg_60,
+        "cot_z_250": cot_z_250,
+        "cot_net_pct_3y": tail["cot_net_pct_3y"],
+        "cot_x_ret60": cot_x_ret60,
+        "vix_z_250": vix_z_250,
+    })
+
+    return pd.DataFrame(out, index=frame.index)[ENGINEERED_FEATURES]
+
+
+COMPRESSED_FEATURES = ["br_rain30_anom", "vol_spread_20_60", "vol_spread_5_20"]
+
+
+def compressed_features(frame: pd.DataFrame) -> pd.DataFrame:
+    """상관이 높아 다중공선성을 유발하는 피처 군집을 인과적 합성·직교 변수 3개로 압축한다."""
+    return pd.DataFrame({
+        "br_rain30_anom": frame[
+            ["br_sul_minas_rain_anom", "br_cerrado_rain_anom", "br_alta_mogiana_rain_anom"]
+        ].mean(axis=1, skipna=False),
+        "vol_spread_20_60": frame["log_vol_20"] - frame["log_vol_60"],
+        "vol_spread_5_20": frame["log_vol_5"] - frame["log_vol_20"],
+    }, index=frame.index)[COMPRESSED_FEATURES]
+
+
+ALL_107_FEATURES = STATIONARY_BASE_45 + ENGINEERED_FEATURES
+BASE_CLIMATE_FEATURES = STATIONARY_BASE_45 + ENGINEERED_GROUPS["climate_agro"]
+CLIMATE_CYCLE_FEATURES = sorted(
+    set(FEATURE_GROUPS["climate"] + FEATURE_GROUPS["cycle"] + ENGINEERED_GROUPS["climate_agro"])
+    & set(ALL_107_FEATURES)
+)
+SERVING_FEATURE_GROUPS = {
+    "price": STATIONARY_BASE_45[:13],
+    "macro": STATIONARY_BASE_45[13:17],
+    "climate": STATIONARY_BASE_45[20:33],
+    "cycle": STATIONARY_BASE_45[41:45],
+    "climate_summary": STATIONARY_BASE_45[33:41],
+    "macro_long": STATIONARY_BASE_45[17:20],
+    "climate_agro": list(ENGINEERED_GROUPS["climate_agro"]),
+}
+
+COMPRESSED_SERVING_GROUPS = {
+    "price": ["ret_5", "ret_20", "ret_60", "log_vol_60", "vol_spread_20_60", "vol_spread_5_20"],
+    "macro": ["brl_chg_60", "cop_chg_20", "oil_chg_60", "freight_chg_60"],
+    "brazil_climate": [
+        "br_rain30_anom", "br_rain90_z", "br_rain90_z_ma60", "br_heat30_z",
+        "br_drought_excess_63", "br_drought_since",
+        "br_tmin7_z_frost", "br_cold_excess_21", "br_cold_since", "br_rain30_z_flowering",
+    ],
+    "colombia_climate": [
+        "co_huila_spi90_ma60", "co_huila_spi90_chg_20", "co_huila_heat_anom", "co_huila_heat_ma60",
+    ],
+    "cycle_enso": [
+        "enso_state", "enso_chg_3m", "month_sin", "month_cos", "biennial_sin", "biennial_cos",
+        "enso_x_biennial_sin", "enso_x_biennial_cos", "enso_x_month_sin", "enso_x_month_cos",
+        "enso_x_br_rain90", "enso_x_co_spi90",
+    ],
+}
+COMPRESSED_SERVING_FEATURES = [name for group in COMPRESSED_SERVING_GROUPS.values() for name in group]
+COMPRESSED_CLIMATE_CYCLE_FEATURES = (
+    COMPRESSED_SERVING_GROUPS["brazil_climate"]
+    + COMPRESSED_SERVING_GROUPS["colombia_climate"]
+    + COMPRESSED_SERVING_GROUPS["cycle_enso"]
+)
+
+# 데이터를 보지 않고 사전 고정한 경제 이론 부호 (+1 상승 압력, -1 하락 압력)
+ECONOMIC_SIGN_PRIORS = {
+    "br_rain90_z": -1, "br_rain90_z_ma60": -1, "br_rain90_z_chg_20": -1, "br_rain30_anom": -1,
+    "br_sul_minas_rain_anom": -1, "br_sul_minas_spi90": -1,
+    "br_cerrado_rain_anom": -1, "br_cerrado_spi90": -1,
+    "br_alta_mogiana_rain_anom": -1, "br_alta_mogiana_spi90": -1,
+    "br_drought_days90": 1, "br_drought_excess_63": 1, "br_drought_since": -1,
+    "br_heat30_z": 1, "br_sul_minas_heat_anom": 1, "br_cerrado_heat_anom": 1, "br_alta_mogiana_heat_anom": 1,
+    "br_tmin7_z_frost": -1, "br_cold_days30": 1, "br_cold_excess_21": 1, "br_cold_since": -1,
+    "co_rain90_z": 1, "co_huila_rain_anom": 1, "co_huila_spi90": 1, "co_huila_spi90_ma60": 1, "co_wet_days90": 1,
+    "co_huila_heat_anom": 1, "co_huila_heat_ma60": 1,
+    "supply_stress_idx": 1, "supply_stress_chg_20": 1, "enso_state": 1,
+    "brl_chg_20": -1, "brl_chg_60": -1, "brl_chg_120": -1, "brl_accel_20_60": -1,
+    "cop_chg_20": -1, "cop_chg_60": -1,
+    "dollar_chg_20": -1, "dollar_chg_60": -1, "dollar_accel_20_60": -1,
+    "freight_chg_60": 1, "freight_chg_120": 1,
+    "cot_net_oi": -1, "cot_net_oi_chg_4w": -1, "cot_net_oi_chg_60": -1, "cot_z_250": -1, "cot_net_pct_3y": -1,
+    "ma_gap_120": -1, "ma_gap_250": -1, "zscore_120": -1, "zscore_250": -1,
+    "ret_250": -1, "runup_250": -1, "drawdown_250": -1,
+}
+
+
+def collinearity_report(frame: pd.DataFrame, columns: list[str], corr_threshold: float = 0.7) -> dict:
+    """피처 집합의 쌍별 상관계수, 조건수(condition number), VIF(분산팽창지수) 요약을 반환한다."""
+    cols = list(columns)
+    clean = frame[cols].dropna() if cols else pd.DataFrame(index=frame.index)
+    if not cols or len(clean) < 2:
+        return {
+            "n_rows": int(len(clean)),
+            "n_features": int(len(cols)),
+            "max_abs_corr": 0.0,
+            "top_corr_pair": None,
+            "high_corr_pairs": [],
+            "condition_number": 1.0,
+            "max_vif": 1.0 if cols else 0.0,
+            "max_vif_feature": cols[0] if cols else None,
+            "vif_gt_5": 0,
+            "vif_gt_10": 0,
+            "vifs": {col: 1.0 for col in cols},
+        }
+
+    corr_df = clean.corr().fillna(0.0)
+    corr_mat = corr_df.to_numpy(float, copy=True)
+    np.fill_diagonal(corr_mat, 1.0)
+
+    rows_i, cols_j = np.triu_indices(len(cols), k=1)
+    if len(rows_i) > 0:
+        abs_vals = np.abs(corr_mat[rows_i, cols_j])
+        best_idx = int(np.argmax(abs_vals))
+        max_abs_corr = float(abs_vals[best_idx])
+        top_corr_pair = [cols[rows_i[best_idx]], cols[cols_j[best_idx]]]
+        high_corr_pairs = sorted(
+            [
+                {"a": cols[i], "b": cols[j], "corr": float(corr_mat[i, j])}
+                for i, j in zip(rows_i, cols_j)
+                if abs(corr_mat[i, j]) >= corr_threshold
+            ],
+            key=lambda item: abs(item["corr"]),
+            reverse=True,
+        )
+    else:
+        max_abs_corr = 0.0
+        top_corr_pair = None
+        high_corr_pairs = []
+
+    eig = np.linalg.eigvalsh(corr_mat)
+    condition_number = float(np.sqrt(max(float(eig.max()), 0.0) / max(float(eig.min()), 1e-12)))
+    vif_vals = np.diag(np.linalg.pinv(corr_mat))
+    vifs = {col: float(v) for col, v in zip(cols, vif_vals)}
+    max_vif_feature = max(vifs, key=vifs.get)
+    return {
+        "n_rows": int(len(clean)),
+        "n_features": int(len(cols)),
+        "max_abs_corr": max_abs_corr,
+        "top_corr_pair": top_corr_pair,
+        "high_corr_pairs": high_corr_pairs,
+        "condition_number": condition_number,
+        "max_vif": float(vifs[max_vif_feature]),
+        "max_vif_feature": max_vif_feature,
+        "vif_gt_5": int(sum(1 for v in vif_vals if v > 5.0)),
+        "vif_gt_10": int(sum(1 for v in vif_vals if v > 10.0)),
+        "vifs": vifs,
+    }

@@ -22,8 +22,7 @@ def conn():
         yield conn
 
 
-def forecast(origin, horizon, kind="backfill", version="v1", prob=0.6):
-    ranged = horizon != 5  # 5일 행은 피처가 빠져 예측값이 결측인 경우(NaN → NULL)로 쓴다
+def forecast(origin, horizon, kind="backfill", version="v1", prob=0.6, ranged=True):
     return {"model_version": version, "origin_date": origin, "horizon": horizon,
             "target_date": origin + timedelta(days=1), "origin_close": 300.0,
             "predicted_return": np.float64(0.01) if ranged else np.nan,
@@ -64,12 +63,12 @@ def test_only_one_model_is_active_and_forecasts_are_never_overwritten(conn):
     db.activate_model(conn, "v1", "2025-12-31", {})
     assert db.read_active_model(conn)["model_version"] == "v1"
 
-    rows = [forecast(date(2026, 9, 30), h) for h in (5, 20, 60)]
+    rows = [forecast(date(2026, 9, 30), h, ranged=(h != 20)) for h in (20, 60, 120)]
     assert db.insert_forecasts(conn, rows) == 3
-    assert db.insert_forecasts(conn, [forecast(date(2026, 9, 30), 20, kind="live", prob=0.1)]) == 0  # backfill이 이미 있음
-    stored = conn.execute("SELECT * FROM forecasts WHERE horizon = 5").fetchone()
+    assert db.insert_forecasts(conn, [forecast(date(2026, 9, 30), 60, kind="live", prob=0.1)]) == 0  # backfill이 이미 있음
+    stored = conn.execute("SELECT * FROM forecasts WHERE horizon = 20").fetchone()
     assert stored["price_low"] is None and stored["kind"] == "backfill"
-    assert conn.execute("SELECT prob_up FROM forecasts WHERE horizon = 20").fetchone()["prob_up"] == 0.6
+    assert conn.execute("SELECT prob_up FROM forecasts WHERE horizon = 60").fetchone()["prob_up"] == 0.6
 
 
 def test_scheduled_run_replaces_a_live_forecast_but_not_a_backfill(conn):
@@ -99,8 +98,8 @@ def test_api_reads_active_model_rows(conn, monkeypatch):
 
     db.activate_model(conn, "v1", "2025-12-31", {"direction": {}})
     today = date.today()
-    db.insert_forecasts(conn, [forecast(date(2026, 9, 29), h) for h in (5, 20, 60)]
-                        + [forecast(date(2026, 9, 30), h) for h in (5, 20, 60)])
+    db.insert_forecasts(conn, [forecast(date(2026, 9, 29), h) for h in (20, 60, 120)]
+                        + [forecast(date(2026, 9, 30), h) for h in (20, 60, 120)])
     prices = pd.DataFrame({"date": pd.to_datetime([today]), "open": [1.0], "high": [1.0], "low": [1.0],
                            "close": [300.0], "volume": [1]})
     db.upsert_prices(conn, prices)
@@ -113,9 +112,10 @@ def test_api_reads_active_model_rows(conn, monkeypatch):
 
     assert client.get("/health").json() == {"status": "ok"}
     latest = client.get("/api/forecasts/latest").json()
-    assert [row["horizon"] for row in latest] == [5, 20, 60] and {row["origin_date"] for row in latest} == {"2026-09-30"}
+    assert [row["horizon"] for row in latest] == [20, 60, 120] and {row["origin_date"] for row in latest} == {"2026-09-30"}
     history = client.get("/api/forecasts/history", params={"horizon": 20, "days": 3650}).json()
     assert [row["actual_close"] for row in history] == [310.0, None]  # 9/29 예측의 목표일 9/30은 실제 가격이 있다
+    assert client.get("/api/forecasts/history", params={"horizon": 5}).status_code == 422
     assert client.get("/api/forecasts/history", params={"horizon": 7}).status_code == 422
     assert client.get("/api/prices", params={"days": 5}).json()[-1]["close"] == 300.0
     # start를 주면 days와 관계없이 그날부터 읽는다(전체 보기가 시간이 지나도 2005년부터 시작하도록)
@@ -246,7 +246,7 @@ def test_weather_command_needs_only_weather_files_and_preserves_prices(
     def forbidden(*args, **kwargs):
         pytest.fail("기상 단독 명령이 수집·모델·가격·뉴스 작업을 실행함")
 
-    for name in ("load_sources", "update_all", "load_models", "build_dataset", "update_news", "load_jev_archive"):
+    for name in ("load_sources", "update_all", "load_models", "build_serving_dataset", "update_news", "load_jev_archive"):
         monkeypatch.setattr(pipeline, name, forbidden)
     monkeypatch.setattr(db, "upsert_prices", forbidden)
     assert pipeline.main(["weather"]) == 0
@@ -280,7 +280,7 @@ def test_pipeline_weather_window_and_collection_warning(conn, monkeypatch, sourc
     # 외부 수집은 fixture로, 예측 계산은 기존 테스트에서 별도로 검증한다.
     monkeypatch.setattr(pipeline, "load_sources", lambda: sources)
     monkeypatch.setattr(pipeline, "update_all", lambda end: [{"source": "weather_co_huila", "status": "failed"}])
-    monkeypatch.setattr(pipeline, "build_dataset", lambda src: pd.DataFrame({"close": [300.]}, index=pd.to_datetime(["2026-10-02"])))
+    monkeypatch.setattr(pipeline, "build_serving_dataset", lambda src: pd.DataFrame({"close": [300.]}, index=pd.to_datetime(["2026-10-02"])))
     monkeypatch.setattr(pipeline, "load_models", lambda: {})
     monkeypatch.setattr(pipeline, "_activate", lambda *args: None)
     monkeypatch.setattr(pipeline, "_model_features", lambda models: [])

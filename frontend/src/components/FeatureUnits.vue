@@ -1,11 +1,14 @@
 <script setup>
 import { computed } from 'vue'
+import { HORIZONS } from '../lib.js'
 import { FEATURE_GROUP_LABELS } from '../research.js'
 
 // 만든 피처 묶음(research-data.json)과 분포 모델이 실제 쓰는 피처(모델 metadata)를 한 칸에 하나씩 보여 준다.
 // 모델을 바꾸면 metadata가 바뀌므로 이 그림도 저절로 바뀐다.
 const props = defineProps({ groups: { type: Object, required: true }, metadata: { type: Object, default: null } })
-const used = computed(() => new Set(props.metadata?.distribution?.horizons?.[20]?.features ?? []))
+const used = computed(() => new Set(
+  HORIZONS.flatMap(h => props.metadata?.distribution?.horizons?.[h]?.features ?? []),
+))
 const columns = computed(() => {
   const grouped = new Set(Object.values(props.groups).flat())
   const separate = [...used.value].filter(name => !grouped.has(name))  // 폭의 HAR 입력

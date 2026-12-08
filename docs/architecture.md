@@ -5,33 +5,33 @@
 ## 데이터 흐름
 
 ```
-수집(sources.py) ─→ data/sources/*.parquet ─→ 피처(features.py) ─→ 거래일 표
+수집(sources.py) ─→ data/sources/*.parquet ─→ 서빙 데이터셋(dataset.build_serving_dataset)
                                                                │
-                    노트북 01–07: walk-forward 비교(evaluate.py, models.py)
+                    노트북 18–22: 20·60·120일 탐색(2012–2019) · 리허설(2020–2021) 검증
                                                                │
-                         model_artifacts/<버전>/distribution (07의 설정을 노트북 06에서 동결)
+                         model_artifacts/2026-12-08/distribution (노트북 22 동결)
                                                                │
-뉴스(jev.py) ─→ Jev 분류 ─┐                                     ▼
-                         └─→ pipeline.py daily/backfill ─→ PostgreSQL ─→ api.py ─→ frontend/
+뉴스(jev.py) ─→ Jev 분류(참고) ─┐                               ▼
+                                └─→ pipeline.py daily/backfill ─→ PostgreSQL ─→ api.py ─→ frontend/
 ```
 
-노트북과 파이프라인은 같은 `coffee.features.build_dataset`과 `coffee.models`를 쓴다. 학습할 때와 서비스할 때 피처 계산이 달라지는 일을 구조로 막기 위해서다. 노트북 06의 2026-10-02 예측과 파이프라인이 DB에 쓴 값이 같은지 확인했다.
+서빙 파이프라인과 동결 노트북(22)은 같은 `coffee.dataset.build_serving_dataset`와 `coffee.models`를 쓴다(이전 `2026-10-06` 경로와 `features.build_dataset`은 하위 호환을 위해 유지했다).
 
 ## 모듈
 
 | 파일 | 역할 |
 |---|---|
-| `config.py` | `configs/settings.yaml`을 읽고 경로·지평·기간을 상수로 둔다 |
+| `config.py` | `configs/settings.yaml`을 읽고 지평(`HORIZONS=(20, 60, 120)`)·기간·모델 버전을 상수로 둔다 |
 | `sources.py` | Yahoo·FRED/ALFRED·NOAA·NASA 수집. 소스마다 Parquet 하나, 마지막 값 7일 전부터 다시 받아 합친다 |
-| `features.py` | 거래일 축, as-of 결합, 원자료 이상치 정리(`clean_sources`), 피처 66개(기존 46개 + 03b 후보 20개)와 뉴스 점수(`add_news`), 날짜 단위 평년값, 타깃 |
-| `evaluate.py` | 학습 행 선택(embargo), walk-forward 분할, 지표(CRPS 포함), 블록 bootstrap, 해마다 후보를 고르는 중첩 검증(`select_by_year`는 RMSE와 λ, `select_by_score`는 CRPS), 표본 밖 표준화 잔차(`walk_forward_residuals`) |
-| `models.py` | 서비스의 분포 모델(`DistributionModel`), 이전 연구의 기준선·Ridge·LightGBM·DLinear·분류기와 수익률 설정, 구매 신호, 모델 저장(해시 검사, NaN은 null) |
-| `news.py` | 보관한 Jev 분석 읽기, 거래일별 뉴스 점수(live·research 두 시점) |
+| `features.py` | 거래일 축, as-of 결합, 원자료 이상치 정리(`clean_sources`), 날짜 단위 평년값, 도메인 엔지니어링 피처 62개(`ENGINEERED_FEATURES`)·서빙 피처 묶음 62개(`SERVING_FEATURE_GROUPS`)·부호 사전(`ECONOMIC_SIGN_PRIORS`) |
+| `evaluate.py` | 학습 행 선택(embargo), walk-forward 분할, 지표(CRPS 포함), 블록 bootstrap, 중첩 검증 축소(`shrink_weight`) |
+| `models.py` | `2026-12-08` 분포 모델(`HorizonDistributionModel`, `ForecastCombinationModel`, `TargetScaledModel`, `CatBoostModel`), 레거시 `DistributionModel`, `RESEARCH_MODELS`, 모델 저장(해시 검사, NaN은 null) |
+| `news.py` | 보관한 Jev 분석 읽기, 거래일별 뉴스 점수(live·research 두 시점). 참고 뉴스 패널 및 호환 `news_score` 열에 사용 |
 | `jev.py` | Google News RSS 수집, 하루 2건 선정, Jev 배치 분류 |
-| `db.py`, `schema.sql` | SQL은 이 두 파일에만 있다. `db.py`는 API 이미지용으로 pandas 없이 동작한다 |
-| `pipeline.py` | `migrate`, `backfill`, `daily`, `weather` 명령과 종료 코드 |
-| `api.py` | 읽기 전용 FastAPI |
-| `portfolio.py` | 화면용 연구 자료(`frontend/src/research-data.json`) 생성. 예측 방법을 바꾸면 다시 실행한다 |
+| `db.py`, `schema.sql` | SQL은 이 두 파일에만 있다. `db.py`는 API 이미지용으로 pandas 없이 동작한다. `forecasts.horizon CHECK`는 레거시 `5`와 신규 `(20, 60, 120)`을 함께 허용한다 |
+| `pipeline.py` | `migrate`, `backfill`, `daily`, `weather` 명령과 종료 코드(`make_forecasts`는 260일 달력 버퍼로 `h=120` 목표일 계산) |
+| `api.py` | 읽기 전용 FastAPI (`HORIZONS = (20, 60, 120)`) |
+| `portfolio.py` | 화면용 연구 자료(`frontend/src/research-data.json`) 생성 (`build_serving_dataset` + 노트북 18–22 결과) |
 
 화면(`frontend/src/`)은 포트폴리오 한 페이지다. 구성과 콘텐츠 계약은 아래 '화면'에 있다. 차트 눈금·경로, 주간 집계, 연간 시계 격자, 적중률, 위험 등급 같은 계산은 `lib.js`에 모아 `node --test`로 검사한다. 차트 라이브러리 없이 SVG로 그린다.
 
@@ -91,22 +91,227 @@
 - 분포 모델의 기준선은 B1(중심 0, 폭 = k · HAR 예측 일간 변동성 · √h인 정규분포)과 B2(이전 서비스: 03b 수익률 × λ, 같은 폭, 03의 분류기)다. 사전 등록 v1(절편 있음, 학습 행 잔차 모양)은 실패했고 v2를 다시 등록했다(개발 기록 27).
 - 유의성은 원형 블록 bootstrap(블록 = h, 1,000회, seed 42)으로 본다.
 
+## 운영과 따로 있는 연구 경로
+
+예측 방법을 다시 설계하는 작업의 첫 단계(문제 정의·타깃·검증 토대)에서 더한 경로다. 위의 운영 경로(`features.build_dataset`, `evaluate.py`, `models.py`, 동결 모델 `2026-10-06`, 노트북 01–07)는 고치지 않았다. 같은 자료와 기준일로 `main`과 이 브랜치에서 동결 모델의 예측 180행을 계산해 SHA-256이 같음을 확인했다.
+
+두 경로가 Run 6까지 함께 있는 이유는 노트북 01–07이 운영 모델의 근거이고 `coffee.portfolio`와 `tests/test_portfolio.py`가 그 결과를 읽기 때문이다. 옛 함수에 플래그를 더해 넓히는 안은 버렸다. 플래그를 빠뜨리면 오류 없이 옛 타깃으로 계산하고, `periods`를 바꾸면 화면 자료가 가리키는 옛 구간의 주인이 사라진다. 옛 경로는 서비스를 바꾸는 Run 6–8에서 지운다. 연구 경로의 노트북은 10–15다(`10_adjusted_price`, `11_hypotheses_and_target`, `12_features_and_new_data`, `13_ic_by_horizon`, `14_direction_by_horizon`, `15_three_class_selective`).
+
+| 파일 | 역할 |
+|---|---|
+| `rollover.py` | 교체일·인도 구간을 계산하고 보정 가격(`adjusted_prices`)을 만든다 |
+| `targets.py` | 보정 가격에서 기본 타깃(`base_targets`: `y_h`, `z_h`, `m_1`)과 목표일을 만든다. `three_class(z, horizon)`는 `z_h`를 3분류 라벨(−1 하락, 0 보합, 1 상승, NaN은 NaN)로 바꾼다. 경계 `FLAT_K = 0.5`가 여기 한 곳에만 있다 |
+| `models.py` (연구 경로가 더한 것) | `three_class`를 쓰는 `ThreeClassModel`, `TrendOnlyModel`과 이름으로 분류기를 고르는 `BASE_CLASSIFIERS`, 20·60·120일 연구용 트리·신경망·통계 모델(`RandomForestModel`, `RandomForestClassifierModel`, `CatBoostModel`, `CatBoostClassifierModel`, `ZeroInterceptRidgeModel`, `ElasticNetModel`, `HuberLinearModel`, `CompactDLinearModel`, `PyTorchDLinearModel`, `PLSModel`, `TargetScaledModel`, `OverlapThinnedBaggingModel`, `RollingWindowModel`, `ForecastCombinationModel`, `CausalFeatureSelectorModel`, `CalibratedClassifierModel` — `torch`·`catboost`는 지연 import). 기존 `LogisticModel`·`LightGBMClassifier` 및 운영/서빙 모델은 고치지 않았다 |
+| `features.py` (연구 경로가 더한 것) | 운영용 `build_dataset`은 불변이며, 20·60·120일 연구용 정상화·도메인 피처 62개(`ENGINEERED_FEATURES`), `STATIONARY_BASE_45`, `DIFF_20_SOURCES`, `ENGINEERED_GROUPS`, `engineered_features`를 제공한다 |
+| `validation.py` | 탐색·리허설·봉인 구간(`PERIODS`), 탐색용 fold, 개봉 기록과 `open_period`, 고정 설정 walk-forward(`walk_forward`는 모델의 `predict`가 표(DataFrame)를 돌려주면 그 열을 그대로 싣는다), 2분류 판정(`binary_verdict`), 정보 계수(`information_coefficient`), 방향 예측 `direction_call`, 3분류 판정 `three_class_verdict`, 방향 예측 판정 `call_verdict`, 연구용 지평(`RESEARCH_HORIZONS = (20, 60, 120)`), HAC DM 검정(`diebold_mariano_hac`), 회귀 통합 판정(`regression_verdict`), 다중 비교 보정(`benjamini_hochberg`), 카페 재고 백테스트(`cafe_procurement_backtest`) |
+| `dataset.py` | 연구용 거래일 표 `build(sources, horizons=HORIZONS)`: 보정 가격, 그 위의 가격 피처, 기존 거시·기후·주기 피처, 후보 소스 피처, 기본 타깃 |
+
+`sources.candidate_jobs()`(후보 소스 수집)와 `features.candidate_features`·`_price_features`가 이 경로를 거든다. `_price_features`는 가격 수준을 받는 함수로 떼어 두 경로가 같이 쓴다. 운영은 원자료 종가를, 연구는 보정 가격을 넘긴다.
+
+### 보정 가격
+
+Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두 월물의 가격 차이가 하루 수익률에 섞인다. 2005–2019년 교체일 75건의 원자료 수익률 평균은 +1.06%(평소 날 −0.009%)이고, 교체일 수익률을 모두 합하면 +79.46%(로그)다. 원자료 종가는 같은 기간 +22.95%(로그) 올랐지만 교체일을 뺀 보정 가격은 −56.51%다.
+
+- **교체일 규칙.** ICE 커피의 인도월은 3·5·7·9·12월이다. 마지막 거래일(LTD)은 인도월 끝에서 9번째 거래일, 첫 통지일(FND)은 인도월 첫 거래일의 7거래일 전이다. 날짜는 프로젝트의 거래일 달력(`trading_sessions`)으로 센다. **교체일은 LTD 다음에 처음 종가가 있는 거래일**이다. 2026-09 교체로 `KC=F`와 개별 월물을 대조하면 LTD에는 가격이 아직 옛 월물이고 거래량만 새 월물로 바뀌며, 다음 거래일부터 가격까지 새 월물이다.
+- **계산.** 교체일과 종가가 없는 날의 일간 로그수익률(`ret`)을 결측으로 두고, 나머지를 누적한 로그 지수가 `log_price`다. h거래일 수익률은 이 지수의 양 끝 차이이므로 교체일이 끼어도 표본이 사라지지 않는다. 가격 수준이 필요하면 `exp(log_price)`로 복원한다. 원자료 가격 파일(`prices.parquet`)은 고치지 않는다. 보정 가격은 거기서 계산한 파생 계열이다.
+- **인도 구간.** FND부터 LTD까지는 `delivery_window` 열로 표시만 하고 행을 빼거나 고치지 않는다. 2005–2019년 거래일의 39.91%이고 거래량 중앙값이 30계약이다(그 밖은 14,207계약). 이 구간을 제외하면 거래일의 39.91%를 잃고, 구간의 하루 변동 폭은 평소와 비슷했다(절댓값 평균 1.48% 대 1.47%).
+- **변동성.** 연구 경로는 교체일의 결측을 건너뛰고 계산한다(5·20·60일 창의 최소 관측 4·19·58개, `features.RESEARCH_MIN_OBS`). 창 길이만큼 요구하면 교체일이 든 창이 모두 결측이 되고, 60거래일 변동성은 거의 모든 행에서 사라진다. 교체일 수익률을 0으로 넣으면 변동성이 낮게 나온다.
+- **방법을 이렇게 고른 이유.** 개별 월물의 과거 종가나 보정된 연속 가격을 무료로 받을 곳이 없었다. Yahoo는 만기가 지난 월물을 지우고, Nasdaq `CHRIS`는 2024년에 폐기됐으며, TradingView·Barchart는 내려받기가 유료다. 교체일을 결측으로 두고 h일 수익률을 합으로 계산하는 안은 표본이 연쇄로 사라져서 버렸다.
+- **한계.** 교체일 하루의 실제 시장 움직임도 함께 잃는다. 109회 교체(2005-03–2026-09) 가운데 개별 월물과 직접 대조한 것은 2026-09 한 건이고, 달력의 LTD가 거래량 급증일과 같아 간접 근거가 있는 것이 105건, 확인하지 못한 것이 3건(2005-07, 2005-09, 2014-09)이다. 2006–2019년(교체일 70건)에서는 2014-09 한 건이다. 이 교체일을 평가 창에 포함하는 행은 탐색 구간(평가 기준일 2012–2019년)에서 5·20·60거래일에 0.20%, 0.96%, 3.03%이고, 2006–2019년의 모든 행으로 세면 0.11%, 0.54%, 1.71%다. 교체일이 평가 창에 든 행의 비율은 같은 구간(2006–2019년)에서 9.93%, 39.59%, 98.11%라서, 60거래일 타깃은 사실상 모든 행이 교체 한 번 이상을 지난다.
+
+### 기본 타깃
+
+기준일 `t`, 예측 주기 `h`(5·20·60거래일)에 대해 모두 보정 가격 `L`로 계산한다.
+
+| 이름 | 정의 | 결측 |
+|---|---|---|
+| `y_h` | `L[t+h] − L[t]` (h거래일 로그수익률) | 기준일이나 목표일에 종가가 없음. 목표일이 자료 끝을 넘음 |
+| `z_h` | `y_h / σ_t` (변동성 정규화 수익률) | `σ_t`가 0이거나 결측이면 무한대 대신 결측 |
+| `m_1` | `ln(다음 달 평균 보정 가격) − L[t]` (월평균 변화) | 기준일이 그달의 마지막 거래일일 때만 값이 있음 |
+
+`σ_t`는 기준일 `t`까지의 보정 일간 수익률만으로 계산한 지수가중 표준편차(span 20거래일, 관측 20개 이상)라서 `t` 이후 가격이 바뀌어도 같다. `m_1`의 평균은 `exp(L)`로 가격 수준을 복원해 산술평균한 뒤 로그를 취한다. 목표일(`target_date_h`, `target_date_m`)은 행마다 열로 둔다. `y_h`와 `z_h`는 `σ_t > 0`이면 부호가 같아서 상승·하락 라벨은 같다. 정규화가 달라지는 곳은 정보 계수(IC)와 3분류 경계다.
+
+**기본 타깃은 `z_h`다.** 노트북 11이 세 후보를 계산 전에 적은 규칙(정상성 검정 통과, 알려진 가격 왜곡 없음, 구매 결정으로 설명 가능)으로 판정했고, 셋 모두 세 조건을 만족해 우선순위(`z_h`, `y_h`, `m_1`)로 골랐다. 보정 로그 가격은 정상이 아니고(ADF p 0.538, KPSS p 0.01) 세 타깃은 모든 예측 주기에서 정상이다. 2006–2019년에 오류 시세 규칙에 걸린 날은 없다. 변동성으로 나누면 연도별 표준편차의 최대/최소 비가 5·20·60거래일에서 2.12→1.27, 2.95→1.94, 4.24→3.21로 줄지만 60거래일은 여전히 크다. 타깃 정의는 예측 주기와 분류 경계를 정하기 전의 것이다. 가설별 수치는 [개발 기록](development_log.md) 36번에 있다.
+
+"달력월 평균끼리의 변화" `ln(A_{m+1} / A_m)`은 타깃 후보에서 뺐다. 기준일에 이미 아는 `ln(월말 종가 / 이번 달 평균)`이 타깃에 들어 있어(Working 효과), 예측력이 없는 랜덤워크에서도 자기상관 0.249, "월말 종가가 월평균보다 높으면 상승" 규칙의 적중률 73.7%가 나온다. 실제 자료(2006-01–2019-11, 167개월)에서도 0.245, 70.7%이고 `m_1`은 −0.050, 47.9%다.
+
+### 탐색·리허설·봉인 구간
+
+| 구간 | 평가 기준일 | 여는 방법 |
+|---|---|---|
+| 탐색 | 2012–2019년 | `validation.explore_folds`. 구간을 고르는 인자가 없다 |
+| 리허설 | 2020–2021년 | `validation.open_period("rehearsal", ...)` |
+| 봉인 | 2022–2026년 | `validation.open_period("sealed", ...)` |
+
+- **행 규칙.** 평가 행은 기준일이 그 평가 연도에 있고 목표일이 **구간의 마지막 해 말** 이하여야 한다(리허설에서 기준일 2021-12-30, 목표일 2022-01-03인 행은 빠진다). 학습 행은 기준일이 `TRAIN_START` 이후이고 목표일이 평가 전년 말 이하다. 평가 연도마다 그 전까지로 다시 학습한다.
+- **개봉 기록.** `open_period`는 기록 파일 `notebooks/period_openings.jsonl`에 배타 잠금(`fcntl.flock`)을 건 채 기존 기록 확인, 평가·채점, 기록 추가를 한다. 한 줄에 열린 시각(UTC), 구간, Run, 후보, 사유, 모델 이름, 설정, 결과, 오류가 있다. 채점이 어떤 예외로 끝나도(`KeyboardInterrupt` 포함) 한 줄이 남고, 봉인은 한 번만, 리허설은 Run마다 한 번만 열린다. 파일은 처음 열 때 생긴다. 지금은 리허설 세 줄이 있다. Run `02-horizon-direction-ic`(2026-12-04, 오류 없음), Run `03-three-class-selective`(2026-12-05, 오류 없음), Run `04-tail-event-features`(2026-12-07, 오류 없음)다. 같은 구간을 다른 Run이 한 번씩 열었으므로 리허설 구간은 세 번 본 구간이다. 봉인 구간은 열지 않았다.
+- **고정 설정.** `open_period`는 모델 클래스와 설정을 받아 fold마다 새 모델을 만들고, 해마다 가중치와 스케일러만 다시 맞춘다. 설정은 fold 사이에 바뀌지 않는다. 어떤 설정을 쓸지는 구간을 열기 전에 호출하는 쪽이 정한다(명세는 2021년 기준으로 고정).
+- **막지 않는 것.** 내부 함수(`_period_folds`, `walk_forward`)를 직접 부르거나 기록 파일을 지우는 고의적인 우회는 막지 않는다. 개봉 기록과 리뷰로 다룬다.
+- **봉인 구간의 뜻.** 2022–2025년은 이전 설계의 실험에서 이미 본 구간이라 미사용 자료가 아니다. 이번 재설계에서 보는 횟수를 한 번으로 제한한 자료다.
+- **통계의 범위.** 타깃과 피처의 통계는 기준일과 목표일이 모두 2019-12-31 이하인 행으로만 계산한다. 노트북 10–12는 마지막에 통계에 쓴 행의 기준일과 목표일의 최댓값을 출력해 확인한다.
+- **2분류 판정.** `binary_verdict`는 세 조건을 모두 만족해야 통과로 본다. ① ROC-AUC의 블록 bootstrap 5% 분위가 0.5보다 크다. ② macro-F1이 "늘 상승", "늘 하락", "학습 구간의 상승 비율로 뽑은 무작위 예측 1,000회의 평균" 중 가장 높은 것보다 높다. ③ 확률의 Brier 점수가 학습 구간의 상승 비율 기준선보다 낮다. 재표집·시행 횟수(1,000)와 seed(42)는 인자로 바꿀 수 없다. 3분류와 선택적 예측의 판정은 아래 "3분류 라벨과 두 판정 (Run 3)"에 있다.
+
+### 예측 주기, 정보 계수, 방향 예측 (Run 2)
+
+탐색 구간(2012–2019)에서 예측 주기 5·10·20·40·60·120거래일을 비교한 실험이다. 계산은 새 모듈 없이 있는 함수를 노트북 13·14에서 부른다. 가설과 판정 규칙은 두 노트북의 첫 셀에 계산 전에 적었고 그 셀만 담은 커밋이 결과 커밋보다 앞선다. 노트북은 입력 관측일의 최댓값과 평가에 쓴 행의 기준일·목표일 최댓값을 출력하고 2019-12-31 이하를 `assert`한다(리허설 절은 2021-12-31 이하).
+
+- **`build`의 `horizons` 인자.** `dataset.build(sources, horizons=HORIZONS)`는 예측 주기 목록을 `base_targets`에 넘기고, 주기마다 `y_{h}`, `z_{h}`, `target_date_{h}` 열을 만든다. 인자를 주지 않으면 열과 값이 이 Run 전과 같다(회귀 테스트가 있다). 가격 피처의 창(5·20·60)은 `horizons`와 무관하다. 노트북 10–12는 인자 없이 부르고 13·14는 여섯 주기를 준다.
+- **`information_coefficient(feature, target, block)`.** 피처와 타깃의 Spearman 순위 상관(IC)과 원형 블록 bootstrap(블록 = 예측 주기 h, 1,000회, seed 42, `binary_verdict`와 같은 표본 추출) 95% 백분위 구간을 `ic`, `low`, `high`, `n`(쓴 행 수), `valid`(상관을 계산할 수 있었던 재표본의 비율), `significant`(구간이 0을 포함하지 않음)로 돌려준다. 어느 한쪽이 NaN인 행은 뺀다. 남은 행이 30개보다 적거나 한쪽이 상수이면 `ic`·`low`·`high`가 NaN이고, 행이 `block`의 2배보다 적으면 `ic`만 값이 있다(`low`·`high`는 NaN, `significant`는 False). 행이 블록 길이 이하이면 모든 재표본의 상관이 같아 구간이 한 점이 되기 때문이다. `block < 1`과 길이가 다른 입력은 `ValueError`다. `valid`에는 문턱을 두지 않았다. 상수 재표본의 비율이 0.24–0.37이라 어떤 문턱도 걸리지 않았다.
+- **노트북 13, 주기별 IC.** 피처 50개(노트북 12의 처리 방침이 "유지"·"그대로 둠") × 6주기 = 300쌍의 IC를 기준일 2012-01-01 이후, 목표일 2019-12-31 이하의 행으로 잰다. 판정은 후보 소스(I1: 피처 하나가 이웃한 두 주기 이상에서 같은 부호로 IC가 있음)와 지난 수익률(I2: 18쌍 가운데 IC가 있는 쌍이 1개 이하)에만 있다. 연도별 부호 일치 비율, 주기별·묶음별 요약은 표에만 적는다. 우연히 걸릴 기대 수(300쌍의 5%, 15쌍)를 결과와 나란히 적는다. 결과는 `notebooks/results/ic_by_horizon.json`과 `docs/images/13_ic_by_horizon.png`다.
+- **노트북 14, 주기별 방향 예측.** 후보 24개(`LogisticModel`(C=0.1)·`LightGBMClassifier`(기본값) × 피처 묶음 2(기본 45개, 확장 = 기본 + 후보 소스 5개) × 6주기)를 `explore_folds` → `walk_forward` → `binary_verdict(block=h)`로 판정한다. 설정은 탐색하지 않는다. 판정 불가는 탈락으로 센다. D1은 통과한 후보를 (모델, 주기)로 묶은 수가 2 이상이면 지지한다. D2는 같은 모델·주기의 확장 묶음과 기본 묶음 12쌍을 비교한다. 기본 묶음 모델을 확장 묶음의 fold(피처 50개가 모두 있는 행)로 학습·평가해 두 모델의 학습 행과 평가 행이 같고, 행별 Brier 손실의 평균 차(확장 − 기본)를 `evaluate.block_bootstrap_mean_diff`로 재서 95% 구간의 위 끝이 0보다 작은 쌍이 2개 이상일 때 지지한다. 비교용 학습 12번은 후보 수에 들지 않는다. 결과는 `notebooks/results/direction_by_horizon.json`과 `docs/images/14_direction_auc_by_horizon.png`다.
+- **리허설 절.** 노트북 14의 끝에서 원자료를 2021-12-31 이하로 자른 사본으로 `build`하고, 탐색에서 고른 후보(통과 후보가 없으면 "통과하지 못한 최선 후보") 하나로 `open_period("rehearsal", "02-horizon-direction-ic", …)`를 한 번 부른다. 기록 파일에 이 Run의 줄이 이미 있으면 읽기만 하고 다시 열지 않는다. 후보의 순서는 AUC 5% 분위가 큰 쪽, 같으면 짧은 주기, `LogisticModel`, 기본 묶음이다. 탐색과 리허설 판정의 네 경우마다 적는 문장을 계산 전에 정해 두었다. 끝에 I1과 D2의 판정을 한 표로 놓는다. 새 판정 문구는 만들지 않는다.
+- **결과 요약.** IC가 있는 쌍 20/300(우연 기대 15). I1 기각, I2 지지(1/18). 방향 후보 통과 0/24, D1 기각, D2 기각(1/12). 탐색 구간에서 기준선을 이기는 주기가 없어 다음 Run으로 넘길 주기는 정하지 않았다. 리허설(LightGBMClassifier·기본 묶음·5거래일, 평가 행 500개)은 AUC 0.499(5% 분위 0.433), Brier 0.270(기준 0.252)으로 탈락했고 결과는 탐색과 같았다. 이는 "이 설정으로는 기준선을 이기지 못했다"이지 예측이 불가능하다는 뜻이 아니다. 판정별 수치와 결정의 이유는 [개발 기록](development_log.md) 37–39번에 있다.
+- **쓰지 않는 것.** IC 결과로 피처를 골라 같은 구간에서 모델을 평가하지 않는다. 피처 선택은 다음 Run에서 학습 구간 안에서만 한다.
+
+### 3분류 라벨과 두 판정 (Run 3)
+
+탐색 구간에서 예측 주기 5·20·60거래일의 방향 예측을 3분류로 바꾸고, 확신이 있을 때만 방향을 내는 선택적 예측을 시험한 실험이다. 새 모듈은 없고 `targets.py`·`models.py`·`validation.py`에 함수를 더했다. 계산은 노트북 15이고 가설과 판정 규칙은 첫 셀에 계산 전에 적었다. 리허설도 같은 모델 클래스와 같은 채점 함수를 `open_period`에 넘겨 탐색과 계산 경로가 하나다.
+
+- **3분류 라벨.** `three_class(z_h, h)`: `z_h > 0.5·√h`이면 상승(1), `z_h < −0.5·√h`이면 하락(−1), 그 사이(경계값 포함)는 보합(0)이다. `z_h`의 평소 크기가 √h라서 경계도 √h에 비례한다. 경계는 자료에서 추정하지 않고 `FLAT_K` 하나로 고정해, fold마다 바뀌지 않고 후보 수도 늘지 않는다.
+- **두 학습 방식.** 둘 다 `fit(data, rows, y)` / `predict(data, rows)` 모양의 모델 클래스라서 `walk_forward`와 `open_period`는 후보의 종류를 모른다. `y`는 `z_h` 값이고 `base`는 `"LogisticModel"`이나 `"LightGBMClassifier"`(설정을 JSON으로 기록하려고 이름 문자열로 받는다)다.
+  - `ThreeClassModel`("3분류 학습"): 모든 학습 행으로 "상승 대 나머지", "하락 대 나머지" 분류기 둘을 학습한다. `predict`는 열 `p_down, p_flat, p_up`(`p_flat = max(0, 1 − p_up − p_down)`, 세 값의 합이 1이 되게 나눔)과 학습 행의 클래스 비율 `base_down, base_flat, base_up`을 가진 표를 돌려준다.
+  - `TrendOnlyModel`("큰 추세만 학습"): 보합 행을 학습에서 빼고 상승/하락만 배워 상승 확률(배열)을 돌려준다. 보합의 확률이 없다.
+  - 평가는 두 방식 모두 모든 평가 행으로 한다. 크게 움직인 행만 골라 평가하지 않는다.
+- **방향 예측(선택적 예측).** 행마다 상승(1), 하락(−1), 예측을 내지 않음(0)이다. 3분류 학습 후보는 `direction_call`(상승 확률이 다른 두 확률보다 크면 1, 하락 확률이 그렇게 크면 −1, 그 밖은 0)을 쓴다. 큰 추세만 학습 후보는 상승 확률 0.6 이상이면 1, 0.4 이하이면 −1, 그 사이는 0이다. 이 문턱은 함수가 아니라 노트북 15에 한 곳으로 있고 탐색하지 않는다.
+- **판정 A(확률과 분류, 모든 평가 행).** 세 조건을 모두 만족해야 통과다.
+  - 3분류 학습 후보: `three_class_verdict(label, prob, base, block)`. ① 세 클래스 각각의 "그 클래스 대 나머지" ROC-AUC 평균의 블록 bootstrap 5% 분위가 0.5보다 크다(세 클래스가 모두 든 재표본만 쓴다). ② 3분류 macro-F1이 "늘 상승", "늘 보합", "늘 하락", "행마다 학습 구간의 클래스 비율로 뽑은 무작위 예측 1,000회의 평균" 네 기준선의 최댓값보다 높다. ③ 다중 클래스 Brier(`Σ_k (p_k − 1[label = k])²`의 평균)가 `base`(학습 구간의 클래스 비율)를 확률 자리에 넣은 값보다 낮다.
+  - 큰 추세만 학습 후보: 위 "2분류 판정"의 `binary_verdict(z_h > 0, 상승 확률, …)`를 그대로 쓴다.
+  - 평가 행에 세 클래스가 모두 있지 않거나(0행 포함) AUC 재표본 가운데 유효한 것이 절반보다 적으면 판정 불가이고 통과가 아니다. `binary_verdict`는 3분류 라벨이 아니라 `z_h > 0`의 두 클래스로 판정하므로 판정 불가의 기준이 다르다.
+- **판정 B(방향 예측, 예측을 낸 행).** `call_verdict(label, call, block)`, 모든 후보에 쓴다. 두 조건을 모두 만족해야 통과다. ① 상승 정밀도(상승이라고 한 행 가운데 실제 상승의 비율)에서 평가 행의 상승 비율을 뺀 값의 블록 bootstrap 5% 분위가 0보다 크다. ② 같은 수의 예측을 무작위 행에 냈을 때의 기대 오판율에서 상승·하락 오판율(상승이라 했는데 하락이거나 그 반대인 행 ÷ 예측을 낸 행)을 뺀 값의 5% 분위가 0보다 크다. 예측을 낸 행이 30개보다 적거나 블록 길이의 2배보다 적거나 상승 예측이 없거나 유효한 재표본이 절반보다 적으면 판정 불가다. 예측을 낸 비율(`coverage`)은 통과 조건이 아니고 함께 적는다. 기준선이 학습 구간이 아니라 평가 행의 비율인 것은 예측을 언제 내는지 고르는 능력만 보기 위해서다.
+- **공통.** 두 판정은 후보마다 따로 내고 합치지 않는다. 판정 불가는 탈락으로 센다. 재표본은 `evaluate._block_samples`를 `binary_verdict`와 같은 횟수(1,000)와 seed(42)로 쓰고 블록 길이는 예측 주기 h다. 가설은 T1(3분류 학습 후보 6개의 판정 A 통과가 2개 이상), S1(판정 B 통과를 (모델, 주기)로 묶은 수가 2 이상), N1(같은 모델·주기 6쌍에서 큰 추세만 학습한 쪽의 행별 Brier 손실이 95% 구간까지 작은 쌍이 2개 이상)이다.
+- **결과 요약.** 후보 12개, 판정 24개(`three_class_verdict` 6, `binary_verdict` 6, `call_verdict` 12) 가운데 통과 0. T1·S1·N1 모두 기각. 리허설(`LightGBMClassifier`·큰 추세만 학습·5거래일, 평가 행 500개)은 판정 A·B 모두 탈락했고 결과는 탐색과 같았다. 이는 "이 설정으로는 기준선을 이기지 못했다"이지 예측이 불가능하다는 뜻이 아니다. 리허설 후보의 종류는 Run 2의 리허설 결과를 알고 정한 것이라 이 리허설은 덜 독립적이다. 수치와 결정의 이유는 [개발 기록](development_log.md) 40·41번에 있다.
+- **쓰지 않는 것.** 확률 보정, 설정 탐색, 경계와 문턱의 탐색, 피처 선택.
+
+### 극단치 피처와 사건 조건부 판정 (Run 4)
+
+탐색 구간에서 극단치 피처 7개를 기본 묶음에 더하면 상승 확률이 나아지는지, 드문 사건이 켜진 날에만 방향을 예측하면 기준선을 이기는지 시험한 실험이다. 새 모듈은 없고 `features.py`·`models.py`·`validation.py`에 함수를 더했다. 계산은 노트북 16이고 질문, 피처 정의, 기준값, 사건, 판정 규칙은 첫 셀에 계산 전에 적었다. 리허설도 같은 모델 클래스와 같은 채점 함수(`score`)의 판정을 `open_period`에 넘겨 탐색과 계산 경로가 하나다(넘긴 함수는 `score`의 결과에 평가 기준일·목표일의 범위만 더한다). 노트북을 다시 실행하면 개봉 기록에서 이 Run의 줄을 읽어 쓰는데, 그 줄의 후보·모델·설정이 지금 탐색이 고른 쌍과 다르면 저장하지 않고 멈춘다. 자료는 원자료를 2019-12-31 이하로 자른 연구용 데이터셋이고 타깃은 `z_h > 0`, 예측 주기는 5·20·60거래일이다.
+
+- **극단치 피처.** `features.tail_features(frame)`는 `dataset.build`의 결과(거래일이 한 행인 표)에서 `TAIL_FEATURES`의 7개 열을 만든다. 모두 그 행과 그 앞 행의 입력으로만 계산하고 기준값은 `features.py`의 모듈 상수 한 곳에 있다. `build`는 이 함수를 부르지 않고 노트북이 `data.join(tail_features(data))`로 붙인다. 그래서 `build`의 열 목록(회귀 테스트가 고정한다)과 노트북 10–15의 입력은 그대로다.
+
+| 피처 | 정의 |
+|---|---|
+| `big_move_n20` | 최근 20거래일 가운데 보정 일간 수익률의 크기가 전날 σ의 2배를 넘은 날 수 |
+| `drawdown_250` | 보정 로그 가격에서 최근 250거래일(그날 포함) 최고값을 뺀 값. 0 이하 |
+| `cot_net_pct_3y` | 직전 756거래일(그날 제외, 값 504개 이상)의 `cot_net_oi` 가운데 그날 값보다 작은 값의 비율 |
+| `br_cold_excess_21` | 최근 21거래일의 `max(0, −2 − br_tmin7_z_frost)` 합 |
+| `br_cold_since` | `br_tmin7_z_frost ≤ −2`였던 가장 최근 거래일부터 지난 거래일 수(250에서 자른다) |
+| `br_drought_excess_63` | 최근 63거래일의 `max(0, −1.5 − br_rain90_z)` 합 |
+| `br_drought_since` | `br_rain90_z ≤ −1.5`였던 가장 최근 거래일부터 지난 거래일 수(250에서 자른다) |
+
+  창의 합과 최댓값(`big_move_n20`, `drawdown_250`, `br_cold_excess_21`, `br_drought_excess_63`)은 창이 다 차지 않았거나 창 안에 결측이 있으면 결측이다(부분합을 내지 않는다). `cot_net_pct_3y`는 직전 756행의 결측이 아닌 값이 504개보다 적으면 결측이다. 경과일 둘은 입력의 첫 유효값 앞에서만 결측이고 그 뒤의 결측 행은 꺼진 날로 보고 이어 센다. 기후 피처는 달력일 축의 운영 경로 `climate_summary`가 아니라 시점 규칙을 이미 거친 거래일 축의 열에서 센다.
+- **묶음 둘.** 기본 묶음(노트북 12의 처리 방침이 "유지"·"그대로 둠"인 피처에서 후보 소스 피처를 뺀 45개)과 기본 + 극단치 묶음(52개). `BundlePairModel(features, extra, base, params)`는 같은 분류기(`base`는 `"LogisticModel"`이나 `"LightGBMClassifier"`)를 `features`로 한 번, `features + extra`로 한 번 학습하고 `predict`가 열 `p_base`, `p_tail`(상승 확률)을 가진 표를 돌려준다. `walk_forward`와 `open_period`가 그대로 쓴다. fold는 52개 피처가 모두 있는 행으로 만들어 두 묶음의 학습 행과 평가 행이 같다. 한 번의 `walk_forward`로 두 묶음을 얻고, `open_period`가 Run마다 한 번이라 리허설에서도 두 묶음을 같은 개봉으로 비교하려고 모델 클래스 하나로 묶었다.
+- **사건과 사건 수.** 사건은 극단치 피처에 고정 기준값을 댄 5개이고 노트북 16의 함수 한 곳에 있다.
+
+| 사건 | 켜지는 조건 |
+|---|---|
+| E1 큰 움직임의 몰림 | `big_move_n20 ≥ 3` |
+| E3 투기 순매수 극단 | `cot_net_pct_3y ≥ 0.95` |
+| E4 투기 순매도 극단 | `cot_net_pct_3y ≤ 0.05` |
+| E5 브라질 서리철 한파 | `br_cold_since ≤ 20` |
+| E6 브라질 가뭄 | `br_drought_since ≤ 62` |
+
+  E2(250거래일 고점 대비 −20% 이하)는 타깃을 보지 않고 미리 세어 보니 탐색 구간의 76.9%에서 켜져 있어 사건에서 뺐다(`drawdown_250`은 피처로만 쓴다). 번호는 세어 본 기록(`docs/orca-dev/runs/04-tail-event-features/research/00-event-count.txt`)과 맞추려고 그대로 뒀다. **사건 수**는 며칠이 아니라 서로 떨어진 사건의 수다. `validation.count_events(positions, gap)`은 켜진 날의 위치(거래일 축의 정수 위치)에서 이웃한 두 위치 사이의 꺼진 날 수(차이 − 1)가 `gap` 이상이면 다른 사건으로 센다. 평가 행에는 `gap=h`로 쓴다. 기준일이 h거래일보다 가까운 두 행은 타깃의 창이 겹쳐 독립인 관측이 아니기 때문이다.
+- **판정 A와 판정 E.** 두 판정은 합치지 않고 판정 불가는 탈락으로 센다.
+  - 판정 A(모든 평가 행): 후보 12개(모델 2 × 주기 3 × 묶음 2) 모두에 `binary_verdict(z_h > 0, 상승 확률, 그 fold 학습 구간의 상승 비율, block=h)`. 통과 조건은 위 "2분류 판정"과 같다.
+  - **판정 E**(사건 조건부 방향 예측): 기본 + 극단치 후보 6개 × 사건 5개 = 30칸. 방향 예측은 사건이 켜진 평가 행에서는 모델의 방향(상승 확률 ≥ 0.5이면 상승, 아니면 하락), 꺼진 행에서는 예측을 내지 않음이고, 라벨은 `z_h`의 부호다. 이것을 `call_verdict`에 그대로 넘기므로 새 판정 함수는 없다. **사건 수가 10 미만이면 그 칸은 판정 불가**이고(`call_verdict`의 값은 표에 적되 판정에 쓰지 않는다), 10 이상이면 `call_verdict`의 결과와 판정 불가 조건을 그대로 따른다. 기본 묶음 후보에는 판정 E를 내지 않는다. 사건 수 기준 10은 결과를 보기 전에 정했다. 켜진 행 수(`call_verdict`의 30행 기준)만으로는 한 사건이 100일 이어져도 통과하기 때문이다.
+  - 묶음 비교: 같은 모델·주기의 두 묶음(6쌍)의 행별 Brier 손실 (상승 확률 − 1[`z_h > 0`])²의 평균 차(기본 + 극단치 − 기본)를 `evaluate.block_bootstrap_mean_diff(block=h)`로 재서 95% 구간을 낸다. 모든 평가 행(X1)과, 사건이 켜진 평가 행만 시간 순서로 모은 것(X2. 사건 수가 10 이상인 칸에만 구간을 내고 1–9이면 평균 차만 적는다)이 있다. 등록 뒤에 더한 예외가 하나 있다: 사건 수가 10 이상이어도 켜진 평가 행의 수가 블록 길이(예측 주기 h) 이하이면 구간을 내지 않고 평균 차만 적으며 X2의 근거에서 뺀다. 원형 블록 bootstrap은 행 수가 블록 길이 이하이면 같은 행의 순서만 바꿔 뽑아 구간이 한 점이 되기 때문이다. PR 리뷰의 지적으로 결과를 본 뒤에 더했고 노트북의 첫 셀은 고치지 않았다. 실제 결과에는 해당하는 칸이 없다(사건 수 10 이상인 10칸의 켜진 평가 행 수 최솟값이 206). X2의 한계는 떨어진 두 사건의 끝과 처음이 한 블록에 들어갈 수 있다는 것이다.
+- **가설.** X0(기본 + 극단치 후보의 판정 A 통과가 2개 이상), X1(Brier 차의 구간 위 끝이 0보다 작은 쌍이 2개 이상), X2(사건 행의 구간 위 끝이 0보다 작은 (사건, 주기)가 2개 이상), X3(판정 E를 통과한 (사건, 주기)가 2개 이상). X2·X3은 사건 수가 10 이상인 (사건, 주기)가 하나도 없으면 기각이 아니라 "판정 불가"다(X2는 그 가운데 사건 행의 구간이 있는 것만 센다). 두 모델이 모두 통과해도 (사건, 주기)로는 1로 센다.
+- **리허설.** 탐색의 쌍 6개 가운데 등록한 순서(기본 + 극단치 후보의 판정 A 통과가 앞, 같으면 AUC 5% 분위가 큰 쪽, 같으면 짧은 주기, 같으면 `LogisticModel`)의 첫째 하나로 `open_period("rehearsal", "04-tail-event-features", …)`를 한 번 부른다. 개봉 함수는 `open_period`가 예외를 올려도 오류 줄이 기록에 이미 남으므로 그 줄을 읽어 "리허설 결과가 없다"를 저장하는 데까지 간다. 개봉 전에 합성 확인(`synthetic_run`)이 임시 기록 파일로 실제 `open_period`를 지나가 본다. `assert`·저장·개봉은 모두 이 합성 확인이 부르는 함수 안에만 있다. 사건 조건부 수치는 리허설에서도 계산해 적지만 결론에는 쓰지 않는다(2년에는 사건이 10번에 못 미친다).
+- **결과 요약.** 후보 12개의 판정 A 통과 0, 판정 E 30칸 통과 0(사건 수가 10 이상이라 판정이 나온 칸 10, 판정 불가 20). X0·X1·X2·X3 모두 기각. 5거래일의 두 쌍은 Brier 차의 구간 전체가 0보다 커서 극단치 피처를 더한 쪽이 더 나빴다. 리허설(`LogisticModel`·20거래일의 쌍, 평가 행 485개)은 두 묶음의 판정 A가 모두 탈락했고 사건별 사건 수는 모두 10 미만이었다. 결과는 탐색과 같았다. 이는 "이 설정으로는 기준선을 이기지 못했다"이지 예측이 불가능하다는 뜻이 아니고, 판정 불가는 "8년으로는 판정할 수 없다"이지 신호가 없다는 뜻이 아니다. **리허설 구간은 세 번째로 열었고** 2021년 7월 브라질 서리가 이 구간에 있다. 서리 피처(`br_cold_excess_21`, `br_cold_since`)와 사건 E5는 그 결과를 아는 상태에서 고른 것이라 이 리허설은 독립 검증이 아니라 확인이다. 수치와 결정의 이유는 [개발 기록](development_log.md) 42·43번에 있다.
+- **쓰지 않는 것.** 기준값과 창 길이의 탐색, 설정 탐색, 확률 보정, 피처 선택.
+
+### 여러 원자재를 묶은 방향 예측 (Run 5)
+
+소프트 원자재 선물 다섯(커피, 설탕, 코코아, 면화, 오렌지주스)을 함께 학습하면 커피의 5·20거래일 방향 예측이 기준선을 넘는지 탐색 구간에서 시험한 실험이다. 새 모듈 `coffee/pooled.py`가 있고 `sources.py`·`rollover.py`·`models.py`·`validation.py`에 함수를 더했다. 계산은 노트북 17이고 질문, 후보, 판정 규칙, 가설, 종료 규칙, 리허설 규칙은 첫 셀에 계산 전에 적었다. **이 코드는 연구 경로에만 있다.** 일일 배치(`source_jobs`), 운영 모델, 동결 모델 `2026-10-06`, `features.py`의 기존 함수는 이 코드를 부르지 않고 바뀌지 않았다. 하나만 예외다. `dataset.build`가 부르는 `rollover.adjusted_prices`는 이제 새 공용 함수 `roll_adjusted`를 기본 인자(커피 규칙)로 불러 보정 가격을 만든다. 결과는 Run 전과 같다(코드 리뷰어가 탐색 캐시의 커피 종가 3,776행에서 네 열이 정확히 같음을 확인했다).
+
+- **자산 다섯과 설정(`softs`).** `configs/settings.yaml`의 `softs`가 자산별 값의 주인이다. `coffee.pooled.ASSETS`는 이 키의 순서(KC, SB, CC, CT, OJ)다.
+
+| 자산 | Yahoo 기호 | CFTC 시장 코드 | 인도월 | LTD(마지막 거래일) | 쓰지 않는 COT 집계일(`cot_skip`) |
+|---|---|---|---|---|---|
+| 커피 KC | `KC=F` | `083731` | 3·5·7·9·12 | 인도월 끝에서 9번째 거래일 | 없음 |
+| 설탕 SB | `SB=F` | `080732` | 3·5·7·10 | 인도월 전달의 마지막 거래일 | 2017-03-28 |
+| 코코아 CC | `CC=F` | `073732` | 3·5·7·9·12 | 인도월 끝에서 12번째 거래일 | 2010-04-20 |
+| 면화 CT | `CT=F` | `033661` | 3·5·7·10·12 | 인도월 끝에서 17번째 거래일 | 없음 |
+| 오렌지주스 OJ | `OJ=F` | `040701` | 1·3·5·7·9·11 | 인도월 끝에서 15번째 거래일 | 2013-03-19, 2013-03-26, 2013-04-02, 2013-04-09 |
+
+- **수집 경로(`softs_jobs`).** `sources.softs_jobs()`가 KC를 뺀 네 자산의 가격과 COT 수집 목록 8개(`soft_<자산 소문자>_prices`, `soft_<자산 소문자>_cot`)를 `source_jobs`와 같은 형식으로 낸다. KC는 기존 소스 `prices`와 `candidate_cot`를 쓴다. `fetch_cot(start, end, market_code=None)`는 `market_code`를 주면 그 시장을, 주지 않으면 지금처럼 설정의 Coffee C를 조회한다. 일일 배치와 `python -m coffee.sources`는 이 목록을 받지 않는다. 파일은 `data/sources/soft_*.parquet`(git 밖)이고 2019-12-31까지만 받았다(`update_all(date(2019, 12, 31), jobs=list(softs_jobs()))`로 한 번). `candidate_jobs`에 넣지 않은 이유는 노트북 12–16의 `load_sources`가 새 파일 8개를 요구하게 되고 기존 계약 테스트의 목록이 바뀌기 때문이다.
+- **자산별 교체일(`roll_adjusted`).** `rollover.roll_adjusted(close, months, month_shift, from_end)`가 보정 가격(`log_price`, `ret`, `roll_day`)을 만든다. LTD는 인도월(`months`)에서 `month_shift`만큼 옮긴 달의 끝에서 `from_end`번째 거래일이고(그달의 거래일이 `from_end`개보다 적으면 그 LTD는 없다), 교체일은 LTD 다음에 처음 종가가 있는 거래일이다. 위 표의 설정(`delivery_months`, `ltd_month_shift`, `ltd_from_end`)을 넘긴다. 설탕은 `ltd_month_shift: -1`, `ltd_from_end: 1`이다. `adjusted_prices(close)`는 기본 인자(커피 규칙)로 `roll_adjusted`를 부르고 `delivery_window`만 붙여 결과가 그대로이고, 같은 계산이 한 벌이다. **커피 밖의 네 자산의 달력은 거래소 문서와 대조하지 않았다.** 달력의 LTD와 거래량이 뛰는 날이 같은 비율은 61–63%(커피 83%)였다([개발 기록](development_log.md) 44번).
+- **공통 피처 22개(`COMMON_FEATURES`).** 다섯 자산에서 같은 식으로 만든다. `t`는 그 자산의 거래일 축의 행이다.
+
+| 묶음 | 피처 | 정의 |
+|---|---|---|
+| 수익률·추세 6 | `ret_1`, `ret_5`, `ret_20`, `ret_60`, `ma_gap_60` | `features._price_features`가 그 자산의 보정 가격으로 만든 같은 이름의 열 |
+| | `ret_250` | `log_price[t] − log_price[t−250]` |
+| 변동성 5 | `vol_5`, `vol_20`, `vol_60`, `vol_ratio_5_60`, `vol_ratio_20_60` | `_price_features`의 같은 이름 열(창의 최소 관측 4·19·58개, `RESEARCH_MIN_OBS`) |
+| 거래량 변화율 1 | `volume_chg` | `log(최근 5행 평균 거래량 / 최근 60행 평균 거래량)`. 거래량이 0 이하이거나 없는 날은 값이 없는 날로 보고 평균에서 뺀다. 5행 창은 값 3개 이상, 60행 창은 40개 이상이어야 하고 아니면 결측 |
+| COT 2 | `cot_net_oi`, `cot_net_oi_chg_4w` | `candidate_features`의 같은 이름 열. 자산마다 자기 시장의 COT |
+| 달러 지수 2 | `dollar_chg_20`, `dollar_chg_60` | `candidate_features`의 같은 이름 열. 다섯 자산에 같은 값 |
+| 계절 2 | `month_sin`, `month_cos` | `cycle_features`의 같은 이름 열 |
+| 요일 4 | `dow_1`–`dow_4` | 화·수·목·금이면 1, 아니면 0(월요일은 넷 다 0) |
+
+  기후, 산지 통화 환율, 뉴스 감성, 자산 구분 피처(one-hot)는 넣지 않았다. 산지 통화는 자산마다 달라 한 열로 묶을 수 없다. Yahoo의 거래량은 교체 직전에 줄고 LTD에 뛰어서 `volume_chg`는 교체 달력의 정보를 일부 담는다.
+- **자산별 표준화.** 계절과 요일을 뺀 16개(`STANDARDIZED`)는 자산마다 따로 `(x − 평균) / 표준편차`로 바꾼다. 평균과 표본 표준편차(ddof=1)는 그 자산의 첫 행부터 그 행까지(그 행 포함) 결측이 아닌 값으로 계산한다(`_standardize`, `expanding`). 값이 `STANDARDIZE_MIN`(250)개 미만이거나 그 행의 `x`가 결측이거나 표준편차가 0이면 결측이다. 뒤 행의 값을 쓰지 않아서 어느 행의 피처도 그 뒤 날짜의 입력을 바꿔도 달라지지 않는다. 학습 구간의 통계로 표준화하는 안은 fold마다 표의 값이 달라져 표가 하나가 아니게 되어 버렸다.
+- **다른 시장의 COT 시점 규칙.** 커피의 지연·정정 표(`candidates.cot.delayed`)와 "집계일 + 7일, 쓸 수 있게 된 날부터 14일이 지난 값은 결측" 규칙을 다섯 시장에 그대로 쓴다. 이 규칙은 쓸 수 있는 날을 늦추기만 하므로 해당하지 않는 시장에 적용돼도 미래 값이 섞이지 않는다. 그 표에 없는 정정(CFTC 공지에서 찾았다. 설탕 2017-04-04 정정, 코코아 2010-04-23 발표가 04-28로 늦음, 오렌지주스 2013-04-17 정정)은 해당 집계분을 `cot_skip`으로 그 자산의 COT에서 뺀 뒤 피처를 만든다. 커피의 표에 줄을 더하는 안은 커피의 피처와 지난 노트북의 결과가 바뀌어서 버렸다. 공지 목록이 2008-07-18부터라 그 앞의 정정은 확인하지 못했다. 코코아는 2013-07-19 주부터 포지션 분류가 바뀌어 `cot_net_oi`에 수준 변화가 있을 수 있다. 근거는 `docs/orca-dev/runs/05-pooled-softs-direction/research/01-cot-other-markets.md`다.
+- **묶음 표(`build_pooled`).** `build_pooled(sources, horizons=(5, 20))`는 (날짜, 자산)이 한 행인 긴 표를 낸다. 인덱스는 날짜(`date`, 같은 날짜가 자산 수만큼 겹침)이고 날짜 오름차순, 같은 날짜 안에서는 `ASSETS`의 순서다. 열은 `asset`, `close`, `log_price`, `ret`, `roll_day`, `COMMON_FEATURES` 22개, 예측 주기마다 `y_h`, `z_h`, `target_date_h`, 그리고 `sigma`다. 자산 하나의 표는 그 자산의 가격이 있는 첫날–끝날의 거래일 축(`trading_sessions`)에서 만들고 종가가 없는 거래일의 행도 남긴다. 타깃은 `base_targets`를 보정 가격에 그대로 써서 만들고, 커피 행의 `y_h`, `z_h`, `target_date_h`는 `dataset.build`의 같은 열과 같다(테스트가 지킨다). 필요한 소스가 없으면 `KeyError`가 그대로 난다. 표를 이 모양으로 만든 이유는 `explore_folds`와 `walk_forward`가 행의 위치와 날짜만 써서 고치지 않고도 모든 자산의 행에 같은 시점 규칙(학습 행은 기준일 ≥ 2006-01-01이고 목표일 ≤ 평가 전년 말)이 적용되기 때문이다. 자산별 표의 dict와 묶음용 fold 함수를 새로 쓰는 안은 시점 규칙을 다시 구현하게 되고 통과 후보가 나와도 `open_period`를 쓸 수 없어서 버렸다.
+- **묶음 학습(`PooledPairModel`).** `PooledPairModel(features, base, params=None, single="KC")`는 같은 분류기(`base`는 `"LogisticModel"`이나 `"LightGBMClassifier"`)를 `single` 자산의 학습 행만으로 한 번, 모든 학습 행으로 한 번 학습한다. `y`는 `z_h` 값이고 둘 다 `y > 0`(상승)을 배운다. `predict`는 열 `asset`, `p_single`(커피만 학습한 분류기의 상승 확률), `p_pooled`(모든 행으로 학습한 분류기의 상승 확률), `base`(그 행의 자산의 학습 행에서 `y > 0`인 비율)를 가진 표를 돌려준다. 평가 행의 자산이 학습 행에 없으면 `KeyError`다(결측 기준선은 `binary_verdict`에서 판정 불가가 아니라 Brier 탈락으로 조용히 바뀌어서 내지 않는다). 학습 행에 `single` 자산의 행이 없으면 기존 분류기의 오류가 그대로 난다. 한 번의 `walk_forward`가 같은 fold, 같은 평가 행의 두 예측을 주고, `open_period`도 같은 클래스로 두 학습 방식을 비교할 수 있다(Run 4의 `BundlePairModel`과 같은 이유). 자산별 `base` 열은 `walk_forward`의 `train_up_rate`(모든 자산의 학습 행 비율)로는 커피의 기준선을 낼 수 없어서 모델이 낸다.
+- **주 판정과 보조 판정.** 후보는 모델 2(`LogisticModel` C=0.1, `LightGBMClassifier` 기본값) × 예측 주기 2(5·20거래일) × 학습 방식 2(커피만, 묶음) = 8개이고, 같은 모델·주기의 두 후보를 "쌍"(4개)이라 부른다. 판정 불가는 탈락으로 센다.
+  - **주 판정**(후보 8개). 커피(KC) 평가 행만으로 `binary_verdict(y > 0, 확률, base, block=h)`. 기준선은 `base` 열, 곧 그 fold의 KC 학습 행의 상승 비율이다. 통과 조건은 위 "2분류 판정"의 세 조건과 같다.
+  - **보조 판정**(묶음 후보 4개). 다섯 자산의 모든 평가 행으로 `validation.date_block_verdict(dates, up, prob_up, base_rate, block)`. `binary_verdict`와 같은 키를 돌려주고, AUC의 블록 bootstrap만 다르다. 서로 다른 날짜를 오름차순으로 놓고 길이 `block`의 연속한 날짜 구간(`_block_samples(날짜 수, block, 1000, 42)`)을 뽑은 뒤, 뽑힌 날짜의 모든 행을 입력의 순서대로 싣는다. 같은 날의 자산 사이 상관과 겹치는 타깃의 시간 상관을 함께 지키려는 것이다(사전 계산에서 2005–2011년의 자산 사이 상관은 5거래일 0.147, 20거래일 0.198이었다). `auc`, `f1_*`, `brier`, `base_brier`는 같은 입력의 `binary_verdict`와 같다. 기준선은 행마다 그 자산의 학습 구간 상승 비율이다. 행이 없거나 한 클래스뿐이면 예외 없이 판정 불가다. **보조 판정만 통과하면 통과로 치지 않는다.**
+  - **쌍 비교.** 쌍마다 커피 평가 행의 행별 Brier 손실 `(확률 − 1[y > 0])²`의 평균 차(묶음 − 커피만)를 `evaluate.block_bootstrap_mean_diff(block=h)`로 재서 95% 구간을 낸다. 음수면 묶음이 낫다.
+- **가설과 종료 규칙.** P1(주): 주 판정을 통과한 묶음 후보가 1개 이상이면 채택. P2(묶으면 나아진다): 쌍 4개 가운데 Brier 차의 95% 구간 위 끝이 0보다 작은 쌍이 2개 이상이면 채택. P3(보조): 보조 판정을 통과한 묶음 후보가 1개 이상이면 채택(P3만 채택돼도 결론은 바뀌지 않는다). **종료 규칙:** P1이 기각이면 방향 예측 실험을 끝내고 범위·변동성 예측을 최종 산출물로 확정한다(커피만 학습한 후보가 주 판정을 통과했더라도 묶음 후보의 통과가 없으면 "종료"이고 그 사실을 따로 적는다). P1이 채택이면 통과한 묶음 후보 가운데 `auc_q05`가 가장 큰 것 하나로 리허설을 한 번 연다. P1이 기각이면 리허설을 열지 않는다. 이 Run은 리허설 코드를 쓰지 않았고 봉인 구간도 열지 않았다.
+- **노트북 17과 결과 파일.** 노트북은 순서대로 계산 전 등록(첫 셀), 함수(`score`, `check_folds`, `explore`, `hypotheses`, `save_explore`, `tables`, `report`), 합성 확인(`synthetic_run`), 자료, 탐색, 표, 저장이다. 실제 자료와 합성 확인이 같은 함수를 부르고, `assert`·저장 호출은 합성 확인이 부르는 함수 안에만 있다. 합성 확인은 fold가 없는 표, 커피 평가 행이 한 클래스뿐인 표, 다섯 자산 모두에 신호가 있는 표, 커피를 뺀 네 자산에만 신호가 있는 표, fold 검사에 걸리는 표를 지난다. `check_folds`는 학습 전에 fold마다 (가) 학습 행에 KC 행이 있고 그 타깃에 두 클래스가 있는지, (나) 모든 학습 행의 타깃에 두 클래스가 있는지, (다) 평가 행의 자산이 모두 학습 행에도 있는지를 검사해 아니면 `AssertionError`로 멈춘다(조용히 건너뛰면 후보마다 평가 행이 달라진다). 자료는 원자료를 관측일 2019-12-31 이하로 자른 사본이고, `save_explore`가 입력 관측일과 학습·평가에 쓴 행의 기준일·목표일 최댓값이 2019-12-31 이하인지 검사한 뒤 `notebooks/results/pooled_softs_direction.json`에 저장한다. 이 JSON에는 후보 8개의 `binary_verdict` 결과, 쌍 4개의 Brier 차와 구간, 보조 판정 4개(자산별 평가 행 수 포함), 판정별 통과 수, 가설과 종료 규칙의 판정, 리허설에 올릴 후보(없으면 `"없음"`), 사전 계산의 참고 AUC(5거래일 0.535, 20거래일 0.564, 통과 기준이 아니다)가 있다. 노트북은 `open_period`를 부르지 않는다.
+- **결과 요약.** 후보 8개의 주 판정 통과는 커피만 0/4, 묶음 0/4이고 보조 판정 통과는 1/4(`LogisticModel`·20거래일)다. P1 기각, P2 채택(위 끝이 0보다 작은 쌍 2개, 둘 다 5거래일), P3 채택, 종료 규칙 "종료"다. 묶음이 커피만보다 Brier가 낮은 쌍이 있어도 묶음 후보의 Brier는 네 후보 모두 기준선보다 높아 P2의 채택은 묶음이 기준선을 이겼다는 뜻이 아니다. 리허설과 봉인 구간은 열지 않았다. 이는 "이 설정으로는 기준선을 이기지 못했다"이지 예측이 불가능하다는 뜻이 아니다. 수치와 결정의 이유, 남은 한계는 [개발 기록](development_log.md) 44·45번에 있다.
+- **쓰지 않는 것.** 기후 피처, 산지 통화 환율, 뉴스 감성, 자산 구분 피처, 공통 피처 22개 밖의 피처, 두 모델 밖의 모델과 설정 탐색, 확률 보정, 피처 선택, 다른 자산의 교체일을 거래량 급증일로 옮기는 보정, 가격의 오류 시세 정리.
+
+### 20·60·120거래일 지평 재편·피처 엔지니어링·모델 확장·통계적 유의성 검증 (`feat/horizon-20-60-120`)
+
+카페 점주의 원두 재고 조달 주기에 맞추어 연구 타깃 지평에서 초단기 5거래일을 제거하고 `RESEARCH_HORIZONS = (20, 60, 120)`으로 재편한 실험(노트북 18–20)이다. 운영 경로(`configs/settings.yaml`, `features.build_dataset`, `dataset.build` 기본값, 동결 모델 `2026-10-06`, `period_openings.jsonl`)는 고치지 않았다.
+
+- **탐색 구간 엄수.** 모든 실험과 피처·타깃 통계는 `date <= 2019-12-31`, `release_date <= 2019-12-31` 탐색 구간(`2012–2019`) 안에서만 계산했고, 리허설(`2020–2021`)과 봉인(`2022–2026`) 구간은 열지 않았다.
+- **피처 엔지니어링과 Tree (`18_horizon_fe_trees.ipynb`).** `engineered_features`로 정상화 20일 차분(`stationary_diff` 18개), 장기 가격 모멘텀·스프레드(`long_price` 13개), 산지 환율 압력(`producer_fx` 9개), 산지 가뭄·열 스트레스·ENSO×격년주기 상호작용(`climate_agro` 17개), COT·VIX 극단치(`positioning_risk` 5개) 등 62개 피처를 추가했다(`STATIONARY_BASE_45` 대비 결측 행 손실 `3.76%–3.96%`, `n=1845/1804/1744`). Fold 내 인과선택 Top 12 + `RandomForestClassifierModel`(`h=20` AUC `0.583`, `q05=0.514`, Brier `0.2344`)과 전체확장 107 + `LightGBMClassifier`(`h=60` AUC `0.634`, `q05=0.518`, Brier `0.2386`)가 `binary_verdict` 3조건을 통과했다.
+- **모델 확장 비교 (`19_model_comparison_dlinear_catboost.ipynb`).** `CatBoost`, `CompactDLinearModel`, `PyTorchDLinearModel`, `ZeroInterceptRidgeModel`, `ElasticNetModel`, `HuberLinearModel`을 비교했다. `h=20`에서 `CatBoostClassifierModel`(인과선택 Top 12)이 AUC `0.598`(`q05=0.532`, Brier `0.2385`)로 통과했고, 회귀 순위 상관에서는 `HuberLinearModel`(`h=20` `+0.294`), `ZeroInterceptRidgeModel(a=1000)`(`h=60` `ΔRMSE -0.30%`, Spearman `+0.183`), `PyTorchDLinearModel`(`h=120` `+0.368`/`+0.329`, AUC `0.687`/`0.787`)이 선전했다. macOS 환경에서는 `lightgbm`보다 `torch`를 먼저 import하고 `OMP_NUM_THREADS=1`을 지정해 `libomp` 충돌을 막았다.
+- **추가 통계 방법론과 백테스트 (`20_statistical_modeling_vs_naive.ipynb`).** `TargetScaledModel`, `OverlapThinnedBaggingModel`, `RollingWindowModel`(최근 5년), 경제학 부호 제약 결합 `ForecastCombinationModel`(CT-Mean/Trimmed/MSE) + `PLSModel`, `CalibratedClassifierModel`(Platt/Isotonic/Shrink)을 검증했다. 회귀 `regression_verdict`는 `h=20`(`CT_Mean 5_기후주기` `ΔRMSE -0.57%` DM `p=0.02386`, `Rolling 5년 LGBM` `ΔRMSE -0.03%` DM `p=0.02196`)과 `h=60`(`TS_CatBoost(중심화)` `ΔRMSE -0.85%` DM `p=0.04466`, `Rolling 5년 LGBM` `ΔRMSE -0.56%` DM `p=0.03942`, `TS_PLS(k=2)` `ΔRMSE -0.39%` DM `p=0.03312`)에서 5개 후보가 블록 95% CI와 HAC DM `p < 0.05`를 동시 통과했고, `h=120`에서 `CT_Mean(5_기후주기)`이 `ΔRMSE -2.27%`, R² `+0.0448`, Spearman `+0.380`, AUC `0.731`, DM `p=0.03433`으로 단측(`passed_one_sided`)을 통과했다. 분류는 `h=120`에서 `CalPlatt_CausalTop12_LGBM`이 AUC `0.641`(`q05=0.507`), Brier `0.2344`로 통과해 전 지평 통과 모델을 확보했다. `cafe_procurement_backtest`에서도 20·60·120일 모두 구매 단가 절감(DM `p=0.0025–0.0182`)을 보였으나, 3개 노트북 전체 `M=300`(비영 `256`개) BH-FDR 통과는 `0`건(`q=1.000`)이므로 리허설 검증 전까지는 탐색 가설로 다룬다([개발 기록](development_log.md) 46번).
+
+- **리허설 1회 검증 및 `2026-12-08` 서비스 적용 (`21_rehearsal_validation_20_60_120.ipynb`, `22_freeze_model_20_60_120.ipynb`).**
+  - 탐색에서 고른 지평별 대표 6후보(회귀 3 + 분류 3)를 리허설(`2020–2021`)에 1회 적용한 결과(`period_openings.jsonl` 4–9행) 2021년 브라질 가뭄·서리 급등장(`h=120` 상승 `100.0%`) 레짐 전환으로 회귀 `0/3`, 분류 `0/3`이 통계적 유의성 기준을 통과하지 못했다(`h=60 ΔRMSE -0.44%`, `h=120 ΔRMSE -1.12%`, 구매 절감 `+3.35% / +6.33%`이나 `DM p=0.34–0.45`).
+- **다중공선성 피처 압축 및 경량 DL·파운데이션 비교 (`23_feature_compression_vif.ipynb`, `24_dl_and_foundation_models.ipynb`).**
+  - 기존 서빙 62·기후주기 34피처의 변동성 중복(`vol_*`/`log_vol_*`)과 브라질 3산지 중복을 `br_rain30_anom`, `vol_spread_20_60`, `vol_spread_5_20` 등으로 압축(`COMPRESSED_SERVING_FEATURES` 36개, `COMPRESSED_CLIMATE_CYCLE_FEATURES` 26개; 탐색 `max_VIF 289.20→3.61`, `VIF>5` 0건)했다.
+  - 압축 피처 위에서 경량 PyTorch 모델(`DLinear`/`TCNN`/`iTransformer`), 비선형 CRPS·분위 변동성 신경망, Amazon Chronos 제로샷을 탐색(`2012–2019`)으로 비교했으나, 저신호/소표본 지평(`20·120일`)에서는 **`CT_Mean_Comp26`**(`120d ΔRMSE -3.29%, AUC 0.752, DM p=0.0352`)이, 분기 비선형 상호작용 지평(`60일`)에서는 **`TS_CatBoost_Comp36`**(`ΔRMSE -0.46%, AUC 0.607, DM p=0.0414`)이 가장 우수했고 변동성도 `B1_HAR` 우위였다.
+  - 이에 따라 `22_freeze_model_20_60_120.ipynb`를 압축 피처 조합(`20·120일 CT_Mean_Comp26` + `60일 TS_CatBoost_Comp36`)으로 재실행해 `model_artifacts/2026-12-08/distribution/`을 교체 동결했다(탐색 CRPS vs B1 `-0.48% / -0.68% / -3.59%`, 리허설 재사용 확인 `+0.27% / +1.97% / -0.33%`, `threshold=None` 유지). 상세 원인 분석은 [실험 보고서](horizon_20_60_120_report.md) 6–8장에 적었다.
+
+### 후보 소스의 시점 규칙
+
+조사한 다섯 후보(투기 포지션, 달러 인덱스, 원월물 가격, 브라질 수출량, 거래소 인증 재고)와 VIX를 무료·2005년 무렵부터의 이력·공개 시점 확인 가능이라는 조건으로 비교한 표는 노트북 12에 있다. 수집기까지 넣은 것은 셋이다. 후보 소스는 `source_jobs()`가 아니라 `candidate_jobs()`에 두었다. 운영 `pipeline.daily`는 목록의 파일이 하나라도 없으면 멈추므로, 같은 목록에 넣으면 새 소스의 첫 수집 실패가 운영 예측을 멈춘다. `python -m coffee.sources`가 운영 소스와 후보 소스를 함께 받고, 소스별 상태와 마지막 날짜를 출력하며, 가격의 마지막 날짜가 마감된 최신 거래일과 같고 실패한 소스가 없을 때만 종료 코드 0을 돌려준다. 파일은 `data/sources/candidate_*.parquet`이다.
+
+| 소스 | 파일 | 쓸 수 있는 날 | 비고 |
+|---|---|---|---|
+| 투기 포지션 CFTC COT Legacy(Coffee C `083731`) | `candidate_cot` | 집계일 + 7일과 `settings.yaml`의 `candidates.cot.delayed` 표가 정한 날 가운데 늦은 쪽. 쓸 수 있게 된 날부터 14일이 지난 값은 결측 | 주간. 피처 `cot_net_oi`는 (비상업 매수 − 비상업 매도) / 미결제약정 |
+| 달러 인덱스 Yahoo `DX-Y.NYB` | `candidate_dollar` | 관측 다음 날 (페소 환율과 같은 규칙) | 일간. 사후 수정 없음 |
+| VIX FRED `VIXCLS` | `candidate_vix` | 공개일 다음 날 (기존 ALFRED 거시 지표와 같은 규칙) | 일간. ALFRED 기록이 없는 2010-11-22 이전은 관측 + 1일에 공개됐다고 가정(`release_assumed`) |
+
+- **COT 예외 표.** 26줄이다. 공개가 늦어진 집계분(지연 23줄: 2013년 셧다운, 2018–2019년 셧다운, 2023년 청산 소프트웨어 업체의 사이버 사고, 2025년 셧다운)은 CFTC가 공지한 실제 공개일부터 쓴다. 공개일을 확인하지 못한 집계분은 정상 일정으로 돌아온 날부터 쓴다. 나중에 정정된 집계분(3줄: 2010-05-18, 2012-11-27, 2019-03-26)은 정정 공지일부터 쓴다. API가 주는 값은 정정된 뒤의 값이므로 최초 공개된 값은 구할 수 없다. 근거는 `docs/orca-dev/runs/01-problem-target-foundation/research/03-cot-release.md`, `04-cot-revisions.md`다.
+- **기본 지연이 + 7일인 이유.** 처음 승인한 + 6일은 2014-12-23 집계분(공휴일이 겹쳐 + 7일에 공개)과 집계일이 월요일인 주에 공개 전의 값을 쓴다. 고정 지연만 쓰면 셧다운 때 몇 주 일찍 쓰게 된다(2018-12-24 집계분은 2019-02-01에 공개됐는데 + 6일이면 2019-01-02부터 쓴다).
+- **달러 인덱스를 바꾼 이유.** FRED `DTWEXBGS`는 2019-02-04에 처음 공개되면서 2006년까지 소급된 값이라, 그 전의 값은 그날 알 수 있던 값이 아니다. 실제로 거래되던 지수인 `DX-Y.NYB`로 바꿨다.
+- **한계.** CFTC의 지연·정정 공지 목록은 2008-07부터만 있어 그 전의 소규모 지연은 확인하지 못했다.
+- **오류 시세.** 후보 소스는 `clean_sources`로 정리하지 않는다. 2019-12-31까지 오류 시세 규칙에 걸린 값은 달러 인덱스 0건, VIX 0건이다.
+- **피처 정상성.** `dataset.build`의 피처 75개를 2006–2019년에 검정하면 정상 46개, 비정상 27개, 판단 불가 2개(상수)다. 비정상인 것의 처리 방침(19개 변환 제안, 4개 그대로 둠, 6개 제외 제안)은 `notebooks/results/feature_stationarity.json`에 있다. 피처 목록은 아직 바꾸지 않았다.
+
 ## 서비스 출력
 
-모든 출력은 지평마다 분포 모델 하나(`model_artifacts/<버전>/distribution/h{5,20,60}.joblib`)에서 나온다. DB 예측 열은 이전과 같다.
+모든 출력은 지평마다 분포 모델 하나(`model_artifacts/2026-12-08/distribution/h{20,60,120}.joblib`)에서 나온다. DB 예측 열은 이전과 같다(`forecasts.horizon CHECK`는 레거시 `5`와 `20·60·120`을 모두 허용하고 API는 `20·60·120`만 조회한다).
 
 | 출력(DB 열) | 계산 | 지평 |
 |---|---|---|
-| 80% 가격 범위(`price_low`, `price_high`) | `종가 · exp(q10)`, `종가 · exp(q90)`. q는 분포의 분위수 | 5·20·60 |
-| 가운데 가격(`predicted_price`, `predicted_return`) | `종가 · exp(q50)`. 맞히려는 값이 아니라 범위의 중심 | 5·20·60 |
-| 상승 확률(`prob_up`) | 분포 가운데 로그수익률 > 0의 비율. 가운데 가격의 방향과 늘 맞는다 | 5·20·60 |
-| 구매 신호(`signal`) | 확률 ≥ 기준이면 `buy`, ≤ 1−기준이면 `wait`, 그 사이는 `hold`. 기준이 null인 지평(5·60일)은 늘 `hold`, 20일 기준 52% | 5·20·60 |
-| 예측 변동성(`predicted_vol`) | 분포의 표준편차(σ × 모양의 표준편차) × √(252/h), 연율 | 5·20·60 |
-| 위험 수준(`vol_percentile`) | 최근 756거래일의 폭 σ 가운데 오늘 값의 백분위. 지난날의 σ는 동결한 모델을 그날의 피처에 적용한 값이라 학습 구간(2025년까지)의 날도 들어간다. 순위로만 읽으므로 타깃 누수는 아니다 | 5·20·60 |
+| 80% 가격 범위(`price_low`, `price_high`) | `종가 · exp(q10)`, `종가 · exp(q90)`. q는 분포의 분위수 | 20·60·120 |
+| 가운데 가격(`predicted_price`, `predicted_return`) | `종가 · exp(q50)`. 맞히려는 값이 아니라 범위의 중심 | 20·60·120 |
+| 상승 확률(`prob_up`) | 분포 가운데 로그수익률 > 0의 비율. 가운데 가격의 방향과 늘 맞는다 | 20·60·120 |
+| 구매 신호(`signal`) | 리허설 미통과로 세 지평 모두 기준 `threshold = null` → 늘 `hold` | 20·60·120 |
+| 예측 변동성(`predicted_vol`) | 분포의 표준편차(σ × 모양의 표준편차) × √(252/h), 연율 | 20·60·120 |
+| 위험 수준(`vol_percentile`) | 최근 756거래일의 HAR 폭 σ 가운데 오늘 값의 백분위 | 20·60·120 |
 
-분포 모델은 개발 구간에서 기준선(현재가 + HAR 폭)보다 낫다고 할 수 없고 20일은 조금 나쁘다. 그래도 출력이 서로 어긋나지 않는 하나의 모델로 바꾼 것은 사용자 결정이고(개발 기록 27), 지평별 검증 성적을 metadata(`distribution.horizons[h].dev`, `.holdout`, `.forward`: `crps_vs_b1_pct`와 95% 구간, `crps_vs_b2_pct`, `coverage80`, `width80_pct`, `auc`, `brier`, 신호 빈도·적중률)에 넣어 화면에 함께 표시한다. 지평 항목에는 모델 이름(`algorithm`), 피처(`features`), 매수 기준(`threshold`, 없으면 null), 벌점(`alpha_mean`, `alpha_scale`), 분위(`levels`), 모양 잔차 수(`shape_rows`), 이전 서비스의 같은 지표(`b2`)와 고른 방법(`selection`)도 적는다. 정의되지 않는 값(신호가 없는 지평의 적중률)은 null이다.
+동결 모델 `2026-12-08`의 지평별 검증 성적(`dev`: 2012–2019 탐색, `holdout`: 2020–2021 리허설, `forward`: `null`)은 `metadata.json`(`distribution.horizons[h]`)에 실려 화면에 표시된다.
 
-화면은 활성 모델의 metadata에서 매수 기준, 모델 이름, 검증 성적, 피처 목록을 읽는다. 모델 이름은 지평 항목, 묶음 순서로 찾는다(`lib.modelFor(metadata, 'distribution', h)`). 적중 기록은 실시간(`live`)과 소급(`backfill`) 예측을 나눠 따로 계산하고, 가운데 가격의 방향 적중률, 가격 오차(가운데 대 현재가 유지), 범위 적중률, 신호 적중률과 그 기준선(같은 신호일에 늘 '구매'라고 했을 때의 적중률)을 보여 준다.
+화면은 활성 모델의 metadata에서 매수 기준, 모델 이름, 검증 성적, 피처 목록을 읽는다. 모델 이름은 지평 항목, 묶음 순서로 찾는다(`lib.modelFor(metadata, 'distribution', h)`). 적중 기록은 실시간(`live`)과 소급(`backfill`) 예측을 나눠 따로 계산한다.
 
 ## 화면
 
@@ -114,20 +319,20 @@
 
 | 구역 | 컴포넌트 | 자료 |
 |---|---|---|
-| 첫 화면(검정 지면, 화면 높이) | `PriceChart`(`mode="hero"`), `ForecastCards` | 최근 400일 가격, 지평별 이력·최신 예측. 카드에는 테두리가 없고 선택한 지평만 위쪽 굵은 선으로 표시한다. 카드를 누르면 차트 지평이 바뀐다 |
-| 작동 방식 | `HowItWorks`, `PriceChart`(`mode="story"`) | 스파크라인은 `research-data.json`, 단계 그림은 20일 이력. 문장 다섯(모았다 → 알려진 날부터만 썼다 → 예측했다 → 한 장의 차트로 그렸다(읽는 법 범례) → 매일 갱신된다)이 스크롤에 따라 하나씩 쌓이고, 화면 가운데를 지나는 문장이 그림의 단계를 정한다 |
-| 왜 이렇게 만들었나 | `WhySection`, `WhyChapter`와 차트들(`DotPlot` 등) | 장 순서: 문제 정의 → 데이터 탐색 → 피처 선택 → 뉴스 분석 → 평가 → 결과 → 시행착오 → 의사결정. 장마다 발견 한 문장 → 그림 2~3개 → 작은 글씨의 질문·방법·판단. 전체 가격(`/api/prices?days=8000`), 산지 기상(`/api/weather`), metadata, `research-data.json`, `research.js` |
-| 전체 보기 | `PriceChart`(기본 `mode="explore"`), `NewsPanel` | 지평·기간 전환, 상승 확률 칸, 표 보기, 최근 30일 뉴스 |
+| 첫 화면(검정 지면, 화면 높이) | `PriceChart`(`mode="hero"`), `ForecastCards` | 최근 400일 가격, `20·60·120` 지평별 이력·최신 예측. 카드를 누르면 차트 지평이 바뀐다 |
+| 작동 방식 | `HowItWorks`, `PriceChart`(`mode="story"`) | 스파크라인은 `research-data.json`, 단계 그림은 20일 이력 |
+| 왜 이렇게 만들었나 | `WhySection`, `WhyChapter`와 차트들(`DotPlot` 등) | 장 순서: 문제 정의 → 데이터 탐색 → 피처 선택 → 뉴스 분석 → 평가 → 결과 → 시행착오 → 의사결정. 전체 가격(`/api/prices?days=8000`), 산지 기상(`/api/weather`), metadata, `research-data.json`, `research.js` |
+| 전체 보기 | `PriceChart`(기본 `mode="explore"`), `NewsPanel` | `20·60·120` 지평·기간 전환, 상승 확률 칸, 표 보기, 최근 30일 뉴스 |
 | 지금까지 확인한 것 | `WrapUp`(`TrackRecord`, `StatusPanel`) | 결론 네 줄, 실시간·소급 적중 기록, 한계, 모델과 실행 상태 |
 | Q&A | `App.vue` | 예상 질문마다 답, 확인할 곳, 다음 대응(`research.js`의 `QA`) |
 
 콘텐츠 계약: 예측 방법에 따라 달라지는 화면 내용은 세 곳에서만 온다.
 
-1. API와 모델 metadata: 예측, 매수 기준, 분포 모델의 구간별 검증 성적(CRPS, 80% 범위 적중률, AUC, 신호 적중률), 모델 이름, 피처. 화면이 저절로 따라간다.
-2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 설정·피처 정의·노트북 결과 파일로 만든다(평가 구간, 피처 묶음, 뉴스 시차 상관, 스파크라인, `moves`: 모델 목표 `y_h`와 같은 거래 세션으로 잰 h거래일 뒤 가격 변화 분위, `results`: 07의 단계별 기여·뉴스 빼기·구매 시뮬레이션과 03b 전후 오차, `fx_cop`: 이상치 규칙이 바꾼 페소 환율). 노트북을 다시 실행했으면 이것도 다시 실행한다.
-3. `frontend/src/research.js`: 사람이 노트북 결과를 옮긴 문장과 숫자(장마다의 발견과 질문·방법·판단, HAR 변동성 결과, 시행착오, 결론, 한계, Q&A)와 이 문장이 설명하는 `MODEL_VERSION`.
+1. API와 모델 metadata: 예측, 매수 기준(`null`), `2026-12-08` 분포 모델의 구간별 검증 성적(CRPS, 80% 범위 적중률, AUC), 모델 이름, 피처.
+2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `COMPRESSED_SERVING_GROUPS`와 노트북 18–22 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고)로 만든다.
+3. `frontend/src/research.js`: 노트북 10–24 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08'`.
 
-`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `FEATURE_GROUPS`·`EXTRA_GROUPS`·`NEWS_FEATURES`와 같은지 검사한다. 결과의 CRPS 막대(`CrpsBars`)는 0을 기준으로 양쪽에 그린다(기준선보다 분포가 실제에 가까우면 왼쪽). 첫 화면 카드는 맞히려는 값인 80% 범위를 가장 크게 두고 가운데 가격은 그 아래 행에 둔다. 화면도 metadata의 모델 버전이 `MODEL_VERSION`과 다르면 Why 섹션 위에 그 사실을 표시한다. 바꾸는 순서는 AGENTS.md '예측 방법을 바꿀 때'에 있다.
+`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지 검사한다.
 
 강수 연간 시계와 최저·최고기온 편차 시계(같은 주 2005년부터 지난해까지 평균과의 차이, `lib.weeklyAnomalyGrid`)는 `/api/weather`가 배포되고 기상이 적재된 뒤에 그려진다. 그 전에는 빈 상태 문구를 보여 준다. 테마는 검정 단색 하나다. 색은 역할 토큰만 쓴다(실제 = 흰 잉크, 모델 출력·상승 = 네온 앰버, 하락 = 네온 시안, 강수 = 네온 라임). 로컬 DB가 없을 때는 `API_TARGET=<운영 주소> npx vite`로 운영 API를 읽기 전용으로 붙여 확인한다.
 

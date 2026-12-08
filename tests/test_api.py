@@ -5,3 +5,4 @@ from coffee.config import SETTINGS
 
 def test_api_weather_regions_match_configured_sources():
     assert list(api.REGIONS) == [region["id"] for region in SETTINGS["weather"]["regions"]]
+    assert list(api.HORIZONS) == list(SETTINGS["horizons"]) == [20, 60, 120]

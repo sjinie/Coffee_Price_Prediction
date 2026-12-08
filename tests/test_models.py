@@ -3,33 +3,39 @@ import pandas as pd
 import pytest
 
 from coffee.evaluate import usable_rows
-from coffee.features import ALL_FEATURES, FEATURE_GROUPS, build_dataset
-from coffee.models import (HAR_FEATURES, DistributionModel, DLinearModel, LightGBMClassifier, LightGBMModel,
+from coffee.features import (ALL_FEATURES, BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES,
+                             COMPRESSED_CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
+                             ECONOMIC_SIGN_PRIORS, FEATURE_GROUPS, build_dataset)
+from coffee.models import (HAR_FEATURES, BundlePairModel, CatBoostModel, DistributionModel, DLinearModel,
+                           ForecastCombinationModel, HorizonDistributionModel, LightGBMClassifier, LightGBMModel,
                            LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability, ShrunkReturn,
-                           _moving_average, buy_signal, load_bundle, price_range, return_model, save_bundle)
+                           TargetScaledModel, ThreeClassModel, TrendOnlyModel, _moving_average, buy_signal, load_bundle,
+                           price_range, return_model, save_bundle)
+from coffee.targets import three_class
+from coffee.validation import walk_forward
 
 
 @pytest.fixture
 def dataset(sources):
     data = build_dataset(sources)
-    train = usable_rows(data, ALL_FEATURES, 5, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
-    test = usable_rows(data, ALL_FEATURES, 5, "2016-01-01", "2016-06-30")
+    train = usable_rows(data, ALL_FEATURES, 20, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
+    test = usable_rows(data, ALL_FEATURES, 20, "2016-01-01", "2016-06-30")
     return data, train, test
 
 
 def test_every_model_fits_and_predicts_one_value_per_row(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
+    y = data["y_20"].to_numpy()[train]
     features = FEATURE_GROUPS["price"] + FEATURE_GROUPS["macro"]
-    for model in (Naive(), Momentum(5), RidgeModel(features), LightGBMModel(features, n_estimators=20),
-                  DLinearModel(FEATURE_GROUPS["price"]), ScaledReturn(RidgeModel(features), 5)):
+    for model in (Naive(), Momentum(20), RidgeModel(features), LightGBMModel(features, n_estimators=20),
+                  DLinearModel(FEATURE_GROUPS["price"]), ScaledReturn(RidgeModel(features), 20)):
         predictions = model.fit(data, train, y).predict(data, test)
         assert predictions.shape == (len(test),) and np.isfinite(predictions).all()
 
 
 def test_classifiers_return_probabilities(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
+    y = data["y_20"].to_numpy()[train]
     for model in (LogisticModel(FEATURE_GROUPS["price"]), LightGBMClassifier(FEATURE_GROUPS["price"], n_estimators=20)):
         prob = model.fit(data, train, y).predict(data, test)
         assert ((prob >= 0) & (prob <= 1)).all()
@@ -37,33 +43,33 @@ def test_classifiers_return_probabilities(dataset):
 
 def test_scaled_return_restores_original_units(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
-    scale = data["vol_60"].to_numpy()[test] * np.sqrt(5)
-    inner = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, y / (data["vol_60"].to_numpy()[train] * np.sqrt(5)))
-    wrapped = ScaledReturn(RidgeModel(FEATURE_GROUPS["price"]), 5).fit(data, train, y)
+    y = data["y_20"].to_numpy()[train]
+    scale = data["vol_60"].to_numpy()[test] * np.sqrt(20)
+    inner = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, y / (data["vol_60"].to_numpy()[train] * np.sqrt(20)))
+    wrapped = ScaledReturn(RidgeModel(FEATURE_GROUPS["price"]), 20).fit(data, train, y)
     assert np.allclose(wrapped.predict(data, test), inner.predict(data, test) * scale)
 
 
 def test_har_scale_is_fitted_on_training_rows(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
-    model = return_model("Ridge", FEATURE_GROUPS["price"], 5, scale="har").fit(data, train, y)
-    target = data["v_5"].to_numpy()
+    y = data["y_20"].to_numpy()[train]
+    model = return_model("Ridge", FEATURE_GROUPS["price"], 20, scale="har").fit(data, train, y)
+    target = data["v_20"].to_numpy()
     known = train[~np.isnan(target[train])]
-    har = RidgeModel(HAR_FEATURES, alpha=1).fit(data, known, target[known])  # 학습 행의 앞으로 5일 변동성
-    expected = model.model.predict(data, test) * np.exp(har.predict(data, test)) * np.sqrt(5)
+    har = RidgeModel(HAR_FEATURES, alpha=1).fit(data, known, target[known])  # 학습 행의 앞으로 20일 변동성
+    expected = model.model.predict(data, test) * np.exp(har.predict(data, test)) * np.sqrt(20)
     assert np.allclose(model.predict(data, test), expected)
     assert set(HAR_FEATURES) <= set(model.features)  # 파이프라인이 HAR 입력이 있는 행만 예측하도록
 
 
 def test_shrunk_return_and_tuned_settings(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
-    base = return_model("Ridge", FEATURE_GROUPS["price"], 5).fit(data, train, y)
+    y = data["y_20"].to_numpy()[train]
+    base = return_model("Ridge", FEATURE_GROUPS["price"], 20).fit(data, train, y)
     assert base.model.alpha == 100  # 인자가 없으면 03의 설정 그대로
-    shrunk = ShrunkReturn(return_model("Ridge", FEATURE_GROUPS["price"], 5), 0.3).fit(data, train, y)
+    shrunk = ShrunkReturn(return_model("Ridge", FEATURE_GROUPS["price"], 20), 0.3).fit(data, train, y)
     assert np.allclose(shrunk.predict(data, test), 0.3 * base.predict(data, test))
-    tuned = return_model("LightGBM", FEATURE_GROUPS["price"], 5, params={"num_leaves": 3})
+    tuned = return_model("LightGBM", FEATURE_GROUPS["price"], 20, params={"num_leaves": 3})
     assert tuned.model.params["num_leaves"] == 3 and tuned.model.params["n_estimators"] == 150
 
 
@@ -76,21 +82,61 @@ def test_moving_average_keeps_length_and_trend_plus_rest_restores_window():
 
 def test_saved_bundle_predicts_the_same_and_rejects_changed_files(dataset, tmp_path):
     data, train, test = dataset
-    model = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, data["y_5"].to_numpy()[train])
-    save_bundle(tmp_path, {5: model}, {"version": "test", "horizons": {"5": {"signal_precision": float("nan")}}})
+    model = RidgeModel(FEATURE_GROUPS["price"]).fit(data, train, data["y_20"].to_numpy()[train])
+    save_bundle(tmp_path, {20: model}, {"version": "test", "horizons": {"20": {"signal_precision": float("nan")}}})
     loaded, metadata = load_bundle(tmp_path)
     assert metadata["version"] == "test"
-    assert metadata["horizons"]["5"]["signal_precision"] is None  # NaN은 null로(DB jsonb·브라우저가 받는 JSON)
+    assert metadata["horizons"]["20"]["signal_precision"] is None  # NaN은 null로(DB jsonb·브라우저가 받는 JSON)
     assert "NaN" not in (tmp_path / "metadata.json").read_text(encoding="utf-8")
-    assert np.array_equal(loaded[5].predict(data, test), model.predict(data, test))
-    (tmp_path / "h5.joblib").write_bytes(b"changed")
+    assert np.array_equal(loaded[20].predict(data, test), model.predict(data, test))
+    (tmp_path / "h20.joblib").write_bytes(b"changed")
     with pytest.raises(ValueError, match="해시"):
         load_bundle(tmp_path)
 
 
+def test_horizon_distribution_model_round_trip_and_nan_resilience(sources, tmp_path):
+    from coffee.dataset import build_serving_dataset
+
+    ops = {k: v for k, v in sources.items() if not k.startswith("candidate_")}
+    data = build_serving_dataset(ops)
+    train = usable_rows(data, COMPRESSED_SERVING_FEATURES, 60, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
+    test = usable_rows(data, COMPRESSED_SERVING_FEATURES, 60, "2016-01-01", "2016-06-30")
+
+    m20 = HorizonDistributionModel(
+        ForecastCombinationModel(COMPRESSED_CLIMATE_CYCLE_FEATURES, horizon=20, method="mean",
+                                 sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=100.0),
+        horizon=20,
+    ).fit(data, train, data["y_20"].to_numpy()[train])
+    m60 = HorizonDistributionModel(
+        TargetScaledModel(CatBoostModel(COMPRESSED_SERVING_FEATURES, iterations=20, depth=3, l2_leaf_reg=30.0),
+                          horizon=60, winsor_q=0.02, inner_shrink=False, center_target=True),
+        horizon=60,
+    ).fit(data, train, data["y_60"].to_numpy()[train])
+
+    for m in (m20, m60):
+        low, mid, high = m.quantiles(data, test).T
+        assert np.all(low <= mid) and np.all(mid <= high)
+        prob = m.prob_up(data, test)
+        decided = prob != 0.5
+        assert np.array_equal((prob > 0.5)[decided], (mid > 0)[decided])
+        assert (m.spread(data, test) > 0).all()
+        assert (m.crps(data, test, data[f"y_{m.horizon}"].to_numpy()[test]) > 0).all()
+
+    spoiled = data.copy()
+    spoiled.loc[spoiled.index[test[0]], "br_rain90_z_ma60"] = np.nan
+    spoiled.loc[spoiled.index[test[0]], "sigma"] = np.nan
+    q_spoiled = m60.quantiles(spoiled, test[:2])
+    assert np.isfinite(q_spoiled).all()
+
+    save_bundle(tmp_path, {20: m20, 60: m60}, {"version": "test-20-60"})
+    loaded, _ = load_bundle(tmp_path)
+    np.testing.assert_allclose(loaded[20].quantiles(data, test), m20.quantiles(data, test))
+    np.testing.assert_allclose(loaded[60].quantiles(data, test), m60.quantiles(data, test))
+
+
 def test_shrunk_probability_moves_toward_training_up_rate(dataset):
     data, train, test = dataset
-    y = data["y_5"].to_numpy()[train]
+    y = data["y_20"].to_numpy()[train]
     inner = LogisticModel(FEATURE_GROUPS["price"]).fit(data, train, y).predict(data, test)
     for weight in (0.0, 0.25, 1.0):
         model = ShrunkProbability(LogisticModel(FEATURE_GROUPS["price"]), weight).fit(data, train, y)
@@ -154,3 +200,174 @@ def test_distribution_model_starts_from_current_price_survives_bad_inputs_and_re
     model.calibrate(2 * model.residuals(data, test, y[test]))  # 표본 밖 잔차가 두 배 넓으면
     assert np.isclose(np.median(model.shape_), 0)
     assert np.all(np.diff(model.quantiles(data, test)[:, [0, 2]]) > np.diff(narrow[:, [0, 2]]))  # 범위도 넓어진다
+
+
+def make_z_data(seed=0, n=600):
+    """피처 둘과 z_4(첫 피처를 따르는 값)로 된 합성 표."""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=(n, 2))
+    z = 2 * x[:, 0] + rng.normal(size=n)
+    return pd.DataFrame({"x1": x[:, 0], "x2": x[:, 1], "z_4": z}, index=pd.bdate_range("2010-01-01", periods=n))
+
+
+@pytest.mark.parametrize("base, params", [("LogisticModel", None), ("LightGBMClassifier", {"n_estimators": 20})])
+def test_three_class_model_gives_nonnegative_probabilities_summing_to_one(base, params):
+    data = make_z_data()
+    train, test = np.arange(400), np.arange(400, 600)
+    z = data["z_4"].to_numpy()
+    out = ThreeClassModel(["x1", "x2"], 4, base, params).fit(data, train, z[train]).predict(data, test)
+    assert list(out.columns) == ["p_down", "p_flat", "p_up", "base_down", "base_flat", "base_up"]
+    probs = out[["p_down", "p_flat", "p_up"]].to_numpy()
+    assert len(out) == len(test) and (probs >= 0).all()
+    np.testing.assert_allclose(probs.sum(axis=1), 1)
+    label = three_class(z[train], 4)
+    rates = [np.mean(label == -1), np.mean(label == 0), np.mean(label == 1)]
+    np.testing.assert_allclose(out[["base_down", "base_flat", "base_up"]].to_numpy(), np.tile(rates, (len(test), 1)))
+
+
+def test_trend_only_model_ignores_flat_training_rows():
+    data = make_z_data()
+    train, test = np.arange(400), np.arange(400, 600)
+    z = data["z_4"].to_numpy()
+    flat = train[three_class(z[train], 4) == 0]
+    changed = data.copy()
+    changed.iloc[flat, :2] = np.random.default_rng(1).normal(5, 3, (len(flat), 2))
+    pred = TrendOnlyModel(["x1", "x2"], 4, "LogisticModel").fit(data, train, z[train]).predict(data, test)
+    again = TrendOnlyModel(["x1", "x2"], 4, "LogisticModel").fit(changed, train, z[train]).predict(changed, test)
+    assert len(flat) > 0 and pred.shape == (len(test),) and ((pred >= 0) & (pred <= 1)).all()
+    np.testing.assert_allclose(pred, again)
+
+
+def test_both_models_run_through_walk_forward():
+    data = make_z_data()
+    folds = [(2011, np.arange(300), np.arange(300, 450)), (2012, np.arange(450), np.arange(450, 600))]
+    config = {"features": ["x1", "x2"], "horizon": 4, "base": "LogisticModel"}
+    three = walk_forward(data, folds, ThreeClassModel, config, "z_4")
+    assert {"p_down", "p_flat", "p_up", "base_down", "base_flat", "base_up", "y", "year",
+            "train_up_rate"} <= set(three.columns)
+    assert len(three) == 300
+    trend = walk_forward(data, folds, TrendOnlyModel, config, "z_4")
+    assert "pred" in trend.columns and len(trend) == 300
+
+
+BASES = [("LogisticModel", None), ("LightGBMClassifier", {"n_estimators": 20})]
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_bundle_pair_model_matches_the_classifier_trained_on_each_bundle(base, params):
+    data = make_z_data()
+    train, test = np.arange(400), np.arange(400, 600)
+    z = data["z_4"].to_numpy()
+    classifier = {"LogisticModel": LogisticModel, "LightGBMClassifier": LightGBMClassifier}[base]
+    # z_4는 x1을 따르므로 x1을 extra에 두어야 두 묶음의 예측이 확실히 갈린다
+    out = BundlePairModel(["x2"], ["x1"], base, params).fit(data, train, z[train]).predict(data, test)
+    alone = classifier(["x2"], **(params or {})).fit(data, train, z[train]).predict(data, test)
+    both = classifier(["x2", "x1"], **(params or {})).fit(data, train, z[train]).predict(data, test)
+    assert isinstance(out, pd.DataFrame) and list(out.columns) == ["p_base", "p_tail"] and len(out) == len(test)
+    np.testing.assert_allclose(out["p_base"], alone)
+    np.testing.assert_allclose(out["p_tail"], both)
+    assert not np.allclose(alone, both)  # 두 묶음이 실제로 다른 예측을 내야 위 비교가 무언가를 확인한다
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_bundle_pair_model_runs_through_walk_forward(base, params):
+    data = make_z_data()
+    folds = [(2011, np.arange(300), np.arange(300, 450)), (2012, np.arange(450), np.arange(450, 600))]
+    config = {"features": ["x1"], "extra": ["x2"], "base": base, "params": params}
+    table = walk_forward(data, folds, BundlePairModel, config, "z_4")
+    assert {"p_base", "p_tail", "y", "year", "train_up_rate"} <= set(table.columns) and len(table) == 300
+    assert table[["p_base", "p_tail"]].notna().all().all()
+
+
+# --- PooledPairModel (Run 5) ---
+# 아직 없는 클래스라 테스트 함수 안에서 가져온다. 그래야 이 파일의 다른 테스트 수집이 깨지지 않는다.
+
+POOLED_ASSETS = ["KC", "SB", "CC"]
+
+
+def make_pooled_data(seed=0, start="2005-06-01", end="2013-12-31"):
+    """build_pooled의 모양을 흉내 낸 합성 표: 같은 날짜가 자산 수만큼 겹치고, 같은 날짜 안에서는 자산 순서다.
+
+    KC의 z_4는 x1을 따르고 다른 자산은 x1의 반대로 움직인다. 그래서 KC만 배운 분류기와 모두를 배운
+    분류기의 예측이 갈린다. 자산마다 z_4를 다르게 옮겨 상승 비율도 다르게 한다.
+    """
+    dates = pd.bdate_range(start, end)
+    rng = np.random.default_rng(seed)
+    parts = []
+    for slope, shift, asset in zip([2.0, -2.0, -1.0], [0.0, 0.8, -0.8], POOLED_ASSETS):
+        x = rng.normal(size=(len(dates), 2))
+        z = slope * x[:, 0] + shift + rng.normal(size=len(dates))
+        parts.append(pd.DataFrame({"asset": asset, "x1": x[:, 0], "x2": x[:, 1], "z_4": z,
+                                   "target_date_4": pd.Series(dates).shift(-4).to_numpy(),
+                                   "order": POOLED_ASSETS.index(asset)}, index=dates))
+    data = pd.concat(parts).rename_axis("date").sort_values(["date", "order"], kind="stable").drop(columns="order")
+    data.iloc[-4 * len(POOLED_ASSETS):, data.columns.get_loc("z_4")] = np.nan  # 목표일이 없는 마지막 행
+    return data
+
+
+def pooled_split(data):
+    dates = data.index
+    train = np.flatnonzero(dates < "2010-01-01")
+    test = np.flatnonzero((dates >= "2010-01-01") & (dates < "2011-01-01"))
+    return train, test
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_pooled_pair_model_matches_classifier_trained_on_kc_rows_and_on_all_rows(base, params):
+    from coffee.models import PooledPairModel
+
+    data = make_pooled_data()
+    train, test = pooled_split(data)
+    z = data["z_4"].to_numpy()
+    kc = train[data["asset"].to_numpy()[train] == "KC"]
+    classifier = {"LogisticModel": LogisticModel, "LightGBMClassifier": LightGBMClassifier}[base]
+    out = PooledPairModel(["x1", "x2"], base, params).fit(data, train, z[train]).predict(data, test)
+    single = classifier(["x1", "x2"], **(params or {})).fit(data, kc, z[kc]).predict(data, test)
+    pooled = classifier(["x1", "x2"], **(params or {})).fit(data, train, z[train]).predict(data, test)
+    assert isinstance(out, pd.DataFrame) and len(out) == len(test)
+    assert list(out.columns) == ["asset", "p_single", "p_pooled", "base"]
+    np.testing.assert_allclose(out["p_single"], single)
+    np.testing.assert_allclose(out["p_pooled"], pooled)
+    assert not np.allclose(single, pooled)  # 두 분류기가 실제로 다른 예측을 내야 위 비교가 무언가를 확인한다
+
+
+def test_pooled_pair_model_gives_each_row_its_asset_and_that_assets_training_up_rate():
+    from coffee.models import PooledPairModel
+
+    data = make_pooled_data()
+    train, test = pooled_split(data)
+    z = data["z_4"].to_numpy()
+    asset = data["asset"].to_numpy()
+    out = PooledPairModel(["x1", "x2"], "LogisticModel").fit(data, train, z[train]).predict(data, test)
+    assert list(out["asset"]) == list(asset[test])
+    rates = {name: float(np.mean(z[train][asset[train] == name] > 0)) for name in POOLED_ASSETS}
+    assert len(set(rates.values())) == len(POOLED_ASSETS)  # 자산마다 비율이 달라야 자산별 기준선을 확인한다
+    np.testing.assert_allclose(out["base"], [rates[name] for name in asset[test]])
+
+
+def test_pooled_pair_model_rejects_evaluation_asset_missing_from_training_rows():
+    from coffee.models import PooledPairModel
+
+    data = make_pooled_data()
+    train, test = pooled_split(data)
+    z = data["z_4"].to_numpy()
+    train = train[data["asset"].to_numpy()[train] != "CC"]  # 평가 행에는 CC가 있다
+    model = PooledPairModel(["x1", "x2"], "LogisticModel").fit(data, train, z[train])
+    with pytest.raises(KeyError):
+        model.predict(data, test)
+
+
+@pytest.mark.parametrize("base, params", BASES)
+def test_pooled_pair_model_runs_through_explore_folds_and_walk_forward(base, params):
+    from coffee.models import PooledPairModel
+    from coffee.validation import explore_folds
+
+    data = make_pooled_data()
+    folds = explore_folds(data, ["x1", "x2"], "z_4", "target_date_4")
+    assert [year for year, _, _ in folds] == [2012, 2013]
+    config = {"features": ["x1", "x2"], "base": base, "params": params}
+    table = walk_forward(data, folds, PooledPairModel, config, "z_4")
+    assert {"asset", "p_single", "p_pooled", "base", "y", "year", "train_up_rate"} <= set(table.columns)
+    assert len(table) == sum(len(test) for _, _, test in folds)
+    assert table[["p_single", "p_pooled", "base"]].notna().all().all()
+    assert set(table["asset"]) == set(POOLED_ASSETS)

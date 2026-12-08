@@ -1,0 +1,1 @@
+같음: 5516행 (2005-01-03 – 2026-12-02), 열 ['log_price', 'ret', 'roll_day', 'delivery_window']

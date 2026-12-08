@@ -1,16 +1,15 @@
 # 프로젝트 설정. 코드는 coffee/config.py를 통해서만 읽는다.
 
-horizons: [5, 20, 60]           # 거래일 기준 예측 지평
+horizons: [20, 60, 120]         # 거래일 기준 예측 지평
 collect_start: "2005-01-01"     # 2006년 이전은 이동 집계용 버퍼
 
-# 학습은 2006년부터. 개발 구간의 매년을 그 전까지의 자료로 다시 학습해 평가한다(walk-forward).
-# 후보·지표·판단 규칙은 개발 구간에서 정한다. 수익률·분포 모델의 설정은 평가 연도마다 그 이전 해들의
-# 성적으로 다시 고른다(중첩 검증). 보류 구간은 이 규칙으로 한 번만 평가한다.
+# 학습은 2006년부터. 탐색 구간(2012–2019)에서 매년을 그 전까지의 자료로 다시 학습해 평가(walk-forward)하고
+# 리허설 구간(2020–2021)에서 1회 검증한다. 봉인 구간(2022–2026)은 열지 않았다.
 periods:
   train_start: "2006-01-01"
-  development: [2012, 2021]     # 평가 연도 (fold 10개)
-  holdout: [2022, 2025]         # 이전 연구에서 결과를 본 적이 있는 구간
-  forward_start: "2026-01-01"   # 최종 모델(2025년까지 학습)의 사후 확인
+  development: [2012, 2019]     # 탐색 구간 (fold 8개)
+  holdout: [2020, 2021]         # 리허설 검증 구간 (fold 2개)
+  forward_start: "2026-01-01"   # 최신 분포 예측 기준 시작일
 
 market:
   symbol: "KC=F"                # ICE 아라비카 커피 선물 근월물 (Yahoo Finance)
@@ -54,7 +53,7 @@ news:
 # 수동 실행은 기준일의 이 시각이 지난 뒤에만 수집·예측한다.
 daily_schedule_utc: "06:17"
 
-model_version: "2026-10-06"  # 서비스가 읽는 model_artifacts/<버전> (노트북 06에서 동결)
+model_version: "2026-12-08"  # 서비스가 읽는 model_artifacts/<버전> (노트북 22에서 동결)
 
 jev:
   endpoint: "https://ai-gateway.vercel.sh/typesafe/v1/systemone"
@@ -63,3 +62,56 @@ jev:
   max_articles_per_run: 20      # 한 번 실행에 분류할 기사 수 (배치 요청 1회)
   budget_usd: 1.0
   reserve_usd: 0.01             # 한 번 실행에 미리 잡아 두는 비용. 남은 예산이 이보다 작으면 분류하지 않는다 (실측 10건 0.000144 USD)
+
+# 후보 소스. 예측에 쓸지는 Run 2에서 정한다. 일일 배치(source_jobs)는 이 목록을 읽지 않는다.
+candidates:
+  dollar_symbol: "DX-Y.NYB"                            # ICE 달러 인덱스 (Yahoo Finance). 관측 다음 날부터 쓴다
+  macro:
+    vix: {series: VIXCLS, assumed_lag_days: 1}         # CBOE 변동성 지수 (FRED)
+  cot:
+    url: "https://publicreporting.cftc.gov/resource/6dca-aqww.csv"   # CFTC COT Legacy (선물만)
+    market_code: "083731"                              # Coffee C
+    availability_lag_days: 7                           # 평소: 집계일 + 7일(다음 주 같은 요일)부터 쓴다
+    # 공개가 늦어진 집계분. 집계일이 from–to인 행은 available부터 쓴다(근거: research/03-cot-release.md).
+    delayed:
+      # 2013년 셧다운. 10-08–10-29 집계분은 개별 공개일을 확인하지 못해 정상 일정으로 돌아온 날을 쓴다
+      - {from: "2013-10-01", to: "2013-10-01", available: "2013-10-25"}
+      - {from: "2013-10-08", to: "2013-10-29", available: "2013-11-08"}
+      # 2018–2019년 셧다운. 첫 집계분만 공개일이 공지됐다. 나머지는 정상 일정으로 돌아온 날을 쓴다
+      - {from: "2018-12-24", to: "2018-12-24", available: "2019-02-01"}
+      - {from: "2018-12-31", to: "2019-02-26", available: "2019-03-08"}
+      # 2023년 ION 사이버 사고. 집계분마다 공개일이 공지됐다
+      - {from: "2023-01-31", to: "2023-01-31", available: "2023-02-24"}
+      - {from: "2023-02-07", to: "2023-02-07", available: "2023-03-03"}
+      - {from: "2023-02-14", to: "2023-02-14", available: "2023-03-08"}
+      - {from: "2023-02-21", to: "2023-02-21", available: "2023-03-10"}
+      - {from: "2023-02-28", to: "2023-02-28", available: "2023-03-14"}
+      - {from: "2023-03-07", to: "2023-03-07", available: "2023-03-16"}
+      - {from: "2023-03-14", to: "2023-03-14", available: "2023-03-21"}
+      # 2025년 셧다운. 집계분마다 공개일이 공지됐다(CFTC 보도자료 9147-25)
+      - {from: "2025-09-30", to: "2025-09-30", available: "2025-11-19"}
+      - {from: "2025-10-07", to: "2025-10-07", available: "2025-11-21"}
+      - {from: "2025-10-14", to: "2025-10-14", available: "2025-11-25"}
+      - {from: "2025-10-21", to: "2025-10-21", available: "2025-12-02"}
+      - {from: "2025-10-28", to: "2025-10-28", available: "2025-12-05"}
+      - {from: "2025-11-04", to: "2025-11-04", available: "2025-12-09"}
+      - {from: "2025-11-10", to: "2025-11-10", available: "2025-12-10"}
+      - {from: "2025-11-18", to: "2025-11-18", available: "2025-12-12"}
+      - {from: "2025-11-25", to: "2025-11-25", available: "2025-12-15"}
+      - {from: "2025-12-02", to: "2025-12-02", available: "2025-12-17"}
+      - {from: "2025-12-09", to: "2025-12-09", available: "2025-12-19"}
+      - {from: "2025-12-16", to: "2025-12-16", available: "2025-12-23"}
+      # 정정된 집계분. 정정 공지일부터 쓴다(근거: research/04-cot-revisions.md)
+      - {from: "2010-05-18", to: "2010-05-18", available: "2010-05-27"}   # Coffee C를 이름으로 밝힌 정정
+      - {from: "2012-11-27", to: "2012-11-27", available: "2012-12-05"}   # 계약을 밝히지 않은 정정. 포함된 것으로 본다
+      - {from: "2019-03-26", to: "2019-03-26", available: "2019-04-03"}   # Coffee C를 이름으로 밝힌 정정
+
+# 묶음 학습(Run 5)용 소프트 원자재. 일일 배치(source_jobs)는 이 목록을 읽지 않는다.
+# LTD(마지막 거래일) = delivery_months의 달에서 ltd_month_shift만큼 옮긴 달의, 끝에서 ltd_from_end번째 거래일.
+# cot_skip: 피처에 쓰지 않는 COT 집계일(정정되거나 늦게 나온 집계분. 근거: Run 5의 research/01-cot-other-markets.md).
+softs:
+  KC: {symbol: "KC=F", cot_market_code: "083731", delivery_months: [3, 5, 7, 9, 12], ltd_month_shift: 0, ltd_from_end: 9, cot_skip: []}
+  SB: {symbol: "SB=F", cot_market_code: "080732", delivery_months: [3, 5, 7, 10], ltd_month_shift: -1, ltd_from_end: 1, cot_skip: ["2017-03-28"]}
+  CC: {symbol: "CC=F", cot_market_code: "073732", delivery_months: [3, 5, 7, 9, 12], ltd_month_shift: 0, ltd_from_end: 12, cot_skip: ["2010-04-20"]}
+  CT: {symbol: "CT=F", cot_market_code: "033661", delivery_months: [3, 5, 7, 10, 12], ltd_month_shift: 0, ltd_from_end: 17, cot_skip: []}
+  OJ: {symbol: "OJ=F", cot_market_code: "040701", delivery_months: [1, 3, 5, 7, 9, 11], ltd_month_shift: 0, ltd_from_end: 15, cot_skip: ["2013-03-19", "2013-03-26", "2013-04-02", "2013-04-09"]}
