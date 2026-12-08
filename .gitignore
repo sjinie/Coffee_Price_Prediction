@@ -29,3 +29,6 @@ dist/
 skills-lock.json
 _workspace/
 kernel-ipc-*
+
+# 에이전트 작업 지침 (로컬 전용)
+AGENTS.md
