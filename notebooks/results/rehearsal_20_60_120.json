@@ -9,7 +9,7 @@
   "탐색_동치_요약": [
     {
       "kind": "reg",
-      "run": "06-horizon-20-reg",
+      "run": "06-horizon-20-reg-2022-2026",
       "지평": 20,
       "후보": "CT_Mean(부호제약+필터+축소) · 5_기후주기",
       "n": 1845,
@@ -88,7 +88,7 @@
     },
     {
       "kind": "reg",
-      "run": "06-horizon-60-reg",
+      "run": "06-horizon-60-reg-2022-2026",
       "지평": 60,
       "후보": "TS_CatBoost(중심화) · 2_기본+농업기상",
       "n": 1804,
@@ -167,7 +167,7 @@
     },
     {
       "kind": "reg",
-      "run": "06-horizon-120-reg",
+      "run": "06-horizon-120-reg-2022-2026",
       "지평": 120,
       "후보": "CT_Mean(부호제약+필터+축소) · 5_기후주기",
       "n": 1744,
@@ -246,7 +246,7 @@
     },
     {
       "kind": "clf",
-      "run": "06-horizon-20-clf",
+      "run": "06-horizon-20-clf-2022-2026",
       "지평": 20,
       "후보": "CatBoost분류 · 4_인과선택Top12_RF",
       "auc": 0.5982756633798301,
@@ -266,7 +266,7 @@
     },
     {
       "kind": "clf",
-      "run": "06-horizon-60-clf",
+      "run": "06-horizon-60-clf-2022-2026",
       "지평": 60,
       "후보": "LightGBM분류 · 7_전체확장107",
       "auc": 0.6337156599759505,
@@ -286,7 +286,7 @@
     },
     {
       "kind": "clf",
-      "run": "06-horizon-120-clf",
+      "run": "06-horizon-120-clf-2022-2026",
       "지평": 120,
       "후보": "CalPlatt_CausalTop12_LGBM · 4_인과Top12",
       "auc": 0.6406102634306027,
@@ -307,7 +307,7 @@
   ],
   "리허설_회귀_결과": [
     {
-      "run": "06-horizon-20-reg",
+      "run": "06-horizon-20-reg-2022-2026",
       "지평": 20,
       "후보": "CT_Mean(부호제약+필터+축소) · 5_기후주기",
       "short_label": "h=20 CT_Mean",
@@ -467,7 +467,7 @@
       "bh_reject": false
     },
     {
-      "run": "06-horizon-60-reg",
+      "run": "06-horizon-60-reg-2022-2026",
       "지평": 60,
       "후보": "TS_CatBoost(중심화) · 2_기본+농업기상",
       "short_label": "h=60 TS_CatBoost",
@@ -627,7 +627,7 @@
       "bh_reject": false
     },
     {
-      "run": "06-horizon-120-reg",
+      "run": "06-horizon-120-reg-2022-2026",
       "지평": 120,
       "후보": "CT_Mean(부호제약+필터+축소) · 5_기후주기",
       "short_label": "h=120 CT_Mean",
@@ -789,7 +789,7 @@
   ],
   "리허설_분류_결과": [
     {
-      "run": "06-horizon-20-clf",
+      "run": "06-horizon-20-clf-2022-2026",
       "지평": 20,
       "후보": "CatBoost분류 · 4_인과선택Top12_RF",
       "short_label": "h=20 CatBoost분류",
@@ -861,7 +861,7 @@
       }
     },
     {
-      "run": "06-horizon-60-clf",
+      "run": "06-horizon-60-clf-2022-2026",
       "지평": 60,
       "후보": "LightGBM분류 · 7_전체확장107",
       "short_label": "h=60 LightGBM분류",
@@ -933,7 +933,7 @@
       }
     },
     {
-      "run": "06-horizon-120-clf",
+      "run": "06-horizon-120-clf-2022-2026",
       "지평": 120,
       "후보": "CalPlatt_CausalTop12_LGBM · 4_인과Top12",
       "short_label": "h=120 CalPlatt_LGBM",
