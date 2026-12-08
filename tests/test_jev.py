@@ -83,3 +83,136 @@ def test_classify_rejects_failures_without_leaking_the_key(status, payload, mess
     with pytest.raises(jev.JevError, match=message) as error:
         jev.classify([article("Coffee prices rise", "2026-09-29")], api_key="secret-key", session=FakeSession(status, payload))
     assert "secret-key" not in str(error.value)
+
+
+def test_date_chunks_splits_monthly_and_half_monthly():
+    chunks = jev.date_chunks(date(2010, 11, 1), date(2011, 2, 1), split_half_from_year=2011)
+    assert chunks == [
+        (date(2010, 11, 1), date(2010, 12, 1)),
+        (date(2010, 12, 1), date(2011, 1, 1)),
+        (date(2011, 1, 1), date(2011, 1, 16)),
+        (date(2011, 1, 16), date(2011, 2, 1)),
+    ]
+    assert jev.date_chunks(date(2020, 1, 1), date(2020, 1, 1)) == []
+
+
+def test_collect_historical_rss_resumes_and_enforces_end_cutoff(tmp_path):
+    cache = tmp_path / "rss_cache.json"
+    calls = []
+
+    def fake_fetcher(query, start, end):
+        calls.append((query, start, end))
+        if start == date(2010, 12, 1):
+            return [
+                article("Coffee price jumps on frost", "2010-12-10 15:00", url="https://x/1"),
+                article("Coffee crop report before start", "2010-11-30 23:59", url="https://x/early"),
+                article("Coffee crop report leaks past cutoff", "2011-01-20 00:00", url="https://x/leak"),
+            ]
+        return [article("Brazil coffee export rises", "2011-01-05 15:00", url="https://x/2")]
+
+    # 1차 실행: 중단 없이 수집 (12월은 1청크, 2011-01은 1~16일, 16~20일 2청크 -> 총 3청크 * 1쿼리 = 3회)
+    selected = jev.collect_historical_rss(
+        date(2010, 12, 1),
+        date(2011, 1, 20),
+        cache,
+        queries=["coffee"],
+        per_day=2,
+        pause_seconds=0.0,
+        fetcher=fake_fetcher,
+        sleeper=lambda _: None,
+    )
+    assert len(calls) == 3
+    titles = [item["title"] for item in selected]
+    assert "Coffee price jumps on frost" in titles
+    assert "Brazil coffee export rises" in titles
+    assert "Coffee crop report before start" not in titles
+    assert "Coffee crop report leaks past cutoff" not in titles
+    assert all(item["event_at"] < pd.Timestamp("2011-01-20", tz="UTC") for item in selected)
+
+    # 2차 실행: 캐시가 있으므로 fetcher를 다시 부르지 않는다
+    calls.clear()
+    resumed = jev.collect_historical_rss(
+        date(2010, 12, 1),
+        date(2011, 1, 20),
+        cache,
+        queries=["coffee"],
+        per_day=2,
+        pause_seconds=0.0,
+        fetcher=fake_fetcher,
+        sleeper=lambda _: None,
+    )
+    assert calls == []
+    assert [item["content_hash"] for item in resumed] == [item["content_hash"] for item in selected]
+
+
+def test_classify_historical_batches_resumes_handles_429_and_respects_budget(tmp_path):
+    out_path = tmp_path / "resp.json"
+    items = [article(f"Coffee harvest news {i}", f"2015-03-{i + 1:02d} 15:00") for i in range(5)]
+
+    # 1차: 기존에 1건 이미 분류돼 있고, 첫 배치에서 429 한 번 후 성공
+    existing = [{
+        **items[0],
+        "event_at": items[0]["event_at"].isoformat(),
+        "analyzed_at": "2026-12-08T00:00:00+00:00",
+        "available_at": "2026-12-08T00:00:00+00:00",
+        "model": jev.JEV["model"],
+        "prompt_version": jev.JEV["prompt_version"],
+        "label": "bullish",
+        "p_bullish": 0.7, "p_bearish": 0.1, "p_neutral": 0.1, "p_uncertain": 0.1,
+        "relevance": 0.9, "confidence": 0.8, "cost": 0.05,
+    }]
+    out_path.write_text(
+        '{"schema_version": 1, "analyses": ' + pd.Series(existing).to_json(orient="records") + "}",
+        encoding="utf-8",
+    )
+
+    state = {"calls": 0}
+    slept = []
+
+    def fake_classifier(batch, timeout=(10, 90)):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise jev.JevError("Jev HTTP 429")
+        out = []
+        for idx, it in enumerate(batch):
+            out.append({
+                **it,
+                "analyzed_at": pd.Timestamp("2026-12-08T00:05:00Z"),
+                "available_at": pd.Timestamp("2026-12-08T00:05:00Z"),
+                "model": jev.JEV["model"],
+                "prompt_version": jev.JEV["prompt_version"],
+                "label": "neutral",
+                "p_bullish": 0.1, "p_bearish": 0.1, "p_neutral": 0.7, "p_uncertain": 0.1,
+                "relevance": 0.5, "confidence": 0.6,
+                "cost": 0.06 if idx == 0 else 0.0,
+            })
+        return out
+
+    # 기존 0.05 + 새 배치(items[1:3]) 0.06 = 0.11 >= max_budget 0.10 -> 다음 배치는 예산 초과로 멈춘다
+    summary = jev.classify_historical_batches(
+        items,
+        out_path,
+        batch_size=2,
+        max_budget_usd=0.10,
+        initial_interval_s=0.0,
+        classifier=fake_classifier,
+        sleeper=lambda s: slept.append(s),
+    )
+    assert summary["stopped_reason"] == "budget_reached"
+    assert summary["classified_total"] == 3
+    assert summary["newly_classified"] == 2
+    assert slept[0] == 60.0  # 429 백오프
+
+    # 예산을 올리고 재실행하면 남은 2건(items[3:5])만 마저 분류한다
+    summary2 = jev.classify_historical_batches(
+        items,
+        out_path,
+        batch_size=2,
+        max_budget_usd=0.50,
+        initial_interval_s=0.0,
+        classifier=fake_classifier,
+        sleeper=lambda s: slept.append(s),
+    )
+    assert summary2["stopped_reason"] == "completed"
+    assert summary2["classified_total"] == 5
+    assert summary2["newly_classified"] == 2

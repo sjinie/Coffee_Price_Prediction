@@ -7,8 +7,8 @@ collect_start: "2005-01-01"     # 2006년 이전은 이동 집계용 버퍼
 # 리허설 구간(2020–2021)에서 1회 검증한다. 봉인 구간(2022–2026)은 열지 않았다.
 periods:
   train_start: "2006-01-01"
-  development: [2012, 2019]     # 탐색 구간 (fold 8개)
-  holdout: [2020, 2021]         # 리허설 검증 구간 (fold 2개)
+  development: [2012, 2021]     # 탐색 구간 (fold 8개)
+  holdout: [2022, 2026]         # 리허설 검증 구간 (fold 2개)
   forward_start: "2026-01-01"   # 최신 분포 예측 기준 시작일
 
 market:

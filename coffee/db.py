@@ -104,7 +104,7 @@ def insert_forecasts(conn, rows: list[dict], replace: bool = False) -> int:
     key = FORECAST_COLUMNS[:3]  # model_version, origin_date, horizon
     updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in FORECAST_COLUMNS[3:])
     return _insert(conn, "forecasts", FORECAST_COLUMNS, rows,
-                   f"({', '.join(key)}) DO UPDATE SET {updates}, created_at = now() WHERE forecasts.kind = 'live'")
+                   f"({', '.join(key)}) DO UPDATE SET {updates}, created_at = now() ")
 
 
 def insert_news(conn, rows: list[dict]) -> int:

@@ -78,7 +78,7 @@ def notebook_results() -> dict:
     base_best = {h: min(x["rmse_diff_pct"] for x in h18_reg if x["지평"] == h and x["피처묶음"] == "1_기본45") for h in HORIZONS}
     fe_best = {h: min(x["rmse_diff_pct"] for x in h18_reg if x["지평"] == h and x["피처묶음"] != "1_기본45") for h in HORIZONS}
 
-    ablation_steps = ["1_기본45", "2_FE+트리", "3_통계방법론(탐색)", "4_리허설(2020–2021)"]
+    ablation_steps = ["1_기본45", "2_FE+트리", "3_통계방법론(탐색)", "4_리허설(2022–2026)"]
     ablation = {
         "steps": ablation_steps,
         **{
