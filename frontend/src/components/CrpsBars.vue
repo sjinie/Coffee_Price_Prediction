@@ -30,7 +30,7 @@ function hbar(value, top) {
 
 <template>
   <div ref="box" class="chart-box">
-    <svg :width="width" :height="height" role="img" aria-label="지평별 분포 모델의 CRPS, 현재가 유지와 HAR 폭 대비 변화. 0보다 왼쪽이면 실제 가격에 더 가깝다.">
+    <svg :width="width" :height="height" role="img" aria-label="지평별 분포 모델의 연도별 재학습(walk-forward) 평가 CRPS, 현재가 유지와 HAR 폭 대비 변화. 0보다 왼쪽이면 실제 가격에 더 가깝다.">
       <g class="grid"><line v-for="v in gridValues" :key="v" :x1="x(v)" :x2="x(v)" :y1="M.top" :y2="height - M.bottom" /></g>
       <g class="axis-label"><text v-for="v in gridValues" :key="`t${v}`" :x="x(v)" :y="height - 6" text-anchor="middle">{{ v ? `${formatSigned(v, Number.isInteger(v) ? 0 : 1)}%` : '0' }}</text></g>
       <g v-for="(g, i) in groups" :key="g.h">

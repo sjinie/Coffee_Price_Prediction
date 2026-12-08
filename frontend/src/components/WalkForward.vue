@@ -24,7 +24,7 @@ const axis = computed(() => [first.value, props.periods.development[0], props.pe
 <template>
   <div ref="box" class="chart-box">
     <svg :width="width" :height="height" role="img" aria-label="연도별 학습 구간과 평가 연도">
-      <g v-for="(row, i) in rows" :key="row.year">
+      <g v-for="(row, i) in rows" :key="`${row.kind}-${row.year}`">
         <rect class="train" :x="x(first)" :y="M.top + i * (RH + GAP)" :width="Math.max(0, x(row.year) - x(first) - 2)" :height="RH" />
         <rect :class="['test', row.kind]" :x="x(row.year)" :y="M.top + i * (RH + GAP)" :width="x(row.year + 1) - x(row.year)" :height="RH" rx="2" />
         <text class="tick" :x="M.left - 8" :y="M.top + i * (RH + GAP) + RH / 2 + 4" text-anchor="end">{{ row.year }}</text>

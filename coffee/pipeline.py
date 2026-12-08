@@ -270,7 +270,7 @@ def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
     steps = [{"step": "prices", "upserted": db.upsert_prices(conn, sources["prices"])},
              store_weather(conn, sources)]
     origins = np.flatnonzero((data.index >= FORWARD_START) & data["close"].notna().to_numpy())
-    inserted = db.insert_forecasts(conn, make_forecasts(data, origins, models, "backfill"))
+    inserted = db.insert_forecasts(conn, make_forecasts(data, origins, models, "backfill"), replace=True)
     steps.append({"step": "forecast", "origins": len(origins), "inserted": inserted})
     rows = archive.assign(model=SETTINGS["jev"]["model"], prompt_version=SETTINGS["jev"]["prompt_version"],
                           cost_usd=0.0).to_dict("records")

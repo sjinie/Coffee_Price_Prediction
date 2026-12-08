@@ -269,7 +269,7 @@ def test_json_serializable_model_specs_match_instances_and_work_with_open_period
     assert "br_rain90_z" in ECONOMIC_SIGN_PRIORS
 
     rng = np.random.default_rng(77)
-    dates = pd.bdate_range("2018-01-02", periods=900)
+    dates = pd.bdate_range("2018-01-02", periods=1600)
     n = len(dates)
     x1 = rng.normal(size=n)
     x2 = rng.normal(size=n)

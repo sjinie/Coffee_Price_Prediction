@@ -12,7 +12,7 @@ from sklearn.metrics import roc_auc_score
 from .config import ROOT, TRAIN_START
 from .evaluate import _block_samples
 
-PERIODS = {"explore": (2012, 2019), "rehearsal": (2020, 2021), "sealed": (2022, 2026)}
+PERIODS = {"explore": (2012, 2021), "rehearsal": (2022, 2026), "sealed": (2027, 2030)}
 RESEARCH_HORIZONS = (20, 60, 120)
 OPENINGS = ROOT / "notebooks" / "period_openings.jsonl"  # 개봉 기록(JSON Lines). 처음 열 때 생긴다.
 N_RESAMPLE = 1000  # 블록 bootstrap 횟수이자 무작위 기준선의 시행 횟수. 인자로 바꿀 수 없다.

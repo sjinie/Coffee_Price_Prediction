@@ -51,17 +51,18 @@ const weatherState = computed(() => (hasValues(rainGrid.value) ? 'ready' : props
 const PRICE_TEXT = { loading: '전체 가격을 불러오는 중입니다.', error: '전체 가격을 불러오지 못했습니다.', empty: '표시할 가격 자료가 없습니다.' }
 const WEATHER_TEXT = { loading: '산지 기상 자료를 불러오는 중입니다.', error: '산지 기상 자료를 불러오지 못했습니다.', empty: '표시할 기상 자료가 없습니다.' }
 const consistency = grid => { const value = grid && seasonality(grid); return value === null || value === undefined ? '-' : value.toFixed(2) }
-const stale = computed(() => props.model?.model_version && props.model.model_version !== MODEL_VERSION)
+const activeVersion = computed(() => props.model?.model_version ?? props.model?.metadata?.distribution?.version ?? null)
+const stale = computed(() => Boolean(activeVersion.value && activeVersion.value !== MODEL_VERSION))
 
 // 그림 축과 숫자 형식
 const pct = digits => v => `${formatSigned(v, digits)}%`
 const plain = digits => v => `${v.toFixed(digits)}%`
-const PERIODS = [['dev', '탐색', 'muted'], ['holdout', '리허설', 'amber']]
+const PERIODS = [['dev', '탐색(연도별 재학습)', 'muted'], ['holdout', '리허설(연도별 재학습)', 'amber']]
 const periodSeries = PERIODS.map(([key, name, color]) => ({ key, name, color }))
 const P = RESEARCH.periods
 const R = RESEARCH.results
 
-// 문제 정의: 2005년부터 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
+// 문제 정의: 탐색 마감(2005–2021, 기준일·목표일 ≤ 2021-12-31)에서 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
 // coffee.portfolio가 모델 목표 y_h(월물 교체 점프 제거)와 같은 거래 세션 달력으로 계산한다
 const moveRows = HORIZONS.map(h => ({ label: `${h}일`, values: RESEARCH.moves[h] }))
 // 피처·방법론 단계별 기여 (ΔRMSE% vs Naive)
@@ -88,7 +89,7 @@ const returnStageRows = HORIZONS.map(h => ({
 }))
 const evaluationNotes = {
   ...NOTES.evaluation,
-  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색 구간(${P.development.join('–')}년)을 한 해씩 walk-forward로 평가해 후보를 고정했다. 리허설 구간(${P.holdout.join('–')}년)은 고정 대표 후보만 1회 검증했고, 2022–2026년 봉인 구간은 열지 않았다. 최종 서빙 모델은 ${P.forward_start.slice(0, 4)}년부터 실시간 예측을 기록한다.`,
+  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색(${P.development.join('–')}년)과 평가(리허설 ${P.holdout.join('–')}년) 구간 모두 매년 직전 해 말까지 다시 학습하는 walk-forward로 검증했다(예: 2026년 예측은 2025년 말까지 확정 타깃 사용). 2027–2030년 봉인 구간은 열지 않았으며, 실제 서비스용 동결 모델(${MODEL_VERSION})의 학습 마감일은 train_end = ${P.development[1]}-12-31로 별도 고정해 ${P.forward_start.slice(0, 4)}년부터 예측을 기록한다.`,
 }
 </script>
 
@@ -96,14 +97,14 @@ const evaluationNotes = {
   <section class="block why" aria-labelledby="why-title">
     <div class="inner">
       <h2 id="why-title" class="h2">왜 이렇게 만들었을까</h2>
-      <p v-if="stale" class="notice" role="status">아래 연구 결과는 모델 {{ MODEL_VERSION }} 기준입니다. 지금 서비스 중인 모델은 {{ model.model_version }}입니다.</p>
+      <p v-if="stale" class="notice" role="status">아래 연구 결과는 모델 {{ MODEL_VERSION }} 기준입니다. 지금 서비스 중인 모델은 {{ activeVersion }}입니다.</p>
 
       <WhyChapter side="문제 정의" :finding="FINDINGS.problem" :notes="NOTES.problem">
         <figure v-if="priceState === 'ready'"><LongPrice :prices="allPrices" /><figcaption class="cap">KC=F 주간 종가(센트/파운드), 2005년부터.</figcaption></figure>
         <p v-else class="cap" role="status">{{ PRICE_TEXT[priceState] }} <button v-if="priceState === 'error'" class="text-button" type="button" @click="emit('retry-prices')">다시 시도</button></p>
         <DotPlot :rows="moveRows" :domain="[-40, 60]" :format="pct(0)" label="지평별 h거래일 뒤 가격 변화의 하위 10%, 중앙값, 상위 10%"
           :series="[{ key: 'q10', name: '하위 10%', color: 'cyan' }, { key: 'q50', name: '중앙값', color: 'ink' }, { key: 'q90', name: '상위 10%', color: 'amber' }]">
-          2005년부터 모든 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
+          2005–{{ P.development[1] }}년 탐색 마감(기준일·목표일 ≤ {{ P.development[1] }}-12-31) 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
         </DotPlot>
       </WhyChapter>
 
@@ -174,28 +175,31 @@ const evaluationNotes = {
             <div><dt>방향의 기준선</dt><dd>학습 구간의 상승 비율</dd></div>
           </dl>
         </div>
-        <DotPlot :rows="VOLATILITY.map(r => ({ label: `${r.horizon}일`, values: r }))" :domain="[-5, 30]" :format="v => `${v}%`"
+        <DotPlot :rows="VOLATILITY.map(r => ({ label: `${r.horizon}일`, values: r }))" :domain="[-25, 30]" :format="v => `${v}%`"
           label="지평별 HAR 변동성의 직전 변동성 대비 RMSE 감소율" :series="periodSeries">
           {{ VOLATILITY_NOTE }}
         </DotPlot>
       </WhyChapter>
 
       <WhyChapter side="결과" :finding="FINDINGS.results" :notes="NOTES.results">
-        <figure>
-          <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }}</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }}</li></ul>
-          <CrpsBars :metadata="metadata" />
-          <figcaption class="cap">현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다.</figcaption>
-        </figure>
-        <div class="pair">
-          <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 100]" :reference="80" :format="plain(0)"
-            label="지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
-            80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
-          </DotPlot>
-          <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
-            label="지평별 상승 확률의 AUC" :series="periodSeries">
-            상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2020–2021년 리허설은 급등장(120일 상승 78.4%)으로 방향 순위가 크게 흔들렸다.
-          </DotPlot>
-        </div>
+        <template v-if="!stale">
+          <figure>
+            <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }} (연도별 재학습)</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }} (연도별 재학습)</li></ul>
+            <CrpsBars :metadata="metadata" />
+            <figcaption class="cap">연도별 재학습(walk-forward) 평가에서 현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다(동결 모델 {{ activeVersion ?? MODEL_VERSION }} 학습 마감일: train_end = {{ model?.train_end ?? `${P.development[1]}-12-31` }}).</figcaption>
+          </figure>
+          <div class="pair">
+            <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 100]" :reference="80" :format="plain(0)"
+              label="연도별 재학습 평가: 지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
+              연도별 재학습(walk-forward) 평가에서 80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
+            </DotPlot>
+            <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
+              label="연도별 재학습 평가: 지평별 상승 확률의 AUC" :series="periodSeries">
+              연도별 재학습(walk-forward) 평가에서 상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2022–2026년 연도별 재학습 평가에서 AUC는 20·60·120일 0.58·0.70·0.73을 기록했다.
+            </DotPlot>
+          </div>
+        </template>
+        <p v-else class="cap" role="status">현재 서비스 중인 모델({{ activeVersion }})과 화면 기준 모델({{ MODEL_VERSION }})이 달라, 평가 기간이 어긋나지 않도록 CRPS·80% 범위 적중률·AUC 차트를 숨겼습니다. 모델 전환이 완료되면 {{ MODEL_VERSION }} 기준 차트가 표시됩니다.</p>
       </WhyChapter>
 
       <WhyChapter side="시행착오" :finding="FINDINGS.fixes" :notes="NOTES.fixes">
@@ -216,16 +220,17 @@ const evaluationNotes = {
 
       <WhyChapter side="의사결정" :finding="FINDINGS.decision" :notes="NOTES.decision">
         <div class="pair">
-          <DotPlot v-if="hasSignals" :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
-            label="매수 신호의 적중률과 같은 날 늘 구매했을 때의 적중률"
+          <DotPlot v-if="!stale && hasSignals" :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
+            label="연도별 재학습 평가: 20일 매수 신호 적중률 vs 같은 날 늘 구매"
             :series="[{ key: 'precision', name: '신호 적중률', color: 'amber' }, { key: 'always', name: '같은 날 늘 구매', color: 'muted' }]">
-            매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
+            20일 지평의 연도별 재학습(walk-forward) 평가에서 매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
           </DotPlot>
-          <p v-else class="cap">리허설(`2020–2021`) 6개 대표 후보가 모두 통계적 유의성 기준을 통과하지 못해, 세 지평 모두 매수 기준을 `없음(보류)`으로 두고 가격 범위와 변동성 위험만 제공합니다.</p>
+          <p v-else-if="stale" class="cap" role="status">현재 서비스 중인 모델({{ activeVersion }})과 화면 기준 모델({{ MODEL_VERSION }})이 달라, 평가 기간이 어긋나지 않도록 매수 신호 적중률 차트를 숨겼습니다.</p>
+          <p v-else class="cap">세 지평 모두 매수 기준 0.5(상승 확률 50%) 기준으로 구매/미루기 자동 신호를 복구했으며, 아래 소급·실시간 적중 기록에서 신호별 실제 적중률을 확인할 수 있습니다.</p>
           <DotPlot :rows="purchaseRows" :domain="[-3, 9]" :format="pct(2)" :tick-format="pct(0)" :label-width="56"
-            label="카페 원두 재고 구매 시뮬레이션, 정기 구매 대비 절감률"
-            :series="[{ key: 'explore', name: '탐색(2012–2019)', color: 'amber' }, { key: 'rehearsal', name: '리허설(2020–2021)', color: 'muted' }]">
-            예측 수익률이 양이면 선매수, 음이면 이연하는 카페 재고 구매 시뮬레이션(threshold=0)의 정기 구매 대비 절감률(%). 0보다 오른쪽이 비용 절감이다.
+            label="연도별 재학습 평가: 카페 원두 재고 구매 시뮬레이션 절감률"
+            :series="[{ key: 'explore', name: `탐색(${P.development.join('–')})`, color: 'amber' }, { key: 'rehearsal', name: `평가(${P.holdout.join('–')})`, color: 'muted' }]">
+            연도별 재학습(walk-forward) 평가에서 예측 수익률이 양이면 선매수, 음이면 이연하는 카페 재고 구매 시뮬레이션(threshold=0)의 정기 구매 대비 절감률(%). 0보다 오른쪽이 비용 절감이다.
           </DotPlot>
         </div>
         <DecisionSpec :forecast="forecast" :metadata="metadata" />

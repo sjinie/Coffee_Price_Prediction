@@ -21,6 +21,7 @@ OUTPUT = ROOT / "frontend" / "src" / "research-data.json"
 RESULTS = ROOT / "notebooks" / "results"
 BRAZIL = ("br_sul_minas", "br_cerrado", "br_alta_mogiana")
 FX_WINDOW = ("2013-01-01", "2016-03-31")  # 페소 환율 오류 시세 17개 가운데 11개가 이 기간에 있다
+EXPLORE_END = pd.Timestamp(f"{DEV_YEARS[-1]}-12-31")  # 타깃 통계는 탐색 마감 이하 행으로만 계산한다
 
 
 def news_lag(close: pd.Series, score: pd.Series, max_lag: int = 10) -> dict:
@@ -36,12 +37,25 @@ def _values(series: pd.Series, digits: int) -> list:
     return [None if pd.isna(v) else round(float(v), digits) for v in series]
 
 
-def horizon_moves(data: pd.DataFrame) -> dict:
-    """h거래일 뒤 가격 변화(%)의 10·50·90% 분위와 10% 넘게 움직인 비율. 모델의 목표 y_h와 같은 거래 세션 달력을
-    쓰고, 어느 쪽 종가라도 없는 쌍은 계산하지 않는다(결측을 채우거나 건너뛰어 간격을 늘리지 않는다)."""
+def horizon_moves(data: pd.DataFrame, end: pd.Timestamp = EXPLORE_END) -> dict:
+    """h거래일 뒤 가격 변화(%)의 10·50·90% 분위와 10% 넘게 움직인 비율.
+
+    기준일과 목표일이 모두 탐색 마감(기본 2019-12-31) 이하인 행만 쓰고,
+    어느 쪽 종가라도 없는 쌍은 계산하지 않는다(결측을 채우거나 건너뛰어 간격을 늘리지 않는다).
+    """
+    if not isinstance(data.index, pd.DatetimeIndex):
+        raise ValueError("horizon_moves는 DatetimeIndex가 있는 DataFrame이 필요하다")
+    cutoff = pd.Timestamp(end)
     out = {}
     for h in HORIZONS:
-        move = np.expm1(data[f"y_{h}"].dropna()) * 100
+        tcol = f"target_date_{h}"
+        if tcol not in data.columns:
+            raise ValueError(f"{tcol} 열이 필요하다")
+        tdate = pd.to_datetime(data[tcol])
+        mask = (data.index <= cutoff) & tdate.notna() & (tdate <= cutoff) & data[f"y_{h}"].notna()
+        move = np.expm1(data.loc[mask, f"y_{h}"]) * 100
+        if len(move) == 0:
+            raise ValueError(f"h={h} 탐색 구간({cutoff:%Y-%m-%d} 이하)에 유효한 행이 없다")
         q10, q50, q90 = np.percentile(move, [10, 50, 90])
         out[str(h)] = {"q10": round(float(q10), 2), "q50": round(float(q50), 2), "q90": round(float(q90), 2),
                        "big": round(float((move.abs() > 10).mean()), 3), "rows": int(len(move))}
@@ -64,7 +78,7 @@ def notebook_results() -> dict:
     base_best = {h: min(x["rmse_diff_pct"] for x in h18_reg if x["지평"] == h and x["피처묶음"] == "1_기본45") for h in HORIZONS}
     fe_best = {h: min(x["rmse_diff_pct"] for x in h18_reg if x["지평"] == h and x["피처묶음"] != "1_기본45") for h in HORIZONS}
 
-    ablation_steps = ["1_기본45", "2_FE+트리", "3_통계방법론(탐색)", "4_리허설(2020–2021)"]
+    ablation_steps = ["1_기본45", "2_FE+트리", "3_통계방법론(탐색)", "4_리허설(2022–2026)"]
     ablation = {
         "steps": ablation_steps,
         **{

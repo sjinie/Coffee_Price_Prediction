@@ -1,5 +1,6 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { createSSRApp } from 'vue'
@@ -85,4 +86,44 @@ test('CRPS 막대: 값이 ±1% 안이면 0.5 간격 눈금을 소수로 적어 �
   const html = await renderToString(createSSRApp(CrpsBars, { metadata: null }))
   const ticks = [...html.matchAll(/text-anchor="middle">([^<]+)<\/text>/g)].map(m => m[1])
   assert.deepEqual(ticks, ['−1%', '−0.5%', '0', '+0.5%', '+1%'])
+})
+
+const apiModelFrom = version => {
+  const dist = JSON.parse(
+    readFileSync(fileURLToPath(new URL(`../../model_artifacts/${version}/distribution/metadata.json`, import.meta.url)), 'utf-8'),
+  )
+  return { model_version: dist.version, train_end: dist.train_end, metadata: { distribution: dist } }
+}
+
+test('Why 섹션: 활성 모델이 연구 버전과 다르면 평가 차트를 숨겨 이전 성적에 새 기간 범례가 붙지 않는다', async () => {
+  const { default: WhySection } = await server.ssrLoadModule('/src/components/WhySection.vue')
+
+  // 1. 일치하는 최신 버전(2026-12-08b): 2022–2026 연도별 재학습 평가 차트와 신호 적중률 차트를 표시한다
+  const currentHtml = await renderToString(createSSRApp(WhySection, {
+    allPrices: [], weather: null, model: apiModelFrom('2026-12-08b'),
+  }))
+  assert.doesNotMatch(currentHtml, /지금 서비스 중인 모델은/)
+  assert.match(currentHtml, /리허설 2022-2026 \(연도별 재학습\)/)
+  assert.match(currentHtml, /train_end = 2021-12-31/)
+  for (const text of ['>−0.6%</text>', '>−4.0%</text>', '>−3.8%</text>', '>77%</text>', '>73%</text>', '>78%</text>', '>0.58</text>', '>0.70</text>', '>0.73</text>', '>55.1%</text>']) {
+    assert.ok(currentHtml.includes(text), `최신 모델 렌더링에 ${text} 누락`)
+  }
+
+  // 2. 배포 전환 중 이전 버전(2026-12-08)이 활성인 경우: 안내만 띄우고 어긋나는 평가·신호 차트를 숨긴다
+  const rolloutHtml = await renderToString(createSSRApp(WhySection, {
+    allPrices: [], weather: null, model: apiModelFrom('2026-12-08'),
+  }))
+  assert.match(rolloutHtml, /아래 연구 결과는 모델 2026-12-08b 기준입니다\. 지금 서비스 중인 모델은 2026-12-08입니다\./)
+  assert.match(rolloutHtml, /CRPS·80% 범위 적중률·AUC 차트를 숨겼습니다/)
+  assert.match(rolloutHtml, /매수 신호 적중률 차트를 숨겼습니다/)
+  assert.doesNotMatch(rolloutHtml, /리허설 2022-2026 \(연도별 재학습\)/)
+  assert.doesNotMatch(rolloutHtml, /연도별 재학습\(walk-forward\) 평가 CRPS/)
+  assert.doesNotMatch(rolloutHtml, /연도별 재학습 평가: 지평별 80% 범위에 실제 가격이 들어간 비율/)
+  assert.doesNotMatch(rolloutHtml, /연도별 재학습 평가: 지평별 상승 확률의 AUC/)
+  assert.doesNotMatch(rolloutHtml, /연도별 재학습 평가: 20일 매수 신호 적중률 vs 같은 날 늘 구매/)
+  for (const staleValue of ['>+0.3%</text>', '>+2.0%</text>', '>0.35</text>', '>0.41</text>', '>0.18</text>']) {
+    assert.ok(!rolloutHtml.includes(staleValue), `이전 모델 값 ${staleValue}가 새 기간 화면에 노출됨`)
+  }
+  const sides = [...rolloutHtml.matchAll(/<p class="side">([^<]+)<\/p>/g)].map(m => m[1])
+  assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '뉴스 분석', '평가', '결과', '시행착오', '의사결정'])
 })

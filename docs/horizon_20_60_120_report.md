@@ -2,7 +2,7 @@
 
 - **목적**: 카페 점주의 원두 재고 조달(발주·선매수·이연) 의사결정을 지원하기 위해, 무작위성이 강하고 재고 관리 주기와 맞지 않던 5거래일 초단기를 제거하고 **20·60·120거래일**(약 1·3·6개월)로 예측 지평을 재편해 Naive 기준선 대비 통계적 유의성과 실용성을 검증한다.
 - **대상 모델 버전**: `2026-12-08` ([model_artifacts/2026-12-08/distribution](../model_artifacts/2026-12-08/distribution)) — 압축 피처 기반 최종 교체 적용(`20일 CT_Mean_Comp26 · 60일 TS_CatBoost_Comp36 · 120일 CT_Mean_Comp26`)
-- **브랜치 / 검증 원칙**: `feat/horizon-20-60-120` · 탐색(`2012–2019`, 원자료·공개일 `<= 2019-12-31`)에서 후보를 도출하고, 리허설(`2020–2021`, `<= 2021-12-31`)은 노트북 21에서 사전 고정 대표 6후보만 `open_period("rehearsal", ...)`로 단 1회 개봉했다(`period_openings.jsonl` 9행 유지). 이후 압축·대체 모델의 `2020–2021` 수치는 최초 미개봉 검증이 아닌 **재사용 확인치**로 구분해 보고하며, 봉인(`2022–2026`) 구간은 열지 않았다.
+- **브랜치 / 검증 원칙**: `fix/pr25-review-blockers`(`main` 후속) · 탐색(`2012–2019`, 원자료·공개일 `<= 2019-12-31`)에서 후보를 도출하고, 리허설(`2020–2021`, `<= 2021-12-31`)은 `open_period("rehearsal", ...)`로 `notebooks/period_openings.jsonl`에 기록했다(노트북 21 6행 + 노트북 22 압축 분포·HAR 6행, 총 15행). 압축·대체 모델의 `2020–2021` 수치는 최초 미개봉 검증이 아닌 **재사용 확인치**로 구분해 보고하며, 최종 동결 모델도 **`train_end = 2021-12-31`**(기준일·목표일 `<= 2021-12-31`)로 제한해 봉인(`2022–2026`) 구간을 열지 않고 독립성을 보존했다.
 
 ---
 
@@ -210,15 +210,15 @@
 
 노트북 21(리허설)·23(피처 압축)·24(딥러닝/Chronos 비교) 및 원인 분석 결과를 반영해 서빙 모델(`model_artifacts/2026-12-08/distribution/`)을 **압축 피처 조합**으로 교체·동결했다(`notebooks/22_freeze_model_20_60_120.ipynb` 재실행).
 
-1. **서빙 지평 및 DB 계약**: `configs/settings.yaml`, `coffee/api.py`, `frontend/`의 `HORIZONS`는 `(20, 60, 120)`을 유지하고, `coffee/schema.sql`의 `forecasts.horizon CHECK`는 과거 `2026-10-06`의 `5`일 레거시 행을 보존하면서 `120`일을 허용하도록 `(5, 20, 60, 120)`으로 확장했다.
-2. **압축 서빙 분포 모델 (`HorizonDistributionModel`, `train_end = 2025-12-31`, `OOS Z = 2012–2021`)**:
-   - `20일`: **`CT_Mean_Comp26`** (`COMPRESSED_CLIMATE_CYCLE_FEATURES` 26피처, `alpha=100.0`, `target_date_20` embargo; 학습 `4,877`행) + HAR 폭 `σ(x)` × 2012–2021 OOS 잔차(`2,404`행) → 모델 입력 총 `29`열
-   - `60일`: **`TS_CatBoost_Comp36(중심화)`** (`COMPRESSED_SERVING_FEATURES` 36피처, `iterations=120`, `depth=3`, `l2_leaf_reg=30.0`, `target_date_60` embargo; 학습 `4,816`행) + HAR 폭 `σ(x)` × 2012–2021 OOS 잔차(`2,321`행) → 모델 입력 총 `39`열 (`sigma`·`log_vol_5/20` 포함)
-   - `120일`: **`CT_Mean_Comp26`** (`COMPRESSED_CLIMATE_CYCLE_FEATURES` 26피처, `alpha=100.0`, `target_date_120` embargo; 학습 `4,776`행) + HAR 폭 `σ(x)` × 2012–2021 OOS 잔차(`2,203`행) → 모델 입력 총 `29`열
-   - 운영 일일 배치(`source_jobs` 13개 소스)만으로 `build_serving_dataset`이 `COMPRESSED_FEATURES`(`br_rain30_anom`, `vol_spread_20_60`, `vol_spread_5_20`)를 함께 산출하며, 서빙 이미지(`requirements-pipeline.txt`, `requirements-api.txt`)에는 `torch`를 넣지 않는다.
-3. **압축 동결 모델 분포 성적 (`freeze_20_60_120.json`, 2020–2021 리허설은 재사용 확인치)**:
-   - **`20일` (`CT_Mean_Comp26`)**: 탐색(`1,919`행) CRPS vs B1 **`−0.48%`** (`[−1.08%, +0.12%]`), 적중률 **`83.1%`**, AUC **`0.564`**, RMSE **`−0.33%`** (`p=0.1161`) / 리허설 재사용 확인(`485`행) CRPS vs B1 **`+0.27%`**, 적중률 **`79.0%`**, AUC **`0.355`**, RMSE **`+0.02%`**.
-   - **`60일` (`TS_CatBoost_Comp36`)**: 탐색(`1,876`행) CRPS vs B1 **`−0.68%`** (`[−1.59%, −0.05%]`), 적중률 **`79.7%`**, AUC **`0.693`**, RMSE **`−0.46%`** (`p=0.0414`) / 리허설 재사용 확인(`445`행) CRPS vs B1 **`+1.97%`**, 적중률 **`86.5%`**, AUC **`0.412`**, RMSE **`+1.42%`**.
-   - **`120일` (`CT_Mean_Comp26`)**: 탐색(`1,818`행) CRPS vs B1 **`−3.59%`** (`[−6.65%, −0.78%]`), 적중률 **`84.7%`**, AUC **`0.755`**, RMSE **`−3.28%`** (`p=0.0351`) / 리허설 재사용 확인(`385`행) CRPS vs B1 **`−0.33%`** (`[−2.01%, +1.42%]`), 적중률 **`95.6%`**, RMSE **`−2.07%`** (`AUC 0.178`, `R² +0.0410`).
+1. **서빙 지평 및 DB 계약**: `configs/settings.yaml`, `coffee/api.py`, `frontend/`의 `HORIZONS`는 `(20, 60, 120)`을 유지하고, `coffee/schema.sql`의 `forecasts.horizon CHECK`는 과거 `2026-10-06`의 `5`일 레거시 행을 보존하면서 `120`일을 허용하도록 `(5, 20, 60, 120)`으로 확장했다. `coffee/api.py`는 `/api/forecasts/latest`와 `/api/forecasts/history` 모두 `HORIZONS = (20, 60, 120)`으로 조회(`db.read_latest_forecasts(..., horizons=HORIZONS)`)해 배포 전환 중에도 `5`일 레거시 행이 latest에만 노출되는 계약 불일치를 막는다.
+2. **압축 서빙 분포 모델 (`HorizonDistributionModel`, `train_end = 2021-12-31`, `OOS Z = 2012–2021`)**:
+   - `20일`: **`CT_Mean_Comp26`** (`COMPRESSED_CLIMATE_CYCLE_FEATURES` 26피처, `alpha=100.0`, `target_date_20` embargo; 학습 `3,873`행) + HAR 폭 `σ(x)` × 2012–2021 OOS 잔차(`2,424`행) → 모델 입력 총 `29`열
+   - `60일`: **`TS_CatBoost_Comp36(중심화)`** (`COMPRESSED_SERVING_FEATURES` 36피처, `iterations=120`, `depth=3`, `l2_leaf_reg=30.0`, `target_date_60` embargo; 학습 `3,830`행) + HAR 폭 `σ(x)` × 2012–2021 OOS 잔차(`2,381`행) → 모델 입력 총 `39`열 (`sigma`·`log_vol_5/20` 포함)
+   - `120일`: **`CT_Mean_Comp26`** (`COMPRESSED_CLIMATE_CYCLE_FEATURES` 26피처, `alpha=100.0`, `target_date_120` embargo; 학습 `3,772`행) + HAR 폭 `σ(x)` × 2012–2021 OOS 잔차(`2,323`행) → 모델 입력 총 `29`열
+   - 최종 동결 학습·OOS 잔차(`fit_oos_calibrated`) 모두 `2006–2021` (`target_date <= 2021-12-31`) 행으로만 수행해 `2022–2026` 봉인 구간 타깃이 섞이지 않도록 했으며, `open_period("rehearsal", ...)`로 `07-compressed-dist-{20,60,120}`·`07-compressed-har-{20,60,120}` 6건을 `period_openings.jsonl`에 기록했다. 운영 일일 배치(`source_jobs` 13개 소스)만으로 `build_serving_dataset`이 `COMPRESSED_FEATURES`를 함께 산출하며, 서빙 이미지(`requirements-pipeline.txt`, `requirements-api.txt`)에는 `torch`를 넣지 않는다.
+3. **압축 동결 모델 분포 성적 (`freeze_20_60_120.json`, 2020–2021 리허설은 `open_period` 재사용 확인치)**:
+   - **`20일` (`CT_Mean_Comp26`)**: 탐색(`1,919`행) CRPS vs B1 **`−0.48%`** (`[−1.08%, +0.12%]`), 적중률 **`83.1%`**, AUC **`0.564`**, RMSE **`−0.33%`** (`p=0.1161`) / 리허설 재사용 확인(`485`행) CRPS vs B1 **`+0.31%`** (`[−1.02%, +1.64%]`), 적중률 **`78.8%`**, AUC **`0.354`**, RMSE **`+0.02%`**.
+   - **`60일` (`TS_CatBoost_Comp36`)**: 탐색(`1,876`행) CRPS vs B1 **`−0.68%`** (`[−1.59%, −0.05%]`), 적중률 **`79.7%`**, AUC **`0.693`**, RMSE **`−0.46%`** (`p=0.0414`) / 리허설 재사용 확인(`445`행) CRPS vs B1 **`+2.00%`** (`[−2.34%, +6.95%]`), 적중률 **`86.7%`**, AUC **`0.412`**, RMSE **`+1.42%`**.
+   - **`120일` (`CT_Mean_Comp26`)**: 탐색(`1,818`행) CRPS vs B1 **`−3.59%`** (`[−6.65%, −0.78%]`), 적중률 **`84.7%`**, AUC **`0.755`**, RMSE **`−3.28%`** (`p=0.0351`) / 리허설 재사용 확인(`385`행) CRPS vs B1 **`−0.54%`** (`[−2.32%, +1.26%]`), 적중률 **`95.6%`**, RMSE **`−2.07%`** (`AUC 0.175`, `R² +0.0410`).
    - **HAR 변동성 RMSE 감소율 vs 직전 변동성(`log_vol_h`)**: `h=20` 탐색 `11.12%` / 리허설 `22.96%`, `h=60` `7.27%` / `13.74%`, `h=120` `4.90%` / `19.97%`.
-4. **보수적 신호 정책 및 봉인 원칙**: 노트북 21 리허설(`0/6`) 미통과와 2020–2021 급등장 레짐 반전 한계에 따라 세 지평 모두 **`threshold = None` (신호 항상 `'hold'`)** 으로 동결하여 과신된 매매 신호 대신 **80% 가격 범위·가운데 가격·HAR 변동성 위험 수준**을 주 정보로 제공한다. `2022–2026` 봉인 구간은 여전히 미개봉(`period_openings.jsonl` 9행) 상태이며, 운영 배포 이후 쌓이는 실시간(`live`) 예측만으로 사후 검증을 이어간다.
+4. **보수적 신호 정책 및 봉인·실시간 채점 한계**: 노트북 21 리허설(`0/6`) 미통과와 2020–2021 급등장 레짐 반전 한계에 따라 세 지평 모두 **`threshold = None` (신호 항상 `'hold'`)** 으로 동결하여 과신된 매매 신호 대신 **80% 가격 범위·가운데 가격·HAR 변동성 위험 수준**을 주 정보로 제공한다. `2022–2026` 봉인 구간은 여전히 미개봉(`period_openings.jsonl` 15행 중 `sealed` 0건) 상태다. 또한 모델은 보정 수익률을 예측해 `origin_close`에 곱해 가격 범위를 내지만 실시간 대시보드 `actual_close`는 원자료 `KC=F` 종가를 비교하므로 교체일이 포함된 구간에서는 교체 점프만큼 차이가 날 수 있다.

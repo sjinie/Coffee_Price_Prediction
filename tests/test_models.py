@@ -6,13 +6,14 @@ from coffee.evaluate import usable_rows
 from coffee.features import (ALL_FEATURES, BASE_CLIMATE_FEATURES, CLIMATE_CYCLE_FEATURES,
                              COMPRESSED_CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
                              ECONOMIC_SIGN_PRIORS, FEATURE_GROUPS, build_dataset)
-from coffee.models import (HAR_FEATURES, BundlePairModel, CatBoostModel, DistributionModel, DLinearModel,
-                           ForecastCombinationModel, HorizonDistributionModel, LightGBMClassifier, LightGBMModel,
-                           LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability, ShrunkReturn,
-                           TargetScaledModel, ThreeClassModel, TrendOnlyModel, _moving_average, buy_signal, load_bundle,
-                           price_range, return_model, save_bundle)
+from coffee.models import (HAR_FEATURES, BundlePairModel, CatBoostModel, DistributionEvalModel, DistributionModel,
+                           DLinearModel, ForecastCombinationModel, HorizonDistributionModel, LightGBMClassifier,
+                           LightGBMModel, LogisticModel, Momentum, Naive, RidgeModel, ScaledReturn, ShrunkProbability,
+                           ShrunkReturn, TargetScaledModel, ThreeClassModel, TrendOnlyModel, _chronological_split,
+                           _moving_average, buy_signal, crps_from_shape, load_bundle, price_range, return_model,
+                           save_bundle)
 from coffee.targets import three_class
-from coffee.validation import walk_forward
+from coffee.validation import explore_folds, walk_forward
 
 
 @pytest.fixture
@@ -371,3 +372,66 @@ def test_pooled_pair_model_runs_through_explore_folds_and_walk_forward(base, par
     assert len(table) == sum(len(test) for _, _, test in folds)
     assert table[["p_single", "p_pooled", "base"]].notna().all().all()
     assert set(table["asset"]) == set(POOLED_ASSETS)
+
+
+def test_chronological_split_enforces_horizon_target_date_and_gap_embargo():
+    dates = pd.bdate_range("2015-01-01", periods=400)
+    targets = pd.Series(dates, index=dates).shift(-120)
+    data = pd.DataFrame({"x": np.arange(len(dates), dtype=float), "target_date_120": targets}, index=dates)
+    rows = np.arange(260)  # 0..259 모두 target_date_120 이 채워져 있음
+    y = np.zeros(len(rows))
+
+    # lookback=40 이어도 horizon=120 이면 target_date_120 >= validation 시작일인 행을 제거한다
+    tr, _, va, _ = _chronological_split(data, rows, y, min_gap=40, horizon=120, target_date_col="target_date_120")
+    assert va is not None and len(tr) >= 16
+    assert (pd.to_datetime(data["target_date_120"].iloc[tr]) < data.index[va[0]]).all()
+    assert va[0] - tr[-1] >= 120
+
+    # target_date 열이 없어도 gap = max(min_gap, horizon) = 120 간격을 지킨다
+    tr2, _, va2, _ = _chronological_split(data[["x"]], rows, y, min_gap=40, horizon=120)
+    assert va2 is not None and va2[0] - tr2[-1] >= 120
+
+
+def test_distribution_eval_wrapper_and_oos_calibration_are_causal(sources):
+    from coffee.dataset import build_serving_dataset
+
+    ops = {k: v for k, v in sources.items() if not k.startswith("candidate_")}
+    data = build_serving_dataset(ops, horizons=(20,))
+    mean_spec = {
+        "class": "ForecastCombinationModel",
+        "params": {
+            "features": ["ret_20", "vol_20"], "horizon": 20, "method": "mean",
+            "sign_priors": {"ret_20": 1}, "inner_filter": False, "inner_shrink": False,
+            "alpha": 100.0, "target_date_col": "target_date_20",
+        },
+    }
+    folds = explore_folds(data, ["ret_20", "vol_20"] + list(HAR_FEATURES), "y_20", "target_date_20")
+    assert len(folds) >= 2
+    table = walk_forward(
+        data, folds[-2:], DistributionEvalModel,
+        {"mean_model": mean_spec, "horizon": 20, "target_date_col": "target_date_20", "min_history_years": 2},
+        "y_20",
+    )
+    expected_cols = {"mu_m", "sigma_m", "sigma_b1", "low", "mid", "high", "prob_up", "y", "year", "train_up_rate"}
+    assert expected_cols <= set(table.columns)
+    assert table[list(expected_cols)].notna().all().all()
+    assert np.all(table["low"] <= table["mid"]) and np.all(table["mid"] <= table["high"])
+
+    # fit_oos_calibrated는 넘긴 rows 안에서만 OOS 잔차 모양을 보정한다(미래 행 변조에 불변)
+    year_tr, tr_rows, _ = folds[-1]
+    spoiled = data.copy()
+    later = spoiled.index >= f"{year_tr}-01-01"
+    spoiled.loc[later, "y_20"] = 9.0
+
+    m1 = HorizonDistributionModel(mean_spec, horizon=20).fit_oos_calibrated(
+        data, tr_rows, data["y_20"].to_numpy()[tr_rows], target_date_col="target_date_20", start_year=2012
+    )
+    m2 = HorizonDistributionModel(mean_spec, horizon=20).fit_oos_calibrated(
+        spoiled, tr_rows, spoiled["y_20"].to_numpy()[tr_rows], target_date_col="target_date_20", start_year=2012
+    )
+    np.testing.assert_allclose(m1.shape_, m2.shape_)
+    # crps_from_shape가 HorizonDistributionModel.crps와 정확히 일치한다
+    np.testing.assert_allclose(
+        m1.crps(data, tr_rows[:20], data["y_20"].to_numpy()[tr_rows[:20]]),
+        crps_from_shape(*m1.distribution(data, tr_rows[:20]), m1.shape_, data["y_20"].to_numpy()[tr_rows[:20]]),
+    )
