@@ -332,7 +332,7 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `COMPRESSED_SERVING_GROUPS`와 노트북 18–25 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고)로 만든다.
 3. `frontend/src/research.js`: 노트북 10–25 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08b'`(연도별 재학습 평가와 `train_end = 2021-12-31` 동결 모델 학습 마감 분리 표기).
 
-`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지 검사한다.
+`tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지 검사한다. 배포 전환 중 DB 활성 모델 버전이 `MODEL_VERSION`과 다르면 `WhySection`은 버전 불일치 안내를 띄우고 metadata 기반 평가 차트(CRPS·80% 범위 적중률·AUC·매수 신호 적중률)를 숨겨 이전 모델 성적에 새 평가 기간 범례가 붙지 않게 한다.
 
 강수 연간 시계와 최저·최고기온 편차 시계(같은 주 2005년부터 지난해까지 평균과의 차이, `lib.weeklyAnomalyGrid`)는 `/api/weather`가 배포되고 기상이 적재된 뒤에 그려진다. 그 전에는 빈 상태 문구를 보여 준다. 테마는 검정 단색 하나다. 색은 역할 토큰만 쓴다(실제 = 흰 잉크, 모델 출력·상승 = 네온 앰버, 하락 = 네온 시안, 강수 = 네온 라임). 로컬 DB가 없을 때는 `API_TARGET=<운영 주소> npx vite`로 운영 API를 읽기 전용으로 붙여 확인한다.
 

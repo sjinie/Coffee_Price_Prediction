@@ -51,7 +51,8 @@ const weatherState = computed(() => (hasValues(rainGrid.value) ? 'ready' : props
 const PRICE_TEXT = { loading: '전체 가격을 불러오는 중입니다.', error: '전체 가격을 불러오지 못했습니다.', empty: '표시할 가격 자료가 없습니다.' }
 const WEATHER_TEXT = { loading: '산지 기상 자료를 불러오는 중입니다.', error: '산지 기상 자료를 불러오지 못했습니다.', empty: '표시할 기상 자료가 없습니다.' }
 const consistency = grid => { const value = grid && seasonality(grid); return value === null || value === undefined ? '-' : value.toFixed(2) }
-const stale = computed(() => props.model?.model_version && props.model.model_version !== MODEL_VERSION)
+const activeVersion = computed(() => props.model?.model_version ?? props.model?.metadata?.distribution?.version ?? null)
+const stale = computed(() => Boolean(activeVersion.value && activeVersion.value !== MODEL_VERSION))
 
 // 그림 축과 숫자 형식
 const pct = digits => v => `${formatSigned(v, digits)}%`
@@ -96,7 +97,7 @@ const evaluationNotes = {
   <section class="block why" aria-labelledby="why-title">
     <div class="inner">
       <h2 id="why-title" class="h2">왜 이렇게 만들었을까</h2>
-      <p v-if="stale" class="notice" role="status">아래 연구 결과는 모델 {{ MODEL_VERSION }} 기준입니다. 지금 서비스 중인 모델은 {{ model.model_version }}입니다.</p>
+      <p v-if="stale" class="notice" role="status">아래 연구 결과는 모델 {{ MODEL_VERSION }} 기준입니다. 지금 서비스 중인 모델은 {{ activeVersion }}입니다.</p>
 
       <WhyChapter side="문제 정의" :finding="FINDINGS.problem" :notes="NOTES.problem">
         <figure v-if="priceState === 'ready'"><LongPrice :prices="allPrices" /><figcaption class="cap">KC=F 주간 종가(센트/파운드), 2005년부터.</figcaption></figure>
@@ -181,21 +182,24 @@ const evaluationNotes = {
       </WhyChapter>
 
       <WhyChapter side="결과" :finding="FINDINGS.results" :notes="NOTES.results">
-        <figure>
-          <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }} (연도별 재학습)</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }} (연도별 재학습)</li></ul>
-          <CrpsBars :metadata="metadata" />
-          <figcaption class="cap">연도별 재학습(walk-forward) 평가에서 현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다(동결 모델 {{ model?.model_version ?? MODEL_VERSION }} 학습 마감일: train_end = {{ model?.train_end ?? `${P.development[1]}-12-31` }}).</figcaption>
-        </figure>
-        <div class="pair">
-          <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 100]" :reference="80" :format="plain(0)"
-            label="연도별 재학습 평가: 지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
-            연도별 재학습(walk-forward) 평가에서 80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
-          </DotPlot>
-          <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
-            label="연도별 재학습 평가: 지평별 상승 확률의 AUC" :series="periodSeries">
-            연도별 재학습(walk-forward) 평가에서 상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2022–2026년 연도별 재학습 평가에서 AUC는 20·60·120일 0.58·0.70·0.73을 기록했다.
-          </DotPlot>
-        </div>
+        <template v-if="!stale">
+          <figure>
+            <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }} (연도별 재학습)</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }} (연도별 재학습)</li></ul>
+            <CrpsBars :metadata="metadata" />
+            <figcaption class="cap">연도별 재학습(walk-forward) 평가에서 현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다(동결 모델 {{ activeVersion ?? MODEL_VERSION }} 학습 마감일: train_end = {{ model?.train_end ?? `${P.development[1]}-12-31` }}).</figcaption>
+          </figure>
+          <div class="pair">
+            <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 100]" :reference="80" :format="plain(0)"
+              label="연도별 재학습 평가: 지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
+              연도별 재학습(walk-forward) 평가에서 80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
+            </DotPlot>
+            <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
+              label="연도별 재학습 평가: 지평별 상승 확률의 AUC" :series="periodSeries">
+              연도별 재학습(walk-forward) 평가에서 상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2022–2026년 연도별 재학습 평가에서 AUC는 20·60·120일 0.58·0.70·0.73을 기록했다.
+            </DotPlot>
+          </div>
+        </template>
+        <p v-else class="cap" role="status">현재 서비스 중인 모델({{ activeVersion }})과 화면 기준 모델({{ MODEL_VERSION }})이 달라, 평가 기간이 어긋나지 않도록 CRPS·80% 범위 적중률·AUC 차트를 숨겼습니다. 모델 전환이 완료되면 {{ MODEL_VERSION }} 기준 차트가 표시됩니다.</p>
       </WhyChapter>
 
       <WhyChapter side="시행착오" :finding="FINDINGS.fixes" :notes="NOTES.fixes">
@@ -216,11 +220,12 @@ const evaluationNotes = {
 
       <WhyChapter side="의사결정" :finding="FINDINGS.decision" :notes="NOTES.decision">
         <div class="pair">
-          <DotPlot v-if="hasSignals" :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
+          <DotPlot v-if="!stale && hasSignals" :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
             label="연도별 재학습 평가: 20일 매수 신호 적중률 vs 같은 날 늘 구매"
             :series="[{ key: 'precision', name: '신호 적중률', color: 'amber' }, { key: 'always', name: '같은 날 늘 구매', color: 'muted' }]">
             20일 지평의 연도별 재학습(walk-forward) 평가에서 매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
           </DotPlot>
+          <p v-else-if="stale" class="cap" role="status">현재 서비스 중인 모델({{ activeVersion }})과 화면 기준 모델({{ MODEL_VERSION }})이 달라, 평가 기간이 어긋나지 않도록 매수 신호 적중률 차트를 숨겼습니다.</p>
           <p v-else class="cap">세 지평 모두 매수 기준 0.5(상승 확률 50%) 기준으로 구매/미루기 자동 신호를 복구했으며, 아래 소급·실시간 적중 기록에서 신호별 실제 적중률을 확인할 수 있습니다.</p>
           <DotPlot :rows="purchaseRows" :domain="[-3, 9]" :format="pct(2)" :tick-format="pct(0)" :label-width="56"
             label="연도별 재학습 평가: 카페 원두 재고 구매 시뮬레이션 절감률"
