@@ -1,6 +1,7 @@
 # 커피 원두 가격, 어디까지 예측할 수 있을까
 
-> 아라비카 커피 선물(KC=F) 가격이 **20·60·120거래일 뒤 어느 범위에 있을지** 매일 예측해 공개하는 1인 데이터 분석 프로젝트입니다. 데이터 수집부터 탐색 분석, 실험 설계와 검증, 자동화 파이프라인, 대시보드 운영까지 혼자 진행했습니다.
+> 아라비카 커피 선물(KC=F) 가격이 **20/60/120거래일 뒤 어느 범위에 있을지** 매일 예측하는 1인 데이터 분석 프로젝트입니다.
+> 데이터 수집부터 탐색 분석, 실험 설계와 검증, 자동화 파이프라인, 대시보드 운영까지 혼자 진행했습니다.
 
 **[▶ 운영 중인 대시보드 보기](https://coffee-price-sjinie.koreacentral.cloudapp.azure.com/)** · [매일 자동 실행 기록](https://github.com/sjinie/Coffee_Price_Prediction/actions/workflows/daily.yml) · [실험 보고서](docs/horizon_20_60_120_report.md) · [분석 노트북](notebooks/) · [개발 기록](docs/development_log.md) · [구조 문서](docs/architecture.md)
 
