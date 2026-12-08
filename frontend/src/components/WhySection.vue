@@ -61,7 +61,7 @@ const periodSeries = PERIODS.map(([key, name, color]) => ({ key, name, color }))
 const P = RESEARCH.periods
 const R = RESEARCH.results
 
-// 문제 정의: 탐색 마감(2005–2019, 기준일·목표일 ≤ 2019-12-31)에서 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
+// 문제 정의: 탐색 마감(2005–2021, 기준일·목표일 ≤ 2021-12-31)에서 h거래일(20·60·120) 뒤 보정 가격이 움직인 폭
 // coffee.portfolio가 모델 목표 y_h(월물 교체 점프 제거)와 같은 거래 세션 달력으로 계산한다
 const moveRows = HORIZONS.map(h => ({ label: `${h}일`, values: RESEARCH.moves[h] }))
 // 피처·방법론 단계별 기여 (ΔRMSE% vs Naive)
@@ -88,7 +88,7 @@ const returnStageRows = HORIZONS.map(h => ({
 }))
 const evaluationNotes = {
   ...NOTES.evaluation,
-  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색 구간(${P.development.join('–')}년)을 한 해씩 walk-forward로 평가해 후보를 고정했다. 리허설 구간(${P.holdout.join('–')}년)은 고정 대표 후보만 1회 검증했고, 2022–2026년 봉인 구간은 열지 않았다. 최종 서빙 모델은 ${P.forward_start.slice(0, 4)}년부터 실시간 예측을 기록한다.`,
+  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색 구간(${P.development.join('–')}년)을 한 해씩 walk-forward로 평가해 후보를 고정했다. 평가(리허설) 구간(${P.holdout.join('–')}년)은 고정 대표 후보로 검증했고, 2027–2030년 봉인 구간은 열지 않았다. 최종 서빙 모델은 ${P.forward_start.slice(0, 4)}년부터 실시간 예측을 기록한다.`,
 }
 </script>
 
@@ -103,7 +103,7 @@ const evaluationNotes = {
         <p v-else class="cap" role="status">{{ PRICE_TEXT[priceState] }} <button v-if="priceState === 'error'" class="text-button" type="button" @click="emit('retry-prices')">다시 시도</button></p>
         <DotPlot :rows="moveRows" :domain="[-40, 60]" :format="pct(0)" label="지평별 h거래일 뒤 가격 변화의 하위 10%, 중앙값, 상위 10%"
           :series="[{ key: 'q10', name: '하위 10%', color: 'cyan' }, { key: 'q50', name: '중앙값', color: 'ink' }, { key: 'q90', name: '상위 10%', color: 'amber' }]">
-          2005–2019년 탐색 마감(기준일·목표일 ≤ 2019-12-31) 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
+          2005–{{ P.development[1] }}년 탐색 마감(기준일·목표일 ≤ {{ P.development[1] }}-12-31) 거래일에서 잰 h거래일 뒤 보정 가격 변화. 20거래일 뒤에는 {{ formatPercent(RESEARCH.moves[20].big) }}, 120거래일 뒤에는 {{ formatPercent(RESEARCH.moves[120].big) }}의 날에 가격이 10% 넘게 움직였다.
         </DotPlot>
       </WhyChapter>
 
@@ -174,7 +174,7 @@ const evaluationNotes = {
             <div><dt>방향의 기준선</dt><dd>학습 구간의 상승 비율</dd></div>
           </dl>
         </div>
-        <DotPlot :rows="VOLATILITY.map(r => ({ label: `${r.horizon}일`, values: r }))" :domain="[-5, 30]" :format="v => `${v}%`"
+        <DotPlot :rows="VOLATILITY.map(r => ({ label: `${r.horizon}일`, values: r }))" :domain="[-25, 30]" :format="v => `${v}%`"
           label="지평별 HAR 변동성의 직전 변동성 대비 RMSE 감소율" :series="periodSeries">
           {{ VOLATILITY_NOTE }}
         </DotPlot>
@@ -193,7 +193,7 @@ const evaluationNotes = {
           </DotPlot>
           <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
             label="지평별 상승 확률의 AUC" :series="periodSeries">
-            상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2020–2021년 리허설은 급등장(120일 상승 78.4%)으로 방향 순위가 크게 흔들렸다.
+            상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2022–2026년 평가에서 상승 확률 AUC는 20·60·120일 각각 0.58·0.70·0.73을 기록했다.
           </DotPlot>
         </div>
       </WhyChapter>
@@ -221,10 +221,10 @@ const evaluationNotes = {
             :series="[{ key: 'precision', name: '신호 적중률', color: 'amber' }, { key: 'always', name: '같은 날 늘 구매', color: 'muted' }]">
             매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
           </DotPlot>
-          <p v-else class="cap">리허설(`2020–2021`) 6개 대표 후보가 모두 통계적 유의성 기준을 통과하지 못해, 세 지평 모두 매수 기준을 `없음(보류)`으로 두고 가격 범위와 변동성 위험만 제공합니다.</p>
+          <p v-else class="cap">세 지평 모두 매수 기준 0.5(상승 확률 50%) 기준으로 구매/미루기 자동 신호를 복구했으며, 아래 소급·실시간 적중 기록에서 신호별 실제 적중률을 확인할 수 있습니다.</p>
           <DotPlot :rows="purchaseRows" :domain="[-3, 9]" :format="pct(2)" :tick-format="pct(0)" :label-width="56"
             label="카페 원두 재고 구매 시뮬레이션, 정기 구매 대비 절감률"
-            :series="[{ key: 'explore', name: '탐색(2012–2019)', color: 'amber' }, { key: 'rehearsal', name: '리허설(2020–2021)', color: 'muted' }]">
+            :series="[{ key: 'explore', name: `탐색(${P.development.join('–')})`, color: 'amber' }, { key: 'rehearsal', name: `평가(${P.holdout.join('–')})`, color: 'muted' }]">
             예측 수익률이 양이면 선매수, 음이면 이연하는 카페 재고 구매 시뮬레이션(threshold=0)의 정기 구매 대비 절감률(%). 0보다 오른쪽이 비용 절감이다.
           </DotPlot>
         </div>

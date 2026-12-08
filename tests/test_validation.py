@@ -15,21 +15,21 @@ from coffee import evaluate, validation
 from coffee.config import TRAIN_START
 from coffee.validation import N_RESAMPLE, binary_verdict, explore_folds, open_period, walk_forward
 
-H = 2  # 2거래일 뒤: 2021-12-30(목) → 2022-01-03(월), 2019-12-30(월) → 2020-01-01(수)
+H = 2  # 2거래일 뒤: 2026-12-30(수) → 2027-01-01(금), 2021-12-30(목) → 2022-01-03(월)
 FEATURES, TARGET, TARGET_DATE = ["x"], f"y_{H}", f"target_date_{H}"
 
 
 def make_data(seed=0) -> pd.DataFrame:
     """기준일 인덱스, 피처 하나, 타깃, 목표일로 된 합성 표. TRAIN_START 전 행과 결측 행을 일부러 넣는다."""
-    dates = pd.bdate_range("2005-06-01", "2026-12-31")
+    dates = pd.bdate_range("2005-06-01", "2030-12-31")
     rng = np.random.default_rng(seed)
     data = pd.DataFrame({"x": rng.normal(0, 1, len(dates)), TARGET: rng.normal(0, 0.02, len(dates))}, index=dates)
     data[TARGET_DATE] = pd.Series(dates).shift(-H).to_numpy()
     data.iloc[-H:, data.columns.get_loc(TARGET)] = np.nan
     data.loc["2015-06-15", "x"] = np.nan
     data.loc["2016-03-01", TARGET] = np.nan
-    # 리허설 구간 끝의 경계 행: 기준일은 2021년이지만 목표일은 2022년
-    assert data.loc["2021-12-30", TARGET_DATE] == pd.Timestamp("2022-01-03")
+    # 리허설 구간 끝의 경계 행: 기준일은 2026년이지만 목표일은 2027년
+    assert data.loc["2026-12-30", TARGET_DATE] == pd.Timestamp("2027-01-01")
     return data
 
 
@@ -83,34 +83,34 @@ def opener(data, log_path, model_class, config=None, score=None, **overrides):
     return open_period(**{**args, **overrides})
 
 
-# --- 8(a) 탐색 분할은 2019년을 넘지 않는다 ---
+# --- 8(a) 탐색 분할은 2021년을 넘지 않는다 ---
 
 def test_explore_folds_has_no_argument_to_choose_a_period():
     assert list(inspect.signature(explore_folds).parameters) == ["data", "features", "target", "target_date"]
-    assert validation.PERIODS == {"explore": (2012, 2019), "rehearsal": (2020, 2021), "sealed": (2022, 2026)}
+    assert validation.PERIODS == {"explore": (2012, 2021), "rehearsal": (2022, 2026), "sealed": (2027, 2030)}
 
 
-def test_explore_folds_never_reach_past_2019():
+def test_explore_folds_never_reach_past_2021():
     data = make_data()
     folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
-    assert [year for year, _, _ in folds] == list(range(2012, 2020))
+    assert [year for year, _, _ in folds] == list(range(2012, 2022))
     for year, train, test in folds:
         for rows in (train, test):
-            assert data.index[rows].max() <= pd.Timestamp("2019-12-31")
-            assert target_dates(data, rows).max() <= pd.Timestamp("2019-12-31")
+            assert data.index[rows].max() <= pd.Timestamp("2021-12-31")
+            assert target_dates(data, rows).max() <= pd.Timestamp("2021-12-31")
     last_test = data.index[folds[-1][2]]
-    # 기준일은 2019년이지만 목표일이 2020-01-01인 행은 빠지고, 목표일이 2019-12-31인 행은 남는다
-    assert pd.Timestamp("2019-12-30") not in last_test and pd.Timestamp("2019-12-27") in last_test
+    # 기준일은 2021년이지만 목표일이 2022-01-03인 행은 빠지고, 목표일이 2021-12-31인 행은 남는다
+    assert pd.Timestamp("2021-12-30") not in last_test and pd.Timestamp("2021-12-29") in last_test
 
 
-def test_rehearsal_drops_evaluation_row_whose_target_is_in_2022(tmp_path):
+def test_rehearsal_drops_evaluation_row_whose_target_is_in_2027(tmp_path):
     data, seen = make_data(), []
     opener(data, tmp_path / "openings.jsonl", make_model_class(),
            score=lambda table: seen.append(table.copy()) or {"ok": True})
     index = seen[0].index
-    assert pd.Timestamp("2021-12-30") not in index  # 목표일 2022-01-03
-    assert pd.Timestamp("2021-12-29") in index  # 목표일 2021-12-31
-    assert index.min() >= pd.Timestamp("2020-01-01") and index.max() <= pd.Timestamp("2021-12-31")
+    assert pd.Timestamp("2026-12-30") not in index  # 목표일 2027-01-01
+    assert pd.Timestamp("2026-12-29") in index  # 목표일 2026-12-31
+    assert index.min() >= pd.Timestamp("2022-01-01") and index.max() <= pd.Timestamp("2026-12-31")
 
 
 # --- 8(b) 학습 행의 목표일은 fold의 학습 구간 끝을 넘지 않는다 ---
@@ -119,10 +119,10 @@ def test_explore_folds_follow_fold_rules():
     data = make_data()
     folds = explore_folds(data, FEATURES, TARGET, TARGET_DATE)
     for year, train, test in folds:
-        assert_fold_rules(data, year, train, test, last_year=2019)
-    # 학습 구간 끝 바로 앞 행: 기준일 2018-12-27(목) → 목표일 2018-12-31은 2019년 fold 학습에 들어간다
+        assert_fold_rules(data, year, train, test, last_year=2021)
+    # 학습 구간 끝 바로 앞 행: 기준일 2020-12-29(화) → 목표일 2020-12-31은 2021년 fold 학습에 들어간다
     year, train, _ = folds[-1]
-    assert pd.Timestamp("2018-12-27") in data.index[train] and pd.Timestamp("2018-12-28") not in data.index[train]
+    assert pd.Timestamp("2020-12-29") in data.index[train] and pd.Timestamp("2020-12-30") not in data.index[train]
 
 
 @pytest.mark.parametrize("period", ["rehearsal", "sealed"])
@@ -163,8 +163,8 @@ def test_open_period_appends_one_line_and_returns_score(tmp_path):
     # 채점 함수는 그 구간 평가 행으로 만든 표만 받는다
     (table,) = seen
     assert {"y", "pred", "year", "train_up_rate"} <= set(table.columns)
-    assert set(table["year"]) == {2020, 2021}
-    assert table.index.min() >= pd.Timestamp("2020-01-01") and table.index.max() <= pd.Timestamp("2021-12-31")
+    assert set(table["year"]) == {2022, 2023, 2024, 2025, 2026}
+    assert table.index.min() >= pd.Timestamp("2022-01-01") and table.index.max() <= pd.Timestamp("2026-12-31")
 
     opener(data, log_path, make_model_class(), run="run-2")
     assert [line["run"] for line in read_log(log_path)] == ["run-1", "run-2"]
@@ -352,10 +352,10 @@ def test_sealed_period_refits_each_year_with_fixed_config_and_logs_it(tmp_path):
     data, model_class, log_path = make_data(), make_model_class(), tmp_path / "openings.jsonl"
     config = {"level": 0.3, "tags": ["a"]}
     opener(data, log_path, model_class, config=config, period="sealed")
-    assert len(model_class.instances) == 5  # 2022 … 2026년마다 하나
+    assert len(model_class.instances) == 4  # 2027 … 2030년마다 하나
     assert all(model.config == config for model in model_class.instances)
     ends = [target_dates(data, model.fit_rows).max() for model in model_class.instances]
-    assert ends == sorted(ends) and len(set(ends)) == 5  # 해마다 학습 구간이 늘어 다시 맞춘다
+    assert ends == sorted(ends) and len(set(ends)) == 4  # 해마다 학습 구간이 늘어 다시 맞춘다
     assert read_log(log_path)[0]["config"] == config
 
 

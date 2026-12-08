@@ -82,6 +82,18 @@ def test_scheduled_run_replaces_a_live_forecast_but_not_a_backfill(conn):
     assert stored == {date(2026, 9, 29): ("backfill", 0.6), date(2026, 9, 30): ("live", 0.1)}
 
 
+def test_backfill_replace_updates_backfill_without_overwriting_live(conn):
+    db.activate_model(conn, "v1", "2025-12-31", {})
+    db.insert_forecasts(conn, [forecast(date(2026, 9, 29), 20, kind="backfill", prob=0.6),
+                               forecast(date(2026, 9, 30), 20, kind="live", prob=0.6)])
+    again = [forecast(date(2026, 9, 29), 20, kind="backfill", prob=0.2),
+             forecast(date(2026, 9, 30), 20, kind="backfill", prob=0.2)]
+    assert db.insert_forecasts(conn, again, replace=True) == 1
+    stored = {row["origin_date"]: (row["kind"], row["prob_up"])
+              for row in conn.execute("SELECT origin_date, kind, prob_up FROM forecasts")}
+    assert stored == {date(2026, 9, 29): ("backfill", 0.2), date(2026, 9, 30): ("live", 0.6)}
+
+
 def test_news_state_reports_known_articles_covered_days_and_spending(conn):
     db.insert_news(conn, [news("a", "2026-09-29 15:00", 0.0003), news("b", "2026-09-29 16:00"),
                           news("c", "2026-09-30 15:00")])

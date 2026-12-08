@@ -24,13 +24,13 @@ def test_research_data_matches_current_method():
     assert len(flat) == len(COMPRESSED_SERVING_FEATURES) and set(flat) == set(COMPRESSED_SERVING_FEATURES)
     meta_path = ROOT / "model_artifacts" / SETTINGS["model_version"] / "distribution" / "metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    assert meta["train_end"] <= "2021-12-31"
-    assert meta["data_end"][:10] <= "2021-12-31"
+    assert meta["train_end"] <= f"{DEV_YEARS[-1]}-12-31"
+    assert meta["data_end"][:10] <= f"{HOLDOUT_YEARS[-1]}-12-31"
     allowed = set(COMPRESSED_SERVING_FEATURES) | set(HAR_FEATURES) | {"sigma"}
     for h in HORIZONS:
         used = set(meta["horizons"][str(h)]["features"])
         assert used <= allowed
-        assert data["moves"][str(h)]["rows"] <= 3800
+        assert data["moves"][str(h)]["rows"] <= 4300
     assert data["periods"]["development"] == [DEV_YEARS[0], DEV_YEARS[-1]]
     assert data["periods"]["holdout"] == [HOLDOUT_YEARS[0], HOLDOUT_YEARS[-1]]
 
@@ -53,22 +53,22 @@ def test_news_lag_finds_score_that_explains_yesterday():
 
 
 def test_horizon_moves_use_model_targets_and_skip_missing_pairs():
-    # 기준일과 목표일이 모두 탐색 마감(2019-12-31) 이하인 행만 세고, 종가가 없는 쌍(NaN)은 뺀다.
+    # 기준일과 목표일이 모두 탐색 마감(2021-12-31) 이하인 행만 세고, 종가가 없는 쌍(NaN)은 뺀다.
     origins = pd.to_datetime([
-        "2019-12-02", "2019-12-03", "2019-12-04", "2019-12-05",
-        "2019-12-20",   # 기준일은 탐색 안이지만 목표일이 2020년 → 제외
-        "2020-01-02",   # 기준일 자체가 탐색 밖 → 제외
+        "2021-12-02", "2021-12-03", "2021-12-06", "2021-12-07",
+        "2021-12-20",   # 기준일은 탐색 안이지만 목표일이 2022년 → 제외
+        "2022-01-03",   # 기준일 자체가 탐색 밖 → 제외
     ])
     targets = pd.to_datetime([
-        "2019-12-27", "2019-12-30", "2019-12-31", "2019-12-31",
-        "2020-01-15", "2020-02-01",
+        "2021-12-27", "2021-12-30", "2021-12-31", "2021-12-31",
+        "2022-01-17", "2022-02-01",
     ])
     returns = np.log([1.2, 0.8, np.nan, 1.05, 2.0, 2.0])  # 경계/구간 밖 극단 수익률(+100%)이 통계에 섞이면 안 된다
     cols = {f"y_{h}": returns for h in HORIZONS}
     cols.update({f"target_date_{h}": targets for h in HORIZONS})
     data = pd.DataFrame(cols, index=origins)
 
-    assert EXPLORE_END == pd.Timestamp("2019-12-31")
+    assert EXPLORE_END == pd.Timestamp("2021-12-31")
     moves = horizon_moves(data)["20"]
     assert moves["rows"] == 3 and moves["q50"] == 5.0
     assert moves["big"] == round(2 / 3, 3)   # +20%, −20%가 10%를 넘는다
