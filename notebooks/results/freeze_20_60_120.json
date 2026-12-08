@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-08",
+  "version": "2026-12-08b",
   "train_end": "2021-12-31",
   "eval_input_max": "2026-12-02",
   "horizons": [
@@ -183,7 +183,7 @@
   ],
   "latest_smoke": [
     {
-      "model_version": "2026-12-08",
+      "model_version": "2026-12-08b",
       "origin_date": "2026-12-02",
       "horizon": 20,
       "target_date": "2026-12-31",
@@ -199,7 +199,7 @@
       "kind": "live"
     },
     {
-      "model_version": "2026-12-08",
+      "model_version": "2026-12-08b",
       "origin_date": "2026-12-02",
       "horizon": 60,
       "target_date": "2027-03-02",
@@ -215,7 +215,7 @@
       "kind": "live"
     },
     {
-      "model_version": "2026-12-08",
+      "model_version": "2026-12-08b",
       "origin_date": "2026-12-02",
       "horizon": 120,
       "target_date": "2027-05-26",

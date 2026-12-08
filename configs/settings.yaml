@@ -53,7 +53,7 @@ news:
 # 수동 실행은 기준일의 이 시각이 지난 뒤에만 수집·예측한다.
 daily_schedule_utc: "06:17"
 
-model_version: "2026-12-08"  # 서비스가 읽는 model_artifacts/<버전> (노트북 22에서 동결)
+model_version: "2026-12-08b"  # 서비스가 읽는 model_artifacts/<버전> (노트북 22에서 동결; 기존 2026-12-08·2026-10-06 보존)
 
 jev:
   endpoint: "https://ai-gateway.vercel.sh/typesafe/v1/systemone"

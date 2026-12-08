@@ -94,6 +94,87 @@ def test_backfill_replace_updates_backfill_without_overwriting_live(conn):
     assert stored == {date(2026, 9, 29): ("backfill", 0.2), date(2026, 9, 30): ("live", 0.6)}
 
 
+def test_model_version_transition_activates_new_bundle_and_preserves_prior_forecasts(conn, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from coffee import pipeline
+    from coffee.api import HORIZONS, app
+
+    # 1. 기존 main 번들(2026-12-08, train_end=2025-12-31, threshold=None)이 이미 등록·예측한 DB 상태 재현
+    old_models = pipeline.load_models("2026-12-08")
+    assert old_models["distribution_meta"]["train_end"] == "2025-12-31"
+    assert all(old_models["distribution_meta"]["horizons"][str(h)]["threshold"] is None for h in HORIZONS)
+    pipeline._activate(conn, old_models)
+
+    prior_rows = [
+        {**forecast(origin, h, kind=kind, version="2026-12-08", prob=0.41), "signal": "hold"}
+        for origin, kind in ((date(2026, 12, 1), "backfill"), (date(2026, 12, 2), "live"))
+        for h in HORIZONS
+    ]
+    assert db.insert_forecasts(conn, prior_rows) == 6
+
+    # 2. 새 번들(2026-12-08b, train_end=2021-12-31, threshold=0.5) 로드 + 같은 버전 키 재사용은 거부
+    new_models = pipeline.load_models()
+    assert new_models["version"] == "2026-12-08b"
+    assert new_models["distribution_meta"]["train_end"] == "2021-12-31"
+    assert all(new_models["distribution_meta"]["horizons"][str(h)]["threshold"] == 0.5 for h in HORIZONS)
+    with pytest.raises(RuntimeError, match="새 버전"):
+        pipeline._activate(conn, {**new_models, "version": "2026-12-08"})
+
+    # 3. 고유 버전 2026-12-08b 활성화(두 번 호출해도 멱등) 후 models 테이블 상태 확인
+    pipeline._activate(conn, new_models)
+    pipeline._activate(conn, new_models)
+    registered = {
+        row["model_version"]: (row["is_active"], row["train_end"])
+        for row in conn.execute("SELECT model_version, is_active, train_end FROM models")
+    }
+    assert registered == {
+        "2026-12-08": (False, date(2025, 12, 31)),
+        "2026-12-08b": (True, date(2021, 12, 31)),
+    }
+
+    # 4. 같은 기준일·지평에 새 버전 backfill/live를 기록해도 이전 버전 예측은 보존된다
+    for origin, kind in ((date(2026, 12, 1), "backfill"), (date(2026, 12, 2), "live")):
+        batch = [{**forecast(origin, h, kind=kind, version="2026-12-08b", prob=0.62), "signal": "buy"} for h in HORIZONS]
+        assert db.insert_forecasts(conn, batch, replace=True) == 3
+
+    kept_prior = conn.execute(
+        "SELECT origin_date, horizon, kind, prob_up, signal FROM forecasts WHERE model_version = '2026-12-08'"
+    ).fetchall()
+    assert len(kept_prior) == 6
+    assert {(r["origin_date"], r["kind"], r["prob_up"], r["signal"]) for r in kept_prior} == {
+        (date(2026, 12, 1), "backfill", 0.41, "hold"),
+        (date(2026, 12, 2), "live", 0.41, "hold"),
+    }
+    kept_new = conn.execute(
+        "SELECT origin_date, horizon, kind, prob_up, signal FROM forecasts WHERE model_version = '2026-12-08b'"
+    ).fetchall()
+    assert len(kept_new) == 6
+    assert {(r["origin_date"], r["kind"], r["prob_up"], r["signal"]) for r in kept_new} == {
+        (date(2026, 12, 1), "backfill", 0.62, "buy"),
+        (date(2026, 12, 2), "live", 0.62, "buy"),
+    }
+    conn.commit()
+
+    # 5. API와 read_latest_forecasts는 활성 모델(2026-12-08b) 행만 반환한다
+    latest_db = db.read_latest_forecasts(conn, HORIZONS)
+    assert [r["model_version"] for r in latest_db] == ["2026-12-08b"] * 3
+
+    monkeypatch.setenv("DATABASE_URL", URL)
+    client = TestClient(app)
+    assert client.get("/api/models").json()["model_version"] == "2026-12-08b"
+    assert client.get("/api/models").json()["train_end"] == "2021-12-31"
+    latest = client.get("/api/forecasts/latest").json()
+    assert [(r["horizon"], r["origin_date"], r["prob_up"], r["signal"]) for r in latest] == [
+        (h, "2026-12-02", 0.62, "buy") for h in HORIZONS
+    ]
+    history = client.get("/api/forecasts/history", params={"horizon": 20, "days": 3650}).json()
+    assert [(r["origin_date"], r["prob_up"], r["signal"]) for r in history] == [
+        ("2026-12-01", 0.62, "buy"),
+        ("2026-12-02", 0.62, "buy"),
+    ]
+
+
 def test_news_state_reports_known_articles_covered_days_and_spending(conn):
     db.insert_news(conn, [news("a", "2026-09-29 15:00", 0.0003), news("b", "2026-09-29 16:00"),
                           news("c", "2026-09-30 15:00")])

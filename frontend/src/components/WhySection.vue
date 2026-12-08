@@ -56,7 +56,7 @@ const stale = computed(() => props.model?.model_version && props.model.model_ver
 // 그림 축과 숫자 형식
 const pct = digits => v => `${formatSigned(v, digits)}%`
 const plain = digits => v => `${v.toFixed(digits)}%`
-const PERIODS = [['dev', '탐색', 'muted'], ['holdout', '리허설', 'amber']]
+const PERIODS = [['dev', '탐색(연도별 재학습)', 'muted'], ['holdout', '리허설(연도별 재학습)', 'amber']]
 const periodSeries = PERIODS.map(([key, name, color]) => ({ key, name, color }))
 const P = RESEARCH.periods
 const R = RESEARCH.results
@@ -88,7 +88,7 @@ const returnStageRows = HORIZONS.map(h => ({
 }))
 const evaluationNotes = {
   ...NOTES.evaluation,
-  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색 구간(${P.development.join('–')}년)을 한 해씩 walk-forward로 평가해 후보를 고정했다. 평가(리허설) 구간(${P.holdout.join('–')}년)은 고정 대표 후보로 검증했고, 2027–2030년 봉인 구간은 열지 않았다. 최종 서빙 모델은 ${P.forward_start.slice(0, 4)}년부터 실시간 예측을 기록한다.`,
+  method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색(${P.development.join('–')}년)과 평가(리허설 ${P.holdout.join('–')}년) 구간 모두 매년 직전 해 말까지 다시 학습하는 walk-forward로 검증했다(예: 2026년 예측은 2025년 말까지 확정 타깃 사용). 2027–2030년 봉인 구간은 열지 않았으며, 실제 서비스용 동결 모델(${MODEL_VERSION})의 학습 마감일은 train_end = ${P.development[1]}-12-31로 별도 고정해 ${P.forward_start.slice(0, 4)}년부터 예측을 기록한다.`,
 }
 </script>
 
@@ -182,18 +182,18 @@ const evaluationNotes = {
 
       <WhyChapter side="결과" :finding="FINDINGS.results" :notes="NOTES.results">
         <figure>
-          <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }}</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }}</li></ul>
+          <ul class="keys"><li><i class="key sq dev" />탐색 {{ P.development.join('-') }} (연도별 재학습)</li><li><i class="key sq holdout" />리허설 {{ P.holdout.join('-') }} (연도별 재학습)</li></ul>
           <CrpsBars :metadata="metadata" />
-          <figcaption class="cap">현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다.</figcaption>
+          <figcaption class="cap">연도별 재학습(walk-forward) 평가에서 현재가 유지 + HAR 변동성 폭(B1 기준선) 대비 CRPS 변화(%). 0보다 왼쪽이면 예측 분포가 실제 가격에 더 가까웠다(동결 모델 {{ model?.model_version ?? MODEL_VERSION }} 학습 마감일: train_end = {{ model?.train_end ?? `${P.development[1]}-12-31` }}).</figcaption>
         </figure>
         <div class="pair">
           <DotPlot :rows="metricRows('coverage80', 100)" :domain="[55, 100]" :reference="80" :format="plain(0)"
-            label="지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
-            80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
+            label="연도별 재학습 평가: 지평별 80% 범위에 실제 가격이 들어간 비율" :series="periodSeries">
+            연도별 재학습(walk-forward) 평가에서 80% 범위에 실제 가격이 들어간 비율. 세로선이 목표 80%다.
           </DotPlot>
           <DotPlot :rows="metricRows('auc', 1)" :domain="[0.3, 0.9]" :reference="0.5" :format="v => v.toFixed(2)" :tick-format="v => v.toFixed(1)"
-            label="지평별 상승 확률의 AUC" :series="periodSeries">
-            상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2022–2026년 평가에서 상승 확률 AUC는 20·60·120일 각각 0.58·0.70·0.73을 기록했다.
+            label="연도별 재학습 평가: 지평별 상승 확률의 AUC" :series="periodSeries">
+            연도별 재학습(walk-forward) 평가에서 상승 확률로 오른 날과 내린 날을 가른 정도(AUC). 세로선 0.5가 동전 던지기다. 2022–2026년 연도별 재학습 평가에서 AUC는 20·60·120일 0.58·0.70·0.73을 기록했다.
           </DotPlot>
         </div>
       </WhyChapter>
@@ -217,15 +217,15 @@ const evaluationNotes = {
       <WhyChapter side="의사결정" :finding="FINDINGS.decision" :notes="NOTES.decision">
         <div class="pair">
           <DotPlot v-if="hasSignals" :rows="signalRows" :domain="[40, 70]" :reference="50" :format="plain(1)" :tick-format="plain(0)" :label-width="64"
-            label="매수 신호의 적중률과 같은 날 늘 구매했을 때의 적중률"
+            label="연도별 재학습 평가: 20일 매수 신호 적중률 vs 같은 날 늘 구매"
             :series="[{ key: 'precision', name: '신호 적중률', color: 'amber' }, { key: 'always', name: '같은 날 늘 구매', color: 'muted' }]">
-            매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
+            20일 지평의 연도별 재학습(walk-forward) 평가에서 매수 신호를 낸 날의 적중률과, 그날들에 늘 구매라고 했을 때의 적중률.
           </DotPlot>
           <p v-else class="cap">세 지평 모두 매수 기준 0.5(상승 확률 50%) 기준으로 구매/미루기 자동 신호를 복구했으며, 아래 소급·실시간 적중 기록에서 신호별 실제 적중률을 확인할 수 있습니다.</p>
           <DotPlot :rows="purchaseRows" :domain="[-3, 9]" :format="pct(2)" :tick-format="pct(0)" :label-width="56"
-            label="카페 원두 재고 구매 시뮬레이션, 정기 구매 대비 절감률"
+            label="연도별 재학습 평가: 카페 원두 재고 구매 시뮬레이션 절감률"
             :series="[{ key: 'explore', name: `탐색(${P.development.join('–')})`, color: 'amber' }, { key: 'rehearsal', name: `평가(${P.holdout.join('–')})`, color: 'muted' }]">
-            예측 수익률이 양이면 선매수, 음이면 이연하는 카페 재고 구매 시뮬레이션(threshold=0)의 정기 구매 대비 절감률(%). 0보다 오른쪽이 비용 절감이다.
+            연도별 재학습(walk-forward) 평가에서 예측 수익률이 양이면 선매수, 음이면 이연하는 카페 재고 구매 시뮬레이션(threshold=0)의 정기 구매 대비 절감률(%). 0보다 오른쪽이 비용 절감이다.
           </DotPlot>
         </div>
         <DecisionSpec :forecast="forecast" :metadata="metadata" />
