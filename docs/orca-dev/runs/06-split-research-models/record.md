@@ -9,7 +9,7 @@ Planner가 설계를 마치며 이 파일을 만들어 머리말과 "인계"를 
 - 이어지는 이전 Run: 없음 (Run 05와 주제가 다르다)
 - 목표: `coffee/models.py`에서 동결 번들이 쓰지 않는 모델을 `coffee/research_models.py`로 옮겨, `models.py`만 보면 운영에 영향을 주는 코드가 어디까지인지 알 수 있게 한다. 예측 결과, `coffee.models`에서 가져올 수 있는 이름, 노트북, 동결 번들은 바뀌지 않는다.
 - 결과: 진행 중
-- 마지막으로 끝난 단계: 3. 구현 (Task 1 완료, Task 2 진행)
+- 마지막으로 끝난 단계: 3. 구현 (Task 1, 2 완료. Task 3 진행)
 - Orca Run ID: run_fd1e99525c99
 - 설계 변경 대기: 없음
 
@@ -61,14 +61,24 @@ Task가 끝날 때마다 한 항목씩 덧붙인다. Run이 끝나기 전에 세
 - **시행착오:** 없음. Coordinator가 보고를 믿지 않고 직접 확인했다: 기준 코드로 낸 출력과 지금 코드로 낸 출력이 모두 저장 파일과 `diff` 결과가 같고(`SAME-BASE`, `SAME-CURRENT`), `coffee/`, `tests/`, `notebooks/`, `model_artifacts/`, `frontend/` 변경이 없다.
 - **뒤의 Task로 넘기는 것:** Task 2는 `evidence/predict_hashes.py`와 `evidence/predictions-before.txt`를 고치지 않는다.
 
-### Task 2: <제목>
+### Task 2: 연구용 모델을 `coffee/research_models.py`로 옮긴다
 
-- **한 일:** (담당과 결과)
-- **띄운 것:** (이 Task를 위해 워커를 새로 띄운 것을 차례대로. 처음 맡김 / 다시 띄움 / 진단 / 진단 결과로 맡김. 셋까지다)
+- **한 일:** Worker 1(claude opus-5-5 xhigh)이 검사 스크립트 `evidence/check_move.py`와 새 테스트 `test_research_models_load_only_on_demand`를 먼저 쓰고 이동 전 실패를 확인한 뒤, 정의 43개를 `coffee/research_models.py`(1,424줄)로 옮겼다. `coffee/models.py`는 617줄이 됐고 `__getattr__`과 `_build_model_spec`의 한 줄이 더해졌다. 옮기는 데는 저장소 밖의 일회용 AST 줄 범위 스크립트를 썼고 커밋하지 않았다.
+- **띄운 것:** 1. 처음 맡김(Worker 1, dispatch `ctx_15e179dc3643`)
+- **채운 완료 기준:** 1~8 (Coordinator가 Docker 빌드 말고 전부 직접 다시 실행해 확인했다). `pytest` 294 passed, 20 skipped(DB 테스트), 0 failed(합 314). `tests/`의 변경은 더한 줄 17, 삭제 0. 예측 해시가 이동 전과 `diff` 결과가 같다. `check_move.py`가 `OK 정의 65개, 이름 79개 검사`로 종료 코드 0. 두 import 순서 모두 성공. `import coffee.models`와 `import coffee.pipeline` 뒤 `torch`와 `coffee.research_models`가 `sys.modules`에 없다. `notebooks/`, `model_artifacts/`, `frontend/` 변경 없음. 완료 기준 3의 Docker `pipeline` 이미지 확인(`PIPELINE-OK`, 번들 지평 `[[5,20,60],[20,60,120],[20,60,120]]`)은 워커가 실행한 출력(`evidence/after-move.txt`)만 읽었고 Coordinator가 다시 돌리지 않았다.
+- **커밋:** `4fae354`(검사 스크립트), `0a9bf46`(이동과 새 테스트), `f8f452e`(검증 출력)
+- **결정:** 결정 기록 `decisions/2.md`. 두 가지가 눈에 띈다. `check_move.py`는 이름으로 새 파일의 정의를 찾아 줄 범위를 비교하고, (다)는 집합이 아니라 기준 파일 순서의 목록으로 비교해 순서 유지도 잡는다. 계획이 정한 두 import 블록은 바꾸지 않고 (나)가 처음부터 통과했다.
+- **시행착오:** `check_move.py`가 거짓 통과하지 않는지 본문 한 글자 변경, import 하나 제거, 최상위 문장 추가, 다른 파일에 같은 정의 추가의 네 가지로 일부러 망가뜨려 모두 실패하는 것을 확인하고 되돌렸다. 커밋 메시지를 `cat >`로 쓰다 셸이 멈춘 것 말고 막힌 곳은 없었다.
+- **뒤의 Task로 넘기는 것:** Task 3의 문서는 `evidence/`의 파일만 숫자의 근거로 쓴다. `AttributeError` 문구가 없는 이름에 대해 `coffee.research_models`를 가리키는 것은 계획이 받아들인 동작이다(문서에 적을 수 있다).
+
+### Task 3: 문서에 변경과 이유를 적는다
+
+- **한 일:**
+- **띄운 것:**
 - **채운 완료 기준:**
-- **커밋:** (이 Task의 커밋 해시들)
-- **결정:** (이 Task에서 정한 것과 이유. 결정 기록과 plan.md의 "구현 중 정한 것"에서)
-- **시행착오:** (막혔던 곳, 버린 방법)
+- **커밋:**
+- **결정:**
+- **시행착오:**
 - **뒤의 Task로 넘기는 것:**
 
 ## 검증
