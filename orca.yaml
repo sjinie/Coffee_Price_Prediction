@@ -12,8 +12,8 @@ scripts:
       "$VENV/bin/python" -m pip install -r requirements.txt
     fi
     (cd frontend && npm ci)
-    # git에 없는 수집 데이터와 비밀값은 원래 저장소 것을 링크한다(복사하면 갈라진다).
-    for f in data .env; do
+    # git에 없는 수집 데이터·비밀값·에이전트 작업 지침은 원래 저장소 것을 링크한다(복사하면 갈라진다).
+    for f in data .env AGENTS.md; do
       if [ -e "$ORCA_ROOT_PATH/$f" ] && [ ! -e "$f" ]; then ln -s "$ORCA_ROOT_PATH/$f" "$f"; fi
     done
   archive: |
