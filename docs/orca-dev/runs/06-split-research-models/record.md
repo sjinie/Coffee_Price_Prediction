@@ -9,7 +9,7 @@ Planner가 설계를 마치며 이 파일을 만들어 머리말과 "인계"를 
 - 이어지는 이전 Run: 없음 (Run 05와 주제가 다르다)
 - 목표: `coffee/models.py`에서 동결 번들이 쓰지 않는 모델을 `coffee/research_models.py`로 옮겨, `models.py`만 보면 운영에 영향을 주는 코드가 어디까지인지 알 수 있게 한다. 예측 결과, `coffee.models`에서 가져올 수 있는 이름, 노트북, 동결 번들은 바뀌지 않는다.
 - 결과: 진행 중
-- 마지막으로 끝난 단계: 3. 구현 (Task 1~3 완료)
+- 마지막으로 끝난 단계: 5. 검토
 - Orca Run ID: run_fd1e99525c99
 - 설계 변경 대기: 없음
 
@@ -87,19 +87,35 @@ Task가 끝날 때마다 한 항목씩 덧붙인다. Run이 끝나기 전에 세
 
 ### 검증 1
 
-- **대상:** (Task들, 기준 커밋..끝 커밋)
-- **리뷰:** (reviews/ 의 파일, 판정, 재확인 여부, 차단 지적의 원인)
-- **되돌린 Task:** (있으면 그 Task와 이유)
-- **결정과 시행착오:** (고치면서 정한 것, 반려된 지적)
-- **넘기는 것:** (더한 Task, 남은 완료 기준)
+- **대상:** Task 1~3, `392b321..a089e66`
+- **기계적 검사:** 통과. 커밋되지 않은 변경 없음, 커밋 8개의 파일이 모두 해당 Task의 "수정 가능한 파일"과 결정 기록 안, 억제 주석과 테스트 건너뛰기 없음, 결정 기록 3개 커밋됨. Task 1과 3의 커밋은 `Task:` 줄이 Co-Authored-By 줄 앞 단락에 있어 `git log`의 트레일러 형식으로는 안 잡힌다(`--grep='^Task: N$'`로는 모두 찾힌다). 실패로 보지 않았다.
+- **리뷰:** `reviews/1-code.md`. 1회차, 판정 PASS, 차단 지적 0건, 사소한 지적 0건. 재확인은 없었다. 리뷰어는 antigravity `gemini-4-neon-medium`(다른 프로바이더)이다. `reviews/0-plan.md`의 계획 리뷰도 PASS(사소한 지적 2개는 고치지 않음).
+- **리뷰어가 실행하지 못한 것(샌드박스):** `git` 명령 전부(워크트리 `.git`이 샌드박스 밖을 가리킨다), 프로젝트 venv의 `pytest`, 로컬 `data/`로 예측 해시 재현, Docker 빌드와 실행. 그래서 완료 기준 1·2·3·5와 `check_move.py`는 리뷰어가 확인하지 못했다. 리뷰어가 실행한 것은 AST·`symtable` 정적 분석, 스텁을 주입한 import 순서·`__getattr__`·`_build_model_spec` 확인, 번들 9개의 SHA-256 대조다. **이 네 기준은 독립 리뷰의 확인이 없다.** 조율 담당(AI)이 끝 커밋에서 직접 실행한 출력으로 대신했다(`evidence/review-check.txt`).
+- **되돌린 Task:** 없음.
+- **결정과 시행착오:**
+  - 리뷰어의 `worker_done` 본문은 요약 한 문단뿐이고 보고서 전문은 채팅의 마지막 답에만 있다. `worker-read`는 긴 글을 1,200자 부근에서 잘라 준다. 계획 리뷰와 코드 리뷰 모두 리뷰어에게 전문을 `worker_done` 본문에 그대로 다시 보내 달라고 요청해 받았다(승인이 한 번씩 더 필요했다). 계획 리뷰에서는 처음에 요약 문단을 "원문"으로 저장해 원문 저장 규칙을 어겼고, 전문을 받아 `392b321`에서 바로잡았다.
+  - Planner가 Reviewer를 직접 띄우지 못한다(Orca `nested_worker_depth_exceeded`, 워커는 1단계까지만 중첩). 계획 리뷰의 Reviewer는 Coordinator가 띄웠다.
+  - `evidence/review-check.txt`의 `base code from` 진단 줄은 `python -c`가 현재 폴더를 sys.path 맨 앞에 두는 탓에 기준 코드가 아닌 현재 코드를 가리켰다(진단 줄의 결함). 같은 파일 끝에 정정과 올바른 확인(스크립트 파일로 실행하면 `PYTHONPATH`가 적용되고 표준 오류의 `coffee.__file__`이 임시 폴더를 가리킨다)을 덧붙였다. `SAME-BASE-AGAIN` 판정은 이 정정과 무관하게 유효하다.
+- **넘기는 것:** 더한 Task 없음. 남은 완료 기준 없음.
 
 ## 검토 결과
 
 | 완료 기준 | 확인 | 증거 |
 |---|---|---|
-| 1. | 확인함 / 확인 못 함 | evidence/ 의 파일 |
+| 1. `pytest` 통과, 313개 이상, `tests/`에 기존 줄 삭제·수정 없음 | 확인함 (294 passed + 20 skipped = 314, 실패 0. `tests/`는 17줄 추가, 삭제 0) | `evidence/review-check.txt`(끝 커밋에서 Coordinator 실행), `evidence/after-move.txt`(Worker 실행). 리뷰어는 확인 못 함 |
+| 2. 세 번들 모든 지평의 예측이 이동 전후 비트 단위로 같음 | 확인함 (9개 해시와 입력 표 해시, 이동 전 파일과 `diff` 빈 출력. 기준 커밋 코드를 다시 실행해도 같음) | `evidence/predictions-before.txt`, `predictions-after.txt`, `evidence/review-check.txt`. 리뷰어는 `predictions-before.txt`와 `-after.txt`의 바이트 일치만 확인하고 재실행은 못 함 |
+| 3. torch 없는 환경에서 `import coffee.models`·`import coffee.pipeline` 성공, 번들 읽기, `torch`·`coffee.research_models` 미로드 | 확인함 (Docker `pipeline` 이미지, `PIPELINE-OK`, 번들 지평 `[[5,20,60],[20,60,120],[20,60,120]]`) | `evidence/review-check.txt`, `evidence/after-move.txt`. 리뷰어는 Docker를 못 돌렸다 |
+| 4. 기준 커밋의 공개 이름이 모두 있음 | 확인함 (이름 79개, `check_move.py`의 (라)) | `evidence/review-check.txt`. 리뷰어는 스텁 실행으로 일부 이름(옮긴 이름 4개, 옮긴 import 5개)을 확인했고 `check_move.py`는 못 돌렸다 |
+| 5. `git diff`에 `notebooks/`, `model_artifacts/`, `frontend/` 변경 없음 | 확인함 (빈 출력) | `evidence/review-check.txt`. 리뷰어는 `git`을 못 써서 번들 SHA-256 대조로만 확인했다 |
+| 6. 옮긴 정의의 본문이 글자 그대로 같음 | 확인함 (정의 65개, `_build_model_spec`만 예외) | `evidence/review-check.txt`(`check_move.py` 종료 코드 0). 리뷰어는 AST로 정의 목록과 상대 순서만 확인했다 |
+| 7. 두 import 순서 모두 성공 | 확인함 (`ORDER-OK`) | `evidence/review-check.txt`, `reviews/1-code.md`(스텁 실행 `TEST A`, `TEST B`) |
+| 8. 번들이 찾는 `coffee.*` 클래스 목록이 같고 `__module__`이 모두 `coffee.models` | 확인함 (다섯 클래스, 목록 줄이 이동 전 파일과 같음) | `evidence/predictions-before.txt`, `evidence/review-check.txt` |
+| 9. `docs/architecture.md`와 `docs/development_log.md`에 변경과 이유 | 확인함 (모듈 표의 `models.py`·`research_models.py` 행, 연구 경로 행, `## 54.` 항목) | `docs/architecture.md`, `docs/development_log.md`, `reviews/1-code.md` |
 
-- **의도, 구조, 디자인에서 본 것:** (막는 문제와 처리, 사소한 지적)
+- **막는 문제:** 없음. 완료 기준은 모두 증거와 함께 채워졌고 전체 테스트가 통과했다. `project.md`가 정한 별도 검사(타입 검사 없음)는 없다.
+- **명세의 제약 1~3(병합이 곧 배포):** 1. 다섯 클래스의 `__module__`이 모두 `coffee.models`이고 `model_artifacts/` 변경이 없다. 2. 노트북·테스트의 import 문이 바뀌지 않았다(`notebooks/` 변경 없음, `tests/`는 새 테스트 하나를 끝에 더하기만). 3. 두 모듈 최상단에 `torch`·`chronos`·`catboost`·`lightgbm` import가 없고, Docker 배치 이미지에서 `torch`와 `coffee.research_models`가 로드되지 않는다.
+- **의도, 구조, 디자인에서 본 것:** 사용자가 정한 "하지 않을 것"(`features.py`, `validation.py`, 프론트, 안 쓰는 클래스 삭제, VM·DB, 새 모델 동결, `project.md` 수정)은 하나도 들어오지 않았다. 코드 변경은 `coffee/models.py`, `coffee/research_models.py`, `tests/test_horizon_modeling.py` 셋이고, 새로 쓴 코드는 `__getattr__`, `_build_model_spec`의 한 줄, import 블록, docstring, 구역 주석, 테스트 하나다. 구조 쪽에서 눈에 띄는 것은 없다. 화면이 없어 디자인 검토는 해당 없다.
+- **사소한 지적(고치지 않음):** 없는 이름을 `coffee.models`에서 찾으면 `AttributeError` 메시지가 `coffee.research_models`를 가리킨다(계획이 받아들인 동작). 노트북은 실행하지 않았고 이름 79개의 `getattr` 확인으로 대신했다.
 
 ## 결정
 

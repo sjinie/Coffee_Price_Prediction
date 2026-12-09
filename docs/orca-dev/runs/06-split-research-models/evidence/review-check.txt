@@ -1,0 +1,74 @@
+HEAD a089e66535e0e4f9653e0de59132b60f23881220
+# 기준 1: 전체 테스트, tests/ 변경
+
+$ /Users/sj/.virtualenvs/coffee-price-prediction/bin/python -m pytest -q 2>&1 | tail -3
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+294 passed, 20 skipped, 2 warnings in 132.37s (0:02:12)
+[exit 0]
+
+$ git diff 76421e3..HEAD --numstat -- tests/
+17	0	tests/test_horizon_modeling.py
+[exit 0]
+# 기준 2, 8: 예측 해시와 번들이 찾는 클래스(이동 전 파일과 diff, 기준 코드 재실행과 diff)
+
+$ PYTHONPATH=. /Users/sj/.virtualenvs/coffee-price-prediction/bin/python docs/orca-dev/runs/06-split-research-models/evidence/predict_hashes.py 2>/dev/null | diff - docs/orca-dev/runs/06-split-research-models/evidence/predictions-before.txt && echo SAME
+SAME
+[exit 0]
+
+$ PYTHONPATH=/var/folders/xw/205x_2nx3kx50x8tcx24s4m80000gn/T/tmp.kHFv0GVYQ2:. /Users/sj/.virtualenvs/coffee-price-prediction/bin/python -c 'import coffee; print("base code from", "tmp" if "/tmp" in coffee.__file__ or "/var/" in coffee.__file__ else coffee.__file__)'
+base code from /Users/sj/orca/workspaces/Coffee_Price_Prediction/logperch/coffee/__init__.py
+[exit 0]
+
+$ PYTHONPATH=/var/folders/xw/205x_2nx3kx50x8tcx24s4m80000gn/T/tmp.kHFv0GVYQ2 /Users/sj/.virtualenvs/coffee-price-prediction/bin/python docs/orca-dev/runs/06-split-research-models/evidence/predict_hashes.py 2>/dev/null | diff - docs/orca-dev/runs/06-split-research-models/evidence/predictions-before.txt && echo SAME-BASE-AGAIN
+SAME-BASE-AGAIN
+[exit 0]
+# 기준 3: Docker pipeline 이미지
+
+$ docker build --target pipeline -t coffee-pipeline:run06 . 2>&1 | tail -2
+#15 unpacking to docker.io/library/coffee-pipeline:run06 done
+#15 DONE 0.0s
+[exit 0]
+
+$ docker run --rm --entrypoint python coffee-pipeline:run06 -c "import sys, coffee.models, coffee.pipeline; from coffee.pipeline import load_models; print([sorted(load_models(v)['distribution']) for v in ('2026-10-06', '2026-12-08', '2026-12-08b')]); assert 'torch' not in sys.modules; assert 'coffee.research_models' not in sys.modules; print('PIPELINE-OK')"
+[[5, 20, 60], [20, 60, 120], [20, 60, 120]]
+PIPELINE-OK
+[exit 0]
+# 기준 4, 6: 이름과 본문
+
+$ PYTHONPATH=. /Users/sj/.virtualenvs/coffee-price-prediction/bin/python docs/orca-dev/runs/06-split-research-models/evidence/check_move.py
+OK 정의 65개, 이름 79개 검사
+[exit 0]
+# 기준 5: notebooks, model_artifacts, frontend 변경
+
+$ git diff --stat 76421e3..HEAD -- notebooks/ model_artifacts/ frontend/
+[exit 0]
+# 기준 7: import 순서
+
+$ /Users/sj/.virtualenvs/coffee-price-prediction/bin/python -c 'import coffee.research_models, coffee.models' && /Users/sj/.virtualenvs/coffee-price-prediction/bin/python -c 'import coffee.models, coffee.research_models' && echo ORDER-OK
+ORDER-OK
+[exit 0]
+# 제약 1: 다섯 클래스의 정의 위치
+
+$ /Users/sj/.virtualenvs/coffee-price-prediction/bin/python -c "import coffee.models as m; print([(n, getattr(m, n).__module__) for n in ('DistributionModel','HorizonDistributionModel','CatBoostModel','ForecastCombinationModel','TargetScaledModel')])"
+[('DistributionModel', 'coffee.models'), ('HorizonDistributionModel', 'coffee.models'), ('CatBoostModel', 'coffee.models'), ('ForecastCombinationModel', 'coffee.models'), ('TargetScaledModel', 'coffee.models')]
+[exit 0]
+# 제약 3: 두 모듈 최상단의 무거운 import
+
+$ grep -nE '^(import|from) (torch|chronos|catboost|lightgbm)' coffee/models.py coffee/research_models.py; echo '(출력 없음이 정상)'
+(출력 없음이 정상)
+[exit 0]
+# 기준 9: 문서
+
+$ grep -n 'research_models' docs/architecture.md | cut -c1-120; grep -n '^## 54\.' docs/development_log.md
+28:| `models.py` | 동결 번들(`model_artifacts/`)이 쓰는 모델과 번들 저장·읽기만 둔다. `2026-12-08b` 분포 모델(`HorizonDistributionModel`, `Fore
+29:| `research_models.py` | 동결 번들이 쓰지 않는 연구용 모델(분류기·트리·신경망·통계 모델)과 이를 이름으로 찾는 등록표 `RESEARCH_MODELS`. 노트북과 테스트만 쓰고 일일 배치는
+105:| `models.py`·`research_models.py` (연구 경로가 더한 것) | 지금은 `CatBoostModel`·`TargetScaledModel`·`ForecastCombinationModel
+791:## 54. 동결 번들이 쓰지 않는 모델을 `coffee/research_models.py`로 분리 (2026-12-10)
+[exit 0]
+
+# 정정: 위의 'base code from' 줄은 `python -c`가 현재 폴더를 sys.path 맨 앞에 두므로 기준 코드가 아니라 현재 코드를 가리켰다(진단 줄의 결함이다). 바로 아래 SAME-BASE-AGAIN 줄은 스크립트 파일로 실행해서 PYTHONPATH가 적용된다. 이를 아래처럼 표준 오류의 coffee.__file__로 다시 확인한다.
+$ PYTHONPATH=<기준 커밋을 푼 임시 폴더> PY predict_hashes.py 2>&1 >/dev/null | head -1
+<기준 커밋을 푼 임시 폴더>/coffee/__init__.py
+$ PYTHONPATH=. PY predict_hashes.py 2>&1 >/dev/null | head -1
+/Users/sj/orca/workspaces/Coffee_Price_Prediction/logperch/coffee/__init__.py
