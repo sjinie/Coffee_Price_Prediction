@@ -4,7 +4,7 @@ Planner가 설계를 마치며 이 파일을 만들어 머리말과 "인계"를 
 
 - 날짜: 2026-12-09
 - 브랜치: coordinator-planner-worker-run
-- PR:
+- PR: (아래에서 채움)
 - 수준: Medium
 - 이어지는 이전 Run: 없음 (Run 05와 주제가 다르다)
 - 목표: `coffee/models.py`에서 동결 번들이 쓰지 않는 모델을 `coffee/research_models.py`로 옮겨, `models.py`만 보면 운영에 영향을 주는 코드가 어디까지인지 알 수 있게 한다. 예측 결과, `coffee.models`에서 가져올 수 있는 이름, 노트북, 동결 번들은 바뀌지 않는다.
@@ -43,7 +43,7 @@ Planner가 계획 리뷰를 통과한 뒤 쓴다. Coordinator는 Planner를 띄�
 
 ## 한 일
 
-(두세 문장. 무엇을 만들었고 명세의 완료 기준 중 무엇이 채워졌는지)
+`coffee/models.py`의 정의 65개 가운데 동결 번들이 쓰지 않는 43개를 `coffee/research_models.py`로 본문 그대로 옮기고, `coffee.models`에서 옮긴 이름을 계속 찾을 수 있게 모듈 수준 `__getattr__`을 더했다. 명세의 완료 기준 1~9가 모두 증거와 함께 채워졌다(세 번들 9개 지평의 예측 해시가 이동 전후 같음, Docker 배치 이미지에서 `torch`와 연구 모듈이 로드되지 않음, 이름 79개 모두 남음, 본문 일치).
 
 ## Task별 기록
 
@@ -119,36 +119,47 @@ Task가 끝날 때마다 한 항목씩 덧붙인다. Run이 끝나기 전에 세
 
 ## 결정
 
-Run 전체에서 다음 Run이 알아야 할 결정과 그 이유. Task별 기록과 검증에서 골라 정리한다. 설계 결정, Worker의 질문에 답하며 정한 것, 사용자가 정한 것을 모두 적는다. ADR로 남긴 것은 ADR 경로만 적는다.
-
 | 결정 | 이유 | 버린 대안 |
 |---|---|---|
-| | | |
+| 가르는 기준은 파일의 구역 제목이 아니라 "동결 번들이 쓰는가". 번들을 unpickle하며 기록한 클래스 다섯 개는 모두 `models.py`에 남긴다 | 다섯 가운데 넷이 "Run 6+ 연구용" 구역에 있었다. 구역 제목으로 옮기면 운영 모델이 깨진다 | 구역 제목(565줄 이후)으로 가르기 |
+| `models.py`는 연구 모듈을 최상단에서 import하지 않고 `__getattr__`으로 늦게 찾아 준다. `RESEARCH_MODELS`는 연구 모듈로 옮기고 `_build_model_spec`이 쓸 때 가져온다(사용자 승인: "운영 서빙 결과에 영향이 없으면 본문을 고쳐도 된다") | 등록표가 서빙 클래스와 연구 클래스를 한 dict에 담고, 서빙 클래스의 `__init__`이 `_build_model_spec`으로 이 등록표를 본다. 늦게 찾으면 어느 쪽을 먼저 import해도 되고, 일일 배치가 연구 모듈을 읽지 않는다. 번들 읽기는 `__init__`을 부르지 않아 예측이 바뀌지 않는다 | `models.py` 맨 아래에서 연구 모듈을 import해 다시 내보내기(본문은 안 고치지만 연구 모듈을 먼저 import하면 `ImportError`, 배치가 연구 모듈 전체를 읽는다) |
+| 예측이 같음은 번들을 읽는 CI 테스트가 아니라, 로컬 `data/`로 이동 전후 해시를 비교해 보인다(사용자 결정) | 합성 데이터 기대값 테스트는 비용이 크다고 사용자가 판단했다. 같은 데이터가 로컬에 있어 세 번들 전체 5,516행 예측이 몇 초 걸린다. 사용자가 제안한 Azure VM은 쓰지 않았다 | 합성 행 + 기대값 JSON 테스트, VM에서 확인 |
+| 기준 커밋 코드는 `git archive 76421e3 coffee configs`로 임시 폴더에 풀어 `PYTHONPATH`로 가리킨다. 해시 스크립트는 데이터·번들 경로를 현재 작업 폴더 기준으로 잡는다 | 이동 뒤에도 누구든 "이동 전" 출력을 다시 만들 수 있다. `coffee.config.ROOT`는 코드 위치를 따라가 임시 폴더에서는 데이터를 못 찾는다 | 이동 전에 한 번만 실행해 저장하기 |
 
 ## 변경사항
 
-무엇이 어디에 생기고 바뀌었는지. 다음 Run이 어디를 보면 되는지 알 수 있게 경로를 붙인다.
-
-- 
+- `coffee/models.py` 2,011줄 → 617줄. 동결 번들이 쓰는 클래스 5개, `Naive`, `buy_signal`, `price_range`, `save_bundle`/`load_bundle`, `_build_model_spec`과 헬퍼·상수(정의 22개)와 `__getattr__`. 구역 주석 하나를 바꿨다.
+- `coffee/research_models.py` 신규 1,424줄. 정의 43개. 최상단에서 `models.py`의 이름 13개를 import한다(`from .models import ...`).
+- `tests/test_horizon_modeling.py` 끝에 `test_research_models_load_only_on_demand` 하나.
+- `docs/architecture.md` 모듈 표와 연구 경로 행, `docs/development_log.md` 54번 항목.
+- 이 Run의 증거: `docs/orca-dev/runs/06-split-research-models/evidence/`(`predict_hashes.py`로 전후 예측 해시, `check_move.py`로 본문·이름 대조, `after-move.txt`와 `review-check.txt`의 실행 출력).
 
 ## 주의점
 
-다음에 이 코드를 건드릴 때 알아야 할 것. 깨지기 쉬운 곳, 암묵적인 전제, 건드리면 안 되는 것.
-
-- 
+- **앞으로 동결할 클래스는 `models.py`에 둔다.** 연구 모듈의 클래스를 그대로 동결하면 pickle이 `coffee.research_models.<이름>`을 찾아 일일 배치가 연구 모듈을 읽게 된다. 이때 연구 모듈의 최상단에 `torch`가 생기면 배치가 죽는다. 두 모듈의 docstring과 `docs/architecture.md`에 같은 규칙이 있다.
+- **`dir(coffee.models)`와 노트북 탭 자동완성에는 옮긴 이름이 나오지 않는다.** `from coffee.models import <이름>`과 `coffee.models.<이름>`은 된다. 없는 이름을 찾으면 `AttributeError` 문구가 `coffee.research_models`를 가리킨다(예외 종류는 그대로).
+- **운영 클래스를 옮길 때는 `evidence/predict_hashes.py`로 전후를 다시 비교한다.** 번들을 읽어 예측하는 테스트가 CI에 없다. 로컬 `data/`는 저장소 밖 폴더를 가리키는 심볼릭 링크이고 다른 세션의 수집이 돌면 바뀐다. 바뀌면 출력 첫 줄(입력 표의 해시)이 달라진다. 그때는 기준 커밋 코드를 다시 실행해 비교한다.
+- **리뷰어(antigravity)는 샌드박스 때문에 `git`, 프로젝트 venv, 외부 `data/`, Docker를 쓰지 못한다.** 코드 리뷰에서 동작을 직접 확인해야 하면 이 제한을 먼저 풀어야 한다.
 
 ## 시행착오
 
-Task별 기록과 검증에서, 다음 Run이 같은 길을 다시 가지 않게 알아야 할 것만 골라 적는다. 시도했다가 버린 방법과 그 이유, Worker가 막혔던 지점, 반려된 리뷰와 그 원인.
-
-- 
+- **Reviewer 보고서 전문이 `worker_done`에 오지 않는다.** 본문은 요약 한 문단뿐이고 전문은 리뷰어 채팅의 마지막 답에 있다. `worker-read`는 긴 글을 1,200자 부근에서 자른다. 두 리뷰 모두 리뷰어에게 전문을 `worker_done` 본문에 그대로 다시 보내 달라고 요청해 받았다(승인이 한 번 더 필요하다). 계획 리뷰에서는 처음에 요약 문단을 "원문"으로 저장해 원문 저장 규칙을 어겼고 `392b321`에서 바로잡았다. 다음 Run은 리뷰어 지시서에 "최종 보고서 전문을 `worker_done` 본문에 담는다"를 처음부터 넣는 것이 낫다. 이 스킬의 지시서 틀을 고치는 일이라 이번 Run에서는 하지 않았다.
+- **Planner는 Reviewer를 직접 띄우지 못한다.** Orca가 `nested_worker_depth_exceeded`로 거절한다(워커는 1단계까지만 중첩). Orca Settings → Orchestration의 "Nested worker depth"를 올리면 Planner가 직접 띄울 수 있다. 이번에는 Planner가 Coordinator에게 요청하고 Coordinator가 띄웠다.
+- **`review-check.txt`의 진단 줄 결함.** `python -c`는 현재 폴더를 `sys.path` 맨 앞에 두므로 `PYTHONPATH`로 기준 코드를 가리켜도 현재 코드가 import된다. 기준 코드로 돌릴 때는 스크립트 파일로 실행해야 한다(`evidence/predict_hashes.py`가 그렇게 돈다). 같은 파일 끝에 정정을 덧붙였다.
 
 ## 남은 일
 
 - **이번에 하지 않은 것:**
-- **넘긴 리뷰 지적:** (reviews/ 의 어느 파일, 어느 항목)
-- **다음 Run 후보:** (나눠 둔 조각이 있으면 순서대로)
+  - `docs/orca-dev/project.md`의 오래된 표기(사용자 결정으로 이번 Run에서 고치지 않았다). 고칠 내용: Python 테스트 수는 313(DB 없이 통과하는 수와 건너뛰는 수는 `PY -m pytest`로 확인. 지금은 294 통과 + 20 건너뜀 = 314), 프론트 테스트 23, 운영 모델 `2026-12-08b`, "고치면 안 되는 곳"이 `model_artifacts/2026-10-06/`만 가리키는 것(지금은 세 버전 모두), 머리말의 "Orchestrator" 표기.
+  - 번들을 읽어 예측하는 테스트를 CI에 넣지 않았다(사용자 결정, 비용). 위 "주의점" 참고.
+  - 노트북은 실행하지 않았다. 이름 79개의 `getattr` 확인으로 대신했다.
+  - 안 쓰는 클래스(`DLinearModel`, `ShrunkReturn`)는 지우지 않았다(명세의 "하지 않을 것").
+- **넘긴 리뷰 지적:** `reviews/0-plan.md`의 사소한 지적 2개. (1) `plan.md` Task 2 수락 기준 (나)에 `_build_model_spec`/`RESEARCH_MODELS` 예외가 적히지 않았다(지시서 `briefs/2-worker.md`에는 적혀 있어 워커가 헷갈리지 않았다). (2) Task 2의 수정 가능한 파일이 6개(코드 4개와 증거 출력 2개)다. `reviews/1-code.md`는 지적이 없다.
+- **다음 Run 후보:**
+  - `features.py`(803줄)와 `validation.py`(685줄)의 같은 분리(사용자가 이번 Run에서 뺐다).
+  - 같은 원인(리뷰어 보고서 전문이 잘리고 리뷰어가 샌드박스에 막힘)이 이 Run에서 두 번 되풀이됐다. 리뷰어 지시서 틀에 "최종 보고서 전문을 `worker_done` 본문에 담는다"를 넣고, 리뷰어를 샌드박스 제한 없이 띄우는 설정을 사용자와 정하는 것이 막는 방법이다.
 
 ## 다음 Run이 먼저 읽을 것
 
-(이 기록 외에 꼭 열어 봐야 할 파일이 있으면 경로와 이유. 없으면 "없음")
+- `docs/architecture.md`의 "모듈" 표와 `docs/development_log.md` 54번 항목(두 모듈을 가르는 기준과 규칙).
+- `docs/orca-dev/runs/06-split-research-models/evidence/predict_hashes.py`(운영 클래스를 옮길 때 전후 비교 도구).
