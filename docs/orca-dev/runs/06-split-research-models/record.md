@@ -4,12 +4,12 @@ Planner가 설계를 마치며 이 파일을 만들어 머리말과 "인계"를 
 
 - 날짜: 2026-12-09
 - 브랜치: coordinator-planner-worker-run
-- PR: (아래에서 채움)
+- PR: https://github.com/sjinie/Coffee_Price_Prediction/pull/28 (병합은 사용자가 한다. 병합이 곧 일일 배치 배포다. PR 리뷰는 별도 세션에서)
 - 수준: Medium
 - 이어지는 이전 Run: 없음 (Run 05와 주제가 다르다)
 - 목표: `coffee/models.py`에서 동결 번들이 쓰지 않는 모델을 `coffee/research_models.py`로 옮겨, `models.py`만 보면 운영에 영향을 주는 코드가 어디까지인지 알 수 있게 한다. 예측 결과, `coffee.models`에서 가져올 수 있는 이름, 노트북, 동결 번들은 바뀌지 않는다.
-- 결과: 진행 중
-- 마지막으로 끝난 단계: 5. 검토
+- 결과: 완료 (명세의 완료 기준 1~9가 모두 증거와 함께 채워졌다. 코드 리뷰는 PASS지만 리뷰어가 git, pytest, data/ 해시 재현, Docker를 실행하지 못해 기준 1·2·3·5는 조율 담당이 직접 실행한 출력으로 확인했다)
+- 마지막으로 끝난 단계: 6. 마무리 (PR 생성). PR 리뷰와 병합은 Run 밖의 일이다
 - Orca Run ID: run_fd1e99525c99
 - 설계 변경 대기: 없음
 
