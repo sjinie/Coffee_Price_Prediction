@@ -1,10 +1,10 @@
 # 프로젝트 기준
 
-프로젝트 셋업 단계에서 Orchestrator가 사용자와 정한다. 모든 Run의 Orchestrator, Worker, Reviewer가 읽는다. 사용자가 언제든 직접 고칠 수 있다. 다만 변경을 통과시키려고 기준을 낮추지 않는다.
+프로젝트 셋업 단계에서 Coordinator가 사용자와 정한다. 모든 Run의 Coordinator, Worker, Reviewer가 읽는다. 사용자가 언제든 직접 고칠 수 있다. 다만 변경을 통과시키려고 기준을 낮추지 않는다.
 
 설정 파일과 스크립트에서 바로 알 수 있는 것은 다시 적지 않고 위치만 가리킨다.
 
-- 확정한 날짜: 2026-12-03
+- 확정한 날짜: 2026-12-03 (2026-12-10에 테스트 수와 동결 모델 표기를 지금 값으로 고쳤다)
 
 ## 명령
 
@@ -12,9 +12,9 @@ Python은 저장소 밖 venv를 쓴다. 아래에서 `PY`는 `"$HOME/.virtualenv
 
 | 용도 | 명령 | 언제 돌리나 |
 |---|---|---|
-| 전체 테스트 (Python) | `PY -m pytest` — DB 없이 72 passed, 17 skipped, 약 50초. `COFFEE_TEST_DATABASE_URL`을 주면 89 passed(CI가 한다) | 검증, 검토 |
+| 전체 테스트 (Python) | `PY -m pytest` — DB 없이 294 passed, 20 skipped, 약 2분. CI는 `COFFEE_TEST_DATABASE_URL`을 주고 torch 없이 돌려 312 passed, 2 skipped다(건너뛰는 2개는 torch가 필요한 테스트) | 검증, 검토 |
 | 일부 테스트 | `PY -m pytest tests/test_<이름>.py -k <이름>` | Worker의 조각마다 |
-| 전체 테스트 (프론트) | `cd frontend && npm test` — 22 passed | `frontend/`를 고쳤을 때 |
+| 전체 테스트 (프론트) | `cd frontend && npm test` — 23 passed | `frontend/`를 고쳤을 때 |
 | 타입 검사 | 없음. 추가하지 않는다 | – |
 | 린트 | 없음. 추가하지 않는다 | – |
 | 빌드 | `cd frontend && npm run build`. Docker 빌드 세 개는 CI(`.github/workflows/ci.yml`)가 한다 | 작업 끝(프론트), CI(Docker) |
@@ -39,7 +39,7 @@ Python은 저장소 밖 venv를 쓴다. 아래에서 `PY`는 `"$HOME/.virtualenv
   - `frontend/` → API 응답, 모델 metadata, `research-data.json`, `research.js`. 화면이 예측 방법에 따라 달라지는 내용은 이 넷에서만 온다.
 - **고치면 안 되는 곳:**
   - `data/old_data/`, `data_code/old_code/`, `docs/old_docs/`: 이전 버전의 기록이다. 지우거나 고치지 않는다.
-  - `model_artifacts/2026-10-06/`: 운영 중인 동결 모델이다. 예측을 정하는 값(모델 파일, 매수 기준, 피처, 벌점)을 바꾸지 않는다. 새 모델은 새 버전 폴더로 동결한다(개발 기록 30).
+  - `model_artifacts/`의 세 버전(`2026-10-06`, `2026-12-08`, `2026-12-08b`): 동결 모델이다. 운영은 `2026-12-08b`를 읽는다(`configs/settings.yaml`의 `model_version`). 예측을 정하는 값(모델 파일, 매수 기준, 피처, 벌점)을 바꾸지 않는다. 새 모델은 새 버전 폴더로 동결한다(개발 기록 30).
   - 이미 해시로 등록한 노트북의 사전 등록 셀: 지난 실험의 기록이다. 새 실험은 새로 등록한다.
   - 운영 VM과 운영 DB: Run은 건드리지 않는다.
 - **드러나지 않는 함정:**
@@ -71,8 +71,8 @@ Python은 저장소 밖 venv를 쓴다. 아래에서 `PY`는 `"$HOME/.virtualenv
 
 | 지표 | 지금 값 | 방향 |
 |---|---|---|
-| pytest 테스트 수 | 89 (DB 없이 72 + DB 17) | 줄지 않게 |
-| 프론트 테스트 수 | 22 | 줄지 않게 |
+| pytest 테스트 수 | 314 (DB 없이 294 + DB 20) | 줄지 않게 |
+| 프론트 테스트 수 | 23 | 줄지 않게 |
 
 커버리지는 재지 않는다. `pytest-cov`를 새 의존성으로 넣지 않기로 했다(주니어 포트폴리오에 필요한 수준을 넘는다). 대신 새 로직에는 테스트를 함께 쓴다.
 
