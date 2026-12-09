@@ -1,0 +1,13 @@
+input rows=5516 cols=152 sha256=82bda8c9feb7acd6d1e4057b1ad6e1a541db9dd322405028f6ab11437e018b10
+2026-10-06 h5 DistributionModel sha256=ee1f6cfe3807da23fbb10e1482f839e868eeb5f208fc7d22295bf125c89d27d5 nan=0
+2026-10-06 h20 DistributionModel sha256=c565918982fb2d19713d129113c18f96c857a57a8d01e0b1647316ef3249c7df nan=0
+2026-10-06 h60 DistributionModel sha256=47cd32784007a2efa1a42b789b214aa53bd9f35b9bd62c2c3e6feb0825d1436e nan=0
+2026-10-06 classes coffee.models.DistributionModel->coffee.models
+2026-12-08 h20 HorizonDistributionModel sha256=1036863977589f9d1123cb6751e0b8b8da4a4930ffa7b8ee2d8e62a7fc7e9ccc nan=0
+2026-12-08 h60 HorizonDistributionModel sha256=76a634071f3fb41a5374332c6d86455b79c491101f266e71772fde658bd9b0ff nan=0
+2026-12-08 h120 HorizonDistributionModel sha256=4e3cd54e8313b9b9e8ea2b39c7705544bb3e4274c943f0168bfaac371ee3ba43 nan=0
+2026-12-08 classes coffee.models.CatBoostModel->coffee.models coffee.models.DistributionModel->coffee.models coffee.models.ForecastCombinationModel->coffee.models coffee.models.HorizonDistributionModel->coffee.models coffee.models.TargetScaledModel->coffee.models
+2026-12-08b h20 HorizonDistributionModel sha256=c8d0c095c58830783f952eec8a503deafe40a87e9b7fac8e4745d6b195135793 nan=0
+2026-12-08b h60 HorizonDistributionModel sha256=798373fdedb703942cec3bd3b9d2c5cabcc1447f9807954c4656d689b7057e1d nan=0
+2026-12-08b h120 HorizonDistributionModel sha256=8ade595ed72307ecb5a0b883b0f2fbe5db974aae964b13e8eb28665ab684d110 nan=0
+2026-12-08b classes coffee.models.CatBoostModel->coffee.models coffee.models.DistributionModel->coffee.models coffee.models.ForecastCombinationModel->coffee.models coffee.models.HorizonDistributionModel->coffee.models coffee.models.TargetScaledModel->coffee.models

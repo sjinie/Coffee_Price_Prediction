@@ -455,3 +455,20 @@ def test_lightweight_dl_and_probabilistic_neural_models_are_causal():
     assert q_qr.shape == (len(test), 3) and np.isfinite(q_qr).all()
     assert np.all(q_qr[:, 0] < q_qr[:, 1]) and np.all(q_qr[:, 1] < q_qr[:, 2])
     np.testing.assert_allclose(qr_m.quantiles(df, test), qr_m.quantiles(spoiled, test))
+
+
+def test_research_models_load_only_on_demand():
+    """일일 배치는 research_models를 읽지 않고, 옮긴 이름은 coffee.models에서 같은 객체로 찾힌다."""
+    code = (
+        "import sys, coffee.pipeline; "
+        "assert 'coffee.research_models' not in sys.modules; "
+        "assert 'torch' not in sys.modules"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    code = (
+        "import coffee.research_models, coffee.models; "
+        "assert coffee.models.PooledPairModel is coffee.research_models.PooledPairModel"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr

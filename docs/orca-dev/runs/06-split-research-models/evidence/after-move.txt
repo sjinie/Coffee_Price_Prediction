@@ -1,0 +1,52 @@
+# Task 2 검증 명령과 출력 (2026-12-10 01:30 KST, HEAD 0a9bf46)
+
+$ $PY -m pytest 2>&1 | tail -3
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========== 294 passed, 20 skipped, 2 warnings in 132.41s (0:02:12) ============
+[exit=0]
+
+$ git diff 76421e3..HEAD --numstat -- tests/
+17	0	tests/test_horizon_modeling.py
+[exit=0]
+
+$ PYTHONPATH=. $PY $RUN/evidence/predict_hashes.py > $RUN/evidence/predictions-after.txt
+/Users/sj/orca/workspaces/Coffee_Price_Prediction/logperch/coffee/__init__.py
+[exit=0]
+
+$ diff $RUN/evidence/predictions-before.txt $RUN/evidence/predictions-after.txt && echo SAME
+SAME
+[exit=0]
+
+$ BASE=$(mktemp -d) && git archive 76421e3 coffee configs | tar -x -C "$BASE"
+[exit=0]
+
+$ PYTHONPATH="$BASE" $PY $RUN/evidence/predict_hashes.py | diff - $RUN/evidence/predictions-after.txt && echo SAME-AGAIN
+/var/folders/xw/205x_2nx3kx50x8tcx24s4m80000gn/T/tmp.tqFoUW6XxR/coffee/__init__.py
+SAME-AGAIN
+[exit=0]
+
+$ PYTHONPATH=. $PY $RUN/evidence/check_move.py
+OK 정의 65개, 이름 79개 검사
+[exit=0]
+
+$ $PY -c "import coffee.research_models, coffee.models" && $PY -c "import coffee.models, coffee.research_models" && echo ORDER-OK
+ORDER-OK
+[exit=0]
+
+$ docker build --target pipeline -t coffee-pipeline:run06 . 2>&1 | tail -5
+#15 exporting attestation manifest sha256:fd12254e349c829e4bcb02080623f15afde4f5d0e98032c72eebbf13bf11daf3 done
+#15 exporting manifest list sha256:6c8f6170b1d7dfd61cc3c2e57cdb81016f569d4e17482cfe8a5ba99392c7c760 done
+#15 naming to docker.io/library/coffee-pipeline:run06 done
+#15 unpacking to docker.io/library/coffee-pipeline:run06 0.0s done
+#15 DONE 0.2s
+[exit=0]
+
+$ docker run --rm --entrypoint python coffee-pipeline:run06 -c "import sys, coffee.models, coffee.pipeline; from coffee.pipeline import load_models; print([sorted(load_models(v)['distribution']) for v in ('2026-10-06', '2026-12-08', '2026-12-08b')]); assert 'torch' not in sys.modules; assert 'coffee.research_models' not in sys.modules; print('PIPELINE-OK')"
+[[5, 20, 60], [20, 60, 120], [20, 60, 120]]
+PIPELINE-OK
+[exit=0]
+
+$ git diff --stat 76421e3..HEAD -- notebooks/ model_artifacts/ frontend/
+[exit=0]
+
