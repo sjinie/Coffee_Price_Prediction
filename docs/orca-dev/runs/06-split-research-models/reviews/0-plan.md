@@ -1,0 +1,1 @@
+Reviewed spec.md and plan.md for 06-split-research-models against coffee/models.py AST, model_artifacts bundles, domain docs, and a /tmp lazy-import prototype. Found no blocking issues, with two minor notes on check_move.py rule (나) for _build_model_spec and Task 2 listing 6 files including two evidence logs. Verdict is PASS and implementation can proceed.
