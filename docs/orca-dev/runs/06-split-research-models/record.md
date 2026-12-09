@@ -9,7 +9,7 @@ Planner가 설계를 마치며 이 파일을 만들어 머리말과 "인계"를 
 - 이어지는 이전 Run: 없음 (Run 05와 주제가 다르다)
 - 목표: `coffee/models.py`에서 동결 번들이 쓰지 않는 모델을 `coffee/research_models.py`로 옮겨, `models.py`만 보면 운영에 영향을 주는 코드가 어디까지인지 알 수 있게 한다. 예측 결과, `coffee.models`에서 가져올 수 있는 이름, 노트북, 동결 번들은 바뀌지 않는다.
 - 결과: 진행 중
-- 마지막으로 끝난 단계: 2. 설계
+- 마지막으로 끝난 단계: 3. 구현 (Task 1 완료, Task 2 진행)
 - Orca Run ID: run_fd1e99525c99
 - 설계 변경 대기: 없음
 
@@ -49,9 +49,19 @@ Planner가 계획 리뷰를 통과한 뒤 쓴다. Coordinator는 Planner를 띄�
 
 Task가 끝날 때마다 한 항목씩 덧붙인다. Run이 끝나기 전에 세션이 끊기면 여기서부터 이어간다.
 
-- 기준 커밋: (첫 워커를 띄우기 직전의 HEAD. 띄우기 전에 문서를 고치지 않았으면 Planner의 인계 커밋이다)
+- 기준 커밋: `392b321` (첫 워커를 띄우기 직전의 HEAD. Planner의 인계 커밋 `ce9718e` 뒤에 계획 리뷰 보고서를 전문으로 바꾼 문서 커밋 하나가 있다)
 
-### Task 1: <제목>
+### Task 1: 예측 해시 스크립트와 이동 전 출력
+
+- **한 일:** Worker 2(claude sonnet-5-5 medium)가 `evidence/predict_hashes.py`(53줄)와 기준 커밋 `76421e3`의 코드로 낸 `evidence/predictions-before.txt`(13줄)를 만들었다. 입력은 5,516행 152열이고 번들·지평 9개의 해시 앞 16자가 Planner가 적어 둔 값과 모두 같다. 클래스 목록은 `2026-10-06`이 `DistributionModel` 하나, 나머지 둘이 다섯 클래스이고 모두 `coffee.models`다.
+- **띄운 것:** 1. 처음 맡김(Worker 2, dispatch `ctx_89ca8fc35231`)
+- **채운 완료 기준:** 2와 8의 "이동 전" 절반. 비교는 Task 2가 한다.
+- **커밋:** `35a15eb`
+- **결정:** 결정 기록 `decisions/1.md` 참조.
+- **시행착오:** 없음. Coordinator가 보고를 믿지 않고 직접 확인했다: 기준 코드로 낸 출력과 지금 코드로 낸 출력이 모두 저장 파일과 `diff` 결과가 같고(`SAME-BASE`, `SAME-CURRENT`), `coffee/`, `tests/`, `notebooks/`, `model_artifacts/`, `frontend/` 변경이 없다.
+- **뒤의 Task로 넘기는 것:** Task 2는 `evidence/predict_hashes.py`와 `evidence/predictions-before.txt`를 고치지 않는다.
+
+### Task 2: <제목>
 
 - **한 일:** (담당과 결과)
 - **띄운 것:** (이 Task를 위해 워커를 새로 띄운 것을 차례대로. 처음 맡김 / 다시 띄움 / 진단 / 진단 결과로 맡김. 셋까지다)
