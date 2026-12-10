@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import AtAGlance from './components/AtAGlance.vue'
 import ForecastCards from './components/ForecastCards.vue'
 import HowItWorks from './components/HowItWorks.vue'
 import NewsPanel from './components/NewsPanel.vue'
@@ -94,6 +95,7 @@ onMounted(load)
   </header>
 
   <main v-if="data">
+    <AtAGlance />
     <HowItWorks :prices="data.prices" :history="data.history" :latest="data.latest" />
     <WhySection :all-prices="allPrices" :weather="weather" :weather-failed="weatherFailed" :full-error="fullError"
       :model="data.model" :forecast="forecast20" @retry-prices="loadAllPrices" @retry-weather="loadWeather" />
