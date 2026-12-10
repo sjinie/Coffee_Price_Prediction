@@ -324,11 +324,12 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 ## 화면
 
-한 페이지를 위에서 아래로 읽는다: 첫 화면 → 작동 방식 → 왜 이렇게 만들었나 → 전체 보기 → 지금까지 확인한 것 → Q&A → 연락처.
+한 페이지를 위에서 아래로 읽는다: 첫 화면 → 분석 한눈에 → 작동 방식 → 왜 이렇게 만들었나 → 전체 보기 → 지금까지 확인한 것 → Q&A → 연락처.
 
 | 구역 | 컴포넌트 | 자료 |
 |---|---|---|
 | 첫 화면(검정 지면, 화면 높이) | `PriceChart`(`mode="hero"`), `ForecastCards` | 최근 400일 가격, `20·60·120` 지평별 이력·최신 예측. 카드를 누르면 차트 지평이 바뀐다 |
+| 분석 한눈에 | `AtAGlance` | 가설과 판정(기각은 취소선), 데이터·모델·핵심 요인. 문장은 `research.js`의 `GLANCE`, 핵심 요인 숫자는 `research-data.json`의 `insights` |
 | 작동 방식 | `HowItWorks`, `PriceChart`(`mode="story"`) | 스파크라인은 `research-data.json`, 단계 그림은 20일 이력 |
 | 왜 이렇게 만들었나 | `WhySection`, `WhyChapter`와 차트들(`DotPlot` 등) | 장 순서: 문제 정의 → 데이터 탐색 → 피처 선택 → 영향 요인 → 뉴스 분석 → 평가 → 결과 → 변동성 예측 → 시행착오 → 의사결정. 전체 가격(`/api/prices?days=8000`), 산지 기상(`/api/weather`), metadata, `research-data.json`, `research.js` |
 | 전체 보기 | `PriceChart`(기본 `mode="explore"`), `NewsPanel` | `20·60·120` 지평·기간 전환, 상승 확률 칸, 표 보기, 최근 30일 뉴스 |
@@ -339,7 +340,7 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 1. API와 모델 metadata: 예측, 매수 기준(`0.5`), `2026-12-08b`(`train_end = 2021-12-31`) 분포 모델의 연도별 재학습(walk-forward) 검증 성적(CRPS, 80% 범위 적중률, AUC, 신호 적중률), 모델 이름, 피처.
 2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `COMPRESSED_SERVING_GROUPS`와 노트북 18–27 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고, `price_drivers.json`·`time_series_models.json` → `insights`)로 만든다.
-3. `frontend/src/research.js`: 노트북 10–27 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08b'`(연도별 재학습 평가와 `train_end = 2021-12-31` 동결 모델 학습 마감 분리 표기).
+3. `frontend/src/research.js`: 노트북 10–27 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `GLANCE`, `DECISIONS`, `VERDICTS`, `LIMITS`, `QA`). `DECISIONS`는 시행착오 장의 결정 기록이고 `docs/experiment_ledger.md`의 '방향이 바뀐 순간'과 같은 내용이다와 `MODEL_VERSION = '2026-12-08b'`(연도별 재학습 평가와 `train_end = 2021-12-31` 동결 모델 학습 마감 분리 표기).
 
 `tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지, `insights`가 노트북 26·27의 결과 파일과 같은지 검사한다. 배포 전환 중 DB 활성 모델 버전이 `MODEL_VERSION`과 다르면 `WhySection`은 버전 불일치 안내를 띄우고 metadata 기반 평가 차트(CRPS·80% 범위 적중률·AUC·매수 신호 적중률)를 숨겨 이전 모델 성적에 새 평가 기간 범례가 붙지 않게 한다.
 

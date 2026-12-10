@@ -14,7 +14,7 @@ Python은 저장소 밖 venv를 쓴다. 아래에서 `PY`는 `"$HOME/.virtualenv
 |---|---|---|
 | 전체 테스트 (Python) | `PY -m pytest` — DB 없이 296 passed, 20 skipped, 약 2분 20초. CI는 `COFFEE_TEST_DATABASE_URL`을 주고 torch 없이 돌린다. 2026-12-10에 312 passed, 2 skipped였고(건너뛰는 2개는 torch가 필요한 테스트), 그 뒤 torch가 필요 없는 테스트 2개를 더했다 | 검증, 검토 |
 | 일부 테스트 | `PY -m pytest tests/test_<이름>.py -k <이름>` | Worker의 조각마다 |
-| 전체 테스트 (프론트) | `cd frontend && npm test` — 23 passed | `frontend/`를 고쳤을 때 |
+| 전체 테스트 (프론트) | `cd frontend && npm test` — 24 passed | `frontend/`를 고쳤을 때 |
 | 타입 검사 | 없음. 추가하지 않는다 | – |
 | 린트 | 없음. 추가하지 않는다 | – |
 | 빌드 | `cd frontend && npm run build`. Docker 빌드 세 개는 CI(`.github/workflows/ci.yml`)가 한다 | 작업 끝(프론트), CI(Docker) |
@@ -72,7 +72,7 @@ Python은 저장소 밖 venv를 쓴다. 아래에서 `PY`는 `"$HOME/.virtualenv
 | 지표 | 지금 값 | 방향 |
 |---|---|---|
 | pytest 테스트 수 | 316 (DB 없이 296 + DB 20) | 줄지 않게 |
-| 프론트 테스트 수 | 23 | 줄지 않게 |
+| 프론트 테스트 수 | 24 | 줄지 않게 |
 
 커버리지는 재지 않는다. `pytest-cov`를 새 의존성으로 넣지 않기로 했다(주니어 포트폴리오에 필요한 수준을 넘는다). 대신 새 로직에는 테스트를 함께 쓴다.
 
