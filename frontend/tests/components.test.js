@@ -79,9 +79,11 @@ test('Why 섹션: 장은 문제 정의부터 의사결정까지 정한 순서이
   const sides = [...html.matchAll(/<p class="side">([^<]+)<\/p>/g)].map(m => m[1])
   assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '영향 요인', '뉴스 분석', '평가', '결과', '변동성 예측', '시행착오', '의사결정'])
   assert.equal([...html.matchAll(/<dl class="qmj">/g)].length, 10)
-  // 영향 요인 장은 네 방법 중 하나라도 확인된 요인만 그리고, 확인되지 않은 요인은 그림에 넣지 않는다
-  assert.match(html, /브라질 고온/)
-  assert.match(html, /헤알 환율/)
+  // 영향 요인 장은 네 방법 중 하나라도 확인된 요인만 그림의 행으로 그리고, 확인되지 않은 요인은 넣지 않는다
+  const rowLabels = [...html.matchAll(/<text class="direct-label strong"[^>]*>([^<]+)<\/text>/g)].map(m => m[1])
+  for (const name of ['브라질 고온', '헤알 환율', '투기 순포지션', '헤알 환율 · 120일', '미국 금리 · 20일']) {
+    assert.ok(rowLabels.includes(name), `그림 행에 ${name}이(가) 없다`)
+  }
   assert.doesNotMatch(html, /ENSO 상태/)
 })
 

@@ -93,7 +93,9 @@ const shownFactors = D.factors.filter(f => f.verdict !== '확인 안 됨').sort(
 const betaRows = shownFactors.map(f => ({ label: f.name, values: { beta: f.beta } }))
 const betaSignificant = shownFactors.filter(f => f.q < 0.05).map(f => f.name).join(', ')
 // 미리 알려 준 신호: 블록 bootstrap 95% 구간이 0을 포함하지 않은 (요인, 지평)만 한 줄씩
-const icRows = D.factors.flatMap(f => f.ic_sig.map(h => ({ label: `${f.name} · ${h}일`, values: { ic: f.ic[h] } })))
+const icRows = D.factors.flatMap(f => f.ic_sig.map(h => ({
+  label: `${f.name} · ${h}일`, values: { [f.ic_robust.includes(h) ? 'robust' : 'weak']: f.ic[h] },
+})))
   .sort((a, b) => b.values.ic - a.values.ic)
 const VERDICT_ORDER = ['동시·선행 모두', '동시만', '선행만']
 const verdictFacts = VERDICT_ORDER.map(v => ({ term: v, text: D.factors.filter(f => f.verdict === v).map(f => f.name).join(', ') || '없음' }))
@@ -105,7 +107,7 @@ const volRows = period => HORIZONS.map(h => ({
   label: `${h}일`, values: Object.fromEntries(VOL_MODELS.map(([key]) => [key, -TS.volatility[period][h][key]])),
 }))
 const flowRange = model => {
-  const values = TS.flow.filter(row => row.model === model).map(row => row.rmse_pct)
+  const values = TS.flow.filter(row => row.model === model).map(row => -row.rmse_pct)  // 감소율: 클수록 좋다(변동성 그림과 같은 방향)
   return `${formatSigned(Math.min(...values), 1)}% ~ ${formatSigned(Math.max(...values), 1)}%`
 }
 const evaluationNotes = {
@@ -177,14 +179,15 @@ const evaluationNotes = {
             {{ D.months }}개월(2006–2021) 월별 다중회귀의 표준화 계수(R² {{ D.r2 }}). 요인이 1표준편차 움직인 달에 커피 수익률이 몇 표준편차 움직였는지다. 오른쪽이면 함께 올랐다. BH 보정 뒤 유의한 것은 {{ betaSignificant }}이다.
           </DotPlot>
           <DotPlot :rows="icRows" :domain="[-0.2, 0.2]" :format="v => formatSigned(v, 2)" :tick-format="v => formatSigned(v, 1)" :label-width="176"
-            label="몇 달 뒤 수익률을 미리 알려 준 요인과 지평의 순위 상관" :series="[{ key: 'ic', name: '오늘의 요인 값과 h거래일 뒤 수익률의 순위 상관(IC)', color: 'cyan' }]">
-            블록 bootstrap 95% 구간이 0을 포함하지 않은 (요인, 지평)만 그렸다. 오른쪽이면 요인이 높을 때 그 뒤 가격이 올랐다. 39개 조합을 보았으므로 이 가운데 하나쯤은 우연일 수 있어, 같은 달 관계도 확인된 브라질 고온·헤알 환율에 더 무게를 둔다.
+            label="몇 달 뒤 수익률을 미리 알려 준 요인과 지평의 순위 상관"
+            :series="[{ key: 'robust', name: '블록 2h·3h에서도 유의', color: 'cyan' }, { key: 'weak', name: '사전 규칙(블록 h)에서만 유의', color: 'muted' }]">
+            오늘의 요인 값과 h거래일 뒤 보정 수익률의 순위 상관(IC). 사전 규칙(블록 bootstrap 95% 구간이 0을 포함하지 않음)을 통과한 조합만 그렸다. 오른쪽이면 요인이 높을 때 그 뒤 가격이 올랐다. 39개 조합을 보았으므로 우연히 한두 개는 유의할 수 있다. 시점을 어긋낸 위약 검정의 유의 비율은 {{ (D.placebo_rate * 100).toFixed(1) }}%였다.
           </DotPlot>
         </div>
         <dl class="facts-list compact">
-          <div><dt>묶음별 같은 달 설명력(빼면 줄어드는 R²)</dt><dd>{{ D.groups.map(g => `${g.group} ${g.dr2.toFixed(3)}`).join(' · ') }} (세 묶음 모두 p &lt; 0.01)</dd></div>
+          <div><dt>묶음별 같은 달 설명력(빼면 줄어드는 R²)</dt><dd>{{ D.groups.map(g => `${g.group} ${g.dr2.toFixed(3)}(p ${g.p < 0.001 ? '< 0.001' : g.p.toFixed(3)})`).join(', ') }}. p는 묶음 계수가 모두 0이라는 가설의 HAC Wald 검정</dd></div>
           <div v-for="f in verdictFacts" :key="f.term"><dt>{{ f.term }}</dt><dd>{{ f.text }}</dd></div>
-          <div v-for="s in D.serving_important" :key="s.group"><dt>예측 모델이 기댄 묶음(사후 분석)</dt><dd>{{ s.horizon }}일 {{ s.group }}: 10개 연도 중 {{ s.years }}개에서 섞으면 오차가 늘었다(평균 +{{ s.pct }}%)</dd></div>
+          <div v-for="s in D.serving_important" :key="`${s.horizon}-${s.group}`"><dt>예측 모델이 기댄 묶음(사후 분석)</dt><dd>{{ s.horizon }}일 {{ s.group }}: 10개 연도 중 {{ s.years }}개에서 섞으면 오차가 늘었다(평균 +{{ s.pct }}%)</dd></div>
         </dl>
       </WhyChapter>
 
@@ -250,7 +253,7 @@ const evaluationNotes = {
           </DotPlot>
         </div>
         <dl class="facts-list compact">
-          <div><dt>가격 흐름(1·3·6개월, 랜덤워크 대비 RMSE)</dt><dd>ARIMA {{ flowRange('ARIMA') }}, 지수평활 {{ flowRange('ETS') }}, 추세 랜덤워크 {{ flowRange('RW+drift') }}. 랜덤워크를 유의하게 이긴 모형 없음</dd></div>
+          <div><dt>가격 흐름(1·3·6개월, 랜덤워크 대비 RMSE 감소율)</dt><dd>ARIMA {{ flowRange('ARIMA') }}, 지수평활 {{ flowRange('ETS') }}, 추세 랜덤워크 {{ flowRange('RW+drift') }}. 랜덤워크를 유의하게 이긴 모형 없음</dd></div>
           <div><dt>다른 변동성 후보(20·60·120일, 직전 변동성 대비 RMSE 감소율)</dt><dd>결합(EWMA·GARCH·HAR) 탐색 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['탐색'][h].combo, 1)}%`).join(' · ') }}, 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].combo, 1)}%`).join(' · ') }}. EWMA 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].ewma, 1)}%`).join(' · ') }}</dd></div>
           <div><dt>변동성 충격의 반감기(GARCH)</dt><dd>약 {{ Math.round(TS.garch_half_life) }}거래일. 크게 출렁이기 시작하면 한두 달 이어진다</dd></div>
           <div><dt>현행 HAR 교체 후보</dt><dd>{{ TS.replace_har.length ? TS.replace_har.join(', ') : '없음(사전 기준 미달). 다음 Run에서 GARCH 폭을 새로 등록해 확인한다' }}</dd></div>

@@ -121,11 +121,13 @@ def insight_results() -> dict:
     r3 = lambda v: round(float(v), 3)
     ic = {(row["feature"], row["지평"]): row for row in d26["ic"]}
     verdict = {row["feature"]: row["판정"] for row in d26["종합"]}
+    robust = {(row["feature"], row["지평"]) for row in d26["ic_사후점검"]["민감도"] if row["견고"]}  # 블록 2h·3h에서도 유의
     factors = [{
         "feature": row["feature"], "name": row["요인"], "group": row["묶음"],
         "beta": r3(row["표준화 계수"]), "low": r3(row["95% 하한"]), "high": r3(row["95% 상한"]), "q": r3(row["BH q"]),
         "ic": {str(h): r3(ic[(row["feature"], h)]["ic"]) for h in HORIZONS},
         "ic_sig": [h for h in HORIZONS if ic[(row["feature"], h)]["significant"]],
+        "ic_robust": [h for h in HORIZONS if (row["feature"], h) in robust],
         "verdict": verdict[row["feature"]],
     } for row in d26["동시_회귀"]["요인"]]
     volatility = {
@@ -137,6 +139,7 @@ def insight_results() -> dict:
         "drivers": {
             "months": d26["구간"]["months"], "r2": r3(d26["동시_회귀"]["r2"]), "factors": factors,
             "groups": [{"group": g["묶음"], "dr2": r3(g["ΔR²"]), "p": round(float(g["p"]), 4)} for g in d26["동시_회귀"]["묶음"]],
+            "placebo_rate": round(float(d26["ic_사후점검"]["위약_유의_비율"]), 3),
             "serving_important": [{"horizon": x["지평"], "group": x["묶음"], "years": x["양수연도"], "pct": round(float(x["평균"]), 1)}
                                   for x in d26["모델_중요도"]["서빙_중요도"] if x["중요"]],
         },
