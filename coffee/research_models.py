@@ -1472,9 +1472,11 @@ class VolatilityPanel:
         self.mean_ = float(y.mean())
         self.har_ = RidgeModel(HAR_FEATURES, alpha=self.har_alpha).fit(data, rows, y)
         self.harx_ = RidgeModel(HAR_FEATURES + self.extra_features, alpha=self.har_alpha).fit(data, rows, y)
-        # GARCH는 학습 행의 목표일까지 알려진 수익률로만 추정한다(목표일 열이 없으면 마지막 학습 기준일까지)
+        # GARCH는 학습 구간(첫 학습 기준일 ~ 학습 행의 마지막 목표일)의 수익률로만 추정한다.
+        # 목표일 열이 없으면 마지막 학습 기준일까지. 다른 후보와 같은 학습 창을 쓴다(노트북 27 사전 등록)
         dates = pd.to_datetime(data[self.target_date_col]).iloc[rows] if self.target_date_col else data.index[rows]
-        known = data.loc[data.index <= dates.max(), "ret"].dropna()
+        window = (data.index >= data.index[rows].min()) & (data.index <= dates.max())
+        known = data.loc[window, "ret"].dropna()
         self.ret_mean_ = float(known.mean())
         scaled = (known.to_numpy() - self.ret_mean_) * 100  # % 단위로 바꿔 최적화를 안정시킨다
         self.start_var_ = float(scaled.var())
