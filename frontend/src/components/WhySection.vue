@@ -87,6 +87,27 @@ const returnStageRows = HORIZONS.map(h => ({
   label: `${h}일`,
   values: { before: R.ablation[h][0], after: R.ablation[h][2] },
 }))
+// 영향 요인(노트북 26): 네 방법 중 하나라도 확인된 요인만 그린다
+const D = RESEARCH.insights.drivers
+const shownFactors = D.factors.filter(f => f.verdict !== '확인 안 됨').sort((a, b) => b.beta - a.beta)
+const betaRows = shownFactors.map(f => ({ label: f.name, values: { beta: f.beta } }))
+const betaSignificant = shownFactors.filter(f => f.q < 0.05).map(f => f.name).join(', ')
+// 미리 알려 준 신호: 블록 bootstrap 95% 구간이 0을 포함하지 않은 (요인, 지평)만 한 줄씩
+const icRows = D.factors.flatMap(f => f.ic_sig.map(h => ({ label: `${f.name} · ${h}일`, values: { ic: f.ic[h] } })))
+  .sort((a, b) => b.values.ic - a.values.ic)
+const VERDICT_ORDER = ['동시·선행 모두', '동시만', '선행만']
+const verdictFacts = VERDICT_ORDER.map(v => ({ term: v, text: D.factors.filter(f => f.verdict === v).map(f => f.name).join(', ') || '없음' }))
+// 변동성(노트북 27): 평가 장의 HAR 그림과 같은 눈금(직전 변동성 대비 RMSE 감소율, 클수록 좋음)
+const TS = RESEARCH.insights.time_series
+const VOL_MODELS = [['garch', 'GARCH(1,1)', 'amber'], ['har', 'HAR(현행 서빙 폭)', 'ink']]  // EWMA·결합은 아래 목록에 적는다
+const volSeries = VOL_MODELS.map(([key, name, color]) => ({ key, name, color }))
+const volRows = period => HORIZONS.map(h => ({
+  label: `${h}일`, values: Object.fromEntries(VOL_MODELS.map(([key]) => [key, -TS.volatility[period][h][key]])),
+}))
+const flowRange = model => {
+  const values = TS.flow.filter(row => row.model === model).map(row => row.rmse_pct)
+  return `${formatSigned(Math.min(...values), 1)}% ~ ${formatSigned(Math.max(...values), 1)}%`
+}
 const evaluationNotes = {
   ...NOTES.evaluation,
   method: `${P.train_start.slice(0, 4)}년부터 학습하고 탐색(${P.development.join('–')}년)과 평가(리허설 ${P.holdout.join('–')}년) 구간 모두 매년 직전 해 말까지 다시 학습하는 walk-forward로 검증했다(예: 2026년 예측은 2025년 말까지 확정 타깃 사용). 2027–2030년 봉인 구간은 열지 않았으며, 실제 서비스용 동결 모델(${MODEL_VERSION})의 학습 마감일은 train_end = ${P.development[1]}-12-31로 별도 고정해 ${P.forward_start.slice(0, 4)}년부터 예측을 기록한다.`,
@@ -149,6 +170,24 @@ const evaluationNotes = {
         </DotPlot>
       </WhyChapter>
 
+      <WhyChapter side="영향 요인" :finding="FINDINGS.drivers" :notes="NOTES.drivers">
+        <div class="pair">
+          <DotPlot :rows="betaRows" :domain="[-0.4, 0.4]" :format="v => formatSigned(v, 2)" :tick-format="v => formatSigned(v, 1)" :label-width="128"
+            label="같은 달 커피 수익률에 대한 요인의 표준화 회귀계수" :series="[{ key: 'beta', name: '같은 달의 관계(표준화 계수)', color: 'amber' }]">
+            {{ D.months }}개월(2006–2021) 월별 다중회귀의 표준화 계수(R² {{ D.r2 }}). 요인이 1표준편차 움직인 달에 커피 수익률이 몇 표준편차 움직였는지다. 오른쪽이면 함께 올랐다. BH 보정 뒤 유의한 것은 {{ betaSignificant }}이다.
+          </DotPlot>
+          <DotPlot :rows="icRows" :domain="[-0.2, 0.2]" :format="v => formatSigned(v, 2)" :tick-format="v => formatSigned(v, 1)" :label-width="176"
+            label="몇 달 뒤 수익률을 미리 알려 준 요인과 지평의 순위 상관" :series="[{ key: 'ic', name: '오늘의 요인 값과 h거래일 뒤 수익률의 순위 상관(IC)', color: 'cyan' }]">
+            블록 bootstrap 95% 구간이 0을 포함하지 않은 (요인, 지평)만 그렸다. 오른쪽이면 요인이 높을 때 그 뒤 가격이 올랐다. 39개 조합을 보았으므로 이 가운데 하나쯤은 우연일 수 있어, 같은 달 관계도 확인된 브라질 고온·헤알 환율에 더 무게를 둔다.
+          </DotPlot>
+        </div>
+        <dl class="facts-list compact">
+          <div><dt>묶음별 같은 달 설명력(빼면 줄어드는 R²)</dt><dd>{{ D.groups.map(g => `${g.group} ${g.dr2.toFixed(3)}`).join(' · ') }} (세 묶음 모두 p &lt; 0.01)</dd></div>
+          <div v-for="f in verdictFacts" :key="f.term"><dt>{{ f.term }}</dt><dd>{{ f.text }}</dd></div>
+          <div v-for="s in D.serving_important" :key="s.group"><dt>예측 모델이 기댄 묶음(사후 분석)</dt><dd>{{ s.horizon }}일 {{ s.group }}: 10개 연도 중 {{ s.years }}개에서 섞으면 오차가 늘었다(평균 +{{ s.pct }}%)</dd></div>
+        </dl>
+      </WhyChapter>
+
       <WhyChapter side="뉴스 분석" :finding="FINDINGS.news" :notes="NOTES.news">
         <div class="split">
           <figure>
@@ -200,6 +239,22 @@ const evaluationNotes = {
           </div>
         </template>
         <p v-else class="cap" role="status">현재 서비스 중인 모델({{ activeVersion }})과 화면 기준 모델({{ MODEL_VERSION }})이 달라, 평가 기간이 어긋나지 않도록 CRPS·80% 범위 적중률·AUC 차트를 숨겼습니다. 모델 전환이 완료되면 {{ MODEL_VERSION }} 기준 차트가 표시됩니다.</p>
+      </WhyChapter>
+
+      <WhyChapter side="변동성 예측" :finding="FINDINGS.volatility" :notes="NOTES.volatility">
+        <div class="pair">
+          <DotPlot v-for="[period, title] in [['탐색', '탐색 2012–2021'], ['평가', '평가 2022–2026']]" :key="period"
+            :rows="volRows(period)" :domain="[-40, 25]" :format="v => `${formatSigned(v, 1)}%`" :tick-format="v => `${v}%`"
+            :label="`${title}: 변동성 모형의 직전 변동성 대비 RMSE 감소율`" :series="volSeries">
+            {{ title }} 연도별 재학습. 직전 h거래일 변동성을 그대로 쓰는 것보다 로그 변동성 RMSE가 몇 % 줄었는지다. 오른쪽일수록 좋다.
+          </DotPlot>
+        </div>
+        <dl class="facts-list compact">
+          <div><dt>가격 흐름(1·3·6개월, 랜덤워크 대비 RMSE)</dt><dd>ARIMA {{ flowRange('ARIMA') }}, 지수평활 {{ flowRange('ETS') }}, 추세 랜덤워크 {{ flowRange('RW+drift') }}. 랜덤워크를 유의하게 이긴 모형 없음</dd></div>
+          <div><dt>다른 변동성 후보(20·60·120일, 직전 변동성 대비 RMSE 감소율)</dt><dd>결합(EWMA·GARCH·HAR) 탐색 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['탐색'][h].combo, 1)}%`).join(' · ') }}, 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].combo, 1)}%`).join(' · ') }}. EWMA 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].ewma, 1)}%`).join(' · ') }}</dd></div>
+          <div><dt>변동성 충격의 반감기(GARCH)</dt><dd>약 {{ Math.round(TS.garch_half_life) }}거래일. 크게 출렁이기 시작하면 한두 달 이어진다</dd></div>
+          <div><dt>현행 HAR 교체 후보</dt><dd>{{ TS.replace_har.length ? TS.replace_har.join(', ') : '없음(사전 기준 미달). 다음 Run에서 GARCH 폭을 새로 등록해 확인한다' }}</dd></div>
+        </dl>
       </WhyChapter>
 
       <WhyChapter side="시행착오" :finding="FINDINGS.fixes" :notes="NOTES.fixes">

@@ -13,7 +13,7 @@ import pytest
 from coffee.config import DEV_YEARS, HOLDOUT_YEARS, HORIZONS, ROOT, SETTINGS
 from coffee.features import COMPRESSED_SERVING_FEATURES, COMPRESSED_SERVING_GROUPS
 from coffee.models import HAR_FEATURES
-from coffee.portfolio import EXPLORE_END, OUTPUT, horizon_moves, news_lag
+from coffee.portfolio import EXPLORE_END, OUTPUT, horizon_moves, insight_results, news_lag
 
 
 def test_research_data_matches_current_method():
@@ -33,6 +33,9 @@ def test_research_data_matches_current_method():
         assert data["moves"][str(h)]["rows"] <= 4300
     assert data["periods"]["development"] == [DEV_YEARS[0], DEV_YEARS[-1]]
     assert data["periods"]["holdout"] == [HOLDOUT_YEARS[0], HOLDOUT_YEARS[-1]]
+    # 노트북 26·27을 다시 실행했으면 화면 자료도 다시 만들어야 한다
+    assert data["insights"] == insight_results()
+    assert len(data["insights"]["drivers"]["factors"]) == 13
 
 
 def test_research_text_describes_current_model():
