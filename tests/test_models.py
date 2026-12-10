@@ -435,3 +435,49 @@ def test_distribution_eval_wrapper_and_oos_calibration_are_causal(sources):
         m1.crps(data, tr_rows[:20], data["y_20"].to_numpy()[tr_rows[:20]]),
         crps_from_shape(*m1.distribution(data, tr_rows[:20]), m1.shape_, data["y_20"].to_numpy()[tr_rows[:20]]),
     )
+
+
+def _simulate_garch(n, omega, alpha, beta, seed=0):
+    rng = np.random.default_rng(seed)
+    r, var = np.empty(n), omega / (1 - alpha - beta)
+    for t in range(n):
+        r[t] = np.sqrt(var) * rng.standard_normal()
+        var = omega + alpha * r[t] ** 2 + beta * var
+    return r
+
+
+def test_garch11_filter_matches_loop_and_fit_recovers_parameters():
+    from coffee.research_models import garch11_fit, garch11_mean_variance, garch11_variance
+
+    r = _simulate_garch(6000, omega=0.05, alpha=0.08, beta=0.90)
+    s2 = garch11_variance(r, 0.05, 0.08, 0.90, start_var=1.0)
+    loop = [1.0]
+    for value in r:
+        loop.append(0.05 + 0.08 * value ** 2 + 0.90 * loop[-1])
+    assert np.allclose(s2, loop)
+
+    omega, alpha, beta = garch11_fit(r)
+    assert abs(alpha - 0.08) < 0.03 and abs(beta - 0.90) < 0.04 and alpha + beta < 1
+    # 1일 평균은 다음 날 분산 그대로, 아주 긴 지평은 장기 분산으로 수렴한다
+    assert np.isclose(garch11_mean_variance(3.0, omega, alpha, beta, 1), 3.0)
+    assert np.isclose(garch11_mean_variance(3.0, omega, alpha, beta, 100000), omega / (1 - alpha - beta), rtol=1e-3)
+
+
+def test_volatility_panel_uses_only_returns_known_at_origin(sources):
+    from coffee.dataset import build
+    from coffee.research_models import VolatilityPanel
+
+    data = build(sources)
+    data["v_20"] = np.log(data["ret"].rolling(20, min_periods=19).std().shift(-20))
+    rows = np.flatnonzero((data[HAR_FEATURES + ["v_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[rows < 300], rows[(rows >= 320) & (rows < 340)]
+    panel = VolatilityPanel(20, "log_vol_20", target_date_col="target_date_20")
+    before = panel.fit(data, train, data["v_20"].to_numpy()[train]).predict(data, test)
+    assert list(before.columns) == VolatilityPanel.COLUMNS and np.isfinite(before.to_numpy()).all()
+
+    # 마지막 평가 기준일 뒤의 수익률을 바꿔도 같은 모델의 EWMA·GARCH 예측은 그대로다
+    changed = data.copy()
+    after_origin = changed.index > changed.index[test[-1]]
+    changed.loc[after_origin, "ret"] = changed.loc[after_origin, "ret"] * 5
+    after = panel.predict(changed, test)
+    assert np.allclose(before[["ewma", "garch"]], after[["ewma", "garch"]])
