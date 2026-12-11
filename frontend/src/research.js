@@ -153,7 +153,7 @@ export const VERDICTS = [
   { subject: '동결 모델(train_end = 2021-12-31) · 자동 신호', verdict: 'walk-forward 평가 근거로 2026-12-08b 매수 기준(0.5) 복구', yes: true },
   { subject: '가격 영향 요인(2006–2021, 네 방법 교차)', verdict: '같은 달은 거시·수급·기후가 비슷한 몫, 점검을 견딘 선행 신호는 헤알 환율·서리철 기온(120일) 둘', yes: true },
   { subject: '고전 시계열 모형의 가격 흐름 예측', verdict: 'ARIMA·지수평활·추세 랜덤워크 모두 랜덤워크 대비 유의한 우위 0건(최선: ARIMA 6개월 −0.1%, DM p 0.46)', yes: false },
-  { subject: 'GARCH(1,1) vs HAR(연구용 기준선·서빙 폭)', verdict: '점예측(연구용 기준선)과 범위 폭(서빙 폭) 모두 탐색에서는 나았지만 사전 기준 미달, 현행 유지', yes: false },
+  { subject: 'GARCH(1,1) vs HAR(연구용 기준선·서빙 폭)', verdict: '점예측은 연구용 기준선보다 6칸 모두 오차가 작았지만 사전 기준(탐색 DM p < 0.05) 미달, 범위 폭(서빙 폭)은 탐색에서만 나아 평가 확인 실패. 현행 유지', yes: false },
 ]
 
 export const LIMITS = [
