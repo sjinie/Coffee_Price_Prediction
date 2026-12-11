@@ -342,7 +342,7 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 1. API와 모델 metadata: 예측, 매수 기준(`0.5`), `2026-12-08b`(`train_end = 2021-12-31`) 분포 모델의 연도별 재학습(walk-forward) 검증 성적(CRPS, 80% 범위 적중률, AUC, 신호 적중률), 모델 이름, 피처.
 2. `frontend/src/research-data.json`: `python -m coffee.portfolio`가 `COMPRESSED_SERVING_GROUPS`와 노트북 18–27 결과(`horizon_fe_trees.json`, `rehearsal_20_60_120.json`, `freeze_20_60_120.json`, `distribution_model.json` 뉴스 참고, `price_drivers.json`·`time_series_models.json` → `insights`)로 만든다.
-3. `frontend/src/research.js`: 노트북 10–27 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `GLANCE`, `DECISIONS`, `VERDICTS`, `LIMITS`, `QA`). `DECISIONS`는 시행착오 장의 결정 기록이고 `docs/experiment_ledger.md`의 '방향이 바뀐 순간'과 같은 내용이다와 `MODEL_VERSION = '2026-12-08b'`(연도별 재학습 평가와 `train_end = 2021-12-31` 동결 모델 학습 마감 분리 표기).
+3. `frontend/src/research.js`: 노트북 10번 이후의 결과를 옮긴 문장·숫자(`VOLATILITY`, `FINDINGS`, `NOTES`, `GLANCE`, `DECISIONS`, `VERDICTS`, `LIMITS`, `QA`)와 `MODEL_VERSION = '2026-12-08b'`(연도별 재학습 평가와 `train_end = 2021-12-31` 동결 모델 학습 마감 분리 표기). `DECISIONS`는 시행착오 장의 결정 기록이고 `docs/experiment_ledger.md`의 '방향이 바뀐 순간'과 같은 내용이다.
 
 `tests/test_portfolio.py`는 2와 3이 `configs/settings.yaml`의 동결 모델·평가 구간, `COMPRESSED_SERVING_GROUPS`, `COMPRESSED_SERVING_FEATURES`, `metadata.json`의 사용 피처와 일치하는지, `insights`가 노트북 26·27의 결과 파일과 같은지 검사한다. 배포 전환 중 DB 활성 모델 버전이 `MODEL_VERSION`과 다르면 `WhySection`은 버전 불일치 안내를 띄우고 metadata 기반 평가 차트(CRPS·80% 범위 적중률·AUC·매수 신호 적중률)를 숨겨 이전 모델 성적에 새 평가 기간 범례가 붙지 않게 한다.
 
