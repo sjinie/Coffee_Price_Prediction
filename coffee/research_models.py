@@ -1698,7 +1698,7 @@ class OnlineCalibrationComparison:
     """노트북 30: fixed_end까지 한 번 학습한 지평 분포 모델의 동결 Z와 온라인 Z를 같은 행에서 비교한다.
 
     학습은 RefreshComparison의 '고정'과 같다(목표일이 fixed_end 이하인 학습 행, oos_start_year(없으면 학습 시작
-    min_history_years년 뒤)부터의 연도별 표본 밖 잔차로 모양 Z). 동결 번들과 같은 Z는 oos_start_year=2012다. 온라인은 같은 학습 모델에 HorizonDistributionModel.enable_online만 켠 것이다.
+    min_history_years년 뒤)부터의 연도별 표본 밖 잔차로 모양 Z). 동결 번들과 같은 Z는 oos_start_year=2012다. 온라인은 같은 학습 모델을 OnlineDistributionModel.from_fitted로 감싼 것이다.
     predict는 방식마다 80% 범위의 끝과 행별 CRPS를 낸다. 타깃 열은 CRPS와 확정 잔차를 계산할 때만 읽는다.
     """
     name = "OnlineCalibrationComparison"
