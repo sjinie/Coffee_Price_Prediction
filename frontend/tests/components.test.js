@@ -133,3 +133,17 @@ test('Why 섹션: 활성 모델이 연구 버전과 다르면 평가 차트를 �
   const sides = [...rolloutHtml.matchAll(/<p class="side">([^<]+)<\/p>/g)].map(m => m[1])
   assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '영향 요인', '뉴스 분석', '평가', '결과', '변동성 예측', '시행착오', '의사결정'])
 })
+
+test('분석 한눈에: 가설마다 판정을 붙이고, 기각한 가설은 따로 표시하며, 핵심 요인 숫자는 노트북 26 결과에서 읽는다', async () => {
+  const { default: AtAGlance } = await server.ssrLoadModule('/src/components/AtAGlance.vue')
+  const { GLANCE, RESEARCH } = await server.ssrLoadModule('/src/research.js')
+  const html = await renderToString(createSSRApp(AtAGlance))
+  const rows = [...html.matchAll(/<li class="(yes|no|part)">/g)].map(m => m[1])
+  assert.deepEqual(rows, GLANCE.hypotheses.map(h => h.kind))
+  assert.ok(rows.includes('no') && rows.includes('yes'))
+  // 블록 점검을 견딘 선행 신호(ic_robust)만 '미리 알려 줌'에 나온다
+  const robust = RESEARCH.insights.drivers.factors.flatMap(f => f.ic_robust.map(h => `${f.name} ${h}일`))
+  assert.ok(robust.length > 0)
+  for (const name of robust) assert.match(html, new RegExp(name))
+  assert.doesNotMatch(html, /미국 금리 20일/)
+})
