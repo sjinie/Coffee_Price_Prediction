@@ -566,3 +566,10 @@ def test_refresh_comparison_fixed_uses_only_rows_up_to_fixed_end(sources):
     again = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, min_history_years=0).fit(data, train, changed[train])
     assert np.allclose(again.predict(data, test)["crps_fixed"], table["crps_fixed"])
     assert not np.allclose(again.predict(data, test)["low_updated"], table["low_updated"])
+
+    # oos_start_year를 주면 그 해부터의 표본 밖 잔차로 Z를 만든다(동결 번들과 같은 규칙)
+    keep = train[(tdate.iloc[train] <= pd.Timestamp(fixed_end)).to_numpy()]
+    bundle_like = HorizonDistributionModel(Naive(), horizon=20).fit_oos_calibrated(
+        data, keep, y[keep], target_date_col="target_date_20", start_year=2015)
+    pinned = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, oos_start_year=2015).fit(data, train, y[train])
+    assert np.allclose(pinned.models_["fixed"].quantiles(data, test), bundle_like.quantiles(data, test))
