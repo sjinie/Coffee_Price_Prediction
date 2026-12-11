@@ -1697,16 +1697,18 @@ class OnlineDistributionModel(HorizonDistributionModel):
 class OnlineCalibrationComparison:
     """노트북 30: fixed_end까지 한 번 학습한 지평 분포 모델의 동결 Z와 온라인 Z를 같은 행에서 비교한다.
 
-    학습은 RefreshComparison의 '고정'과 같다(목표일이 fixed_end 이하인 학습 행, 학습 시작 min_history_years년 뒤부터의
-    연도별 표본 밖 잔차로 모양 Z). 온라인은 같은 학습 모델에 HorizonDistributionModel.enable_online만 켠 것이다.
+    학습은 RefreshComparison의 '고정'과 같다(목표일이 fixed_end 이하인 학습 행, oos_start_year(없으면 학습 시작
+    min_history_years년 뒤)부터의 연도별 표본 밖 잔차로 모양 Z). 동결 번들과 같은 Z는 oos_start_year=2012다. 온라인은 같은 학습 모델에 HorizonDistributionModel.enable_online만 켠 것이다.
     predict는 방식마다 80% 범위의 끝과 행별 CRPS를 낸다. 타깃 열은 CRPS와 확정 잔차를 계산할 때만 읽는다.
     """
     name = "OnlineCalibrationComparison"
     METHODS = ("frozen", "online")
 
-    def __init__(self, mean_model, horizon: int, fixed_end: str, min_history_years: int = 3):
+    def __init__(self, mean_model, horizon: int, fixed_end: str, min_history_years: int = 3,
+                 oos_start_year: int | None = None):
         self.mean_model = _build_model_spec(mean_model)
         self.horizon, self.fixed_end, self.min_history_years = int(horizon), str(fixed_end), int(min_history_years)
+        self.oos_start_year = oos_start_year
         self.features = list(dict.fromkeys(list(self.mean_model.features) + list(HAR_FEATURES)))
 
     def fit(self, data, rows, y):
@@ -1715,7 +1717,7 @@ class OnlineCalibrationComparison:
         keep = tdate <= np.datetime64(pd.Timestamp(self.fixed_end))
         if not keep.any():
             raise ValueError(f"목표일이 {self.fixed_end} 이하인 학습 행이 없다")
-        start = int(data.index[rows[keep]].year.min()) + self.min_history_years
+        start = self.oos_start_year or int(data.index[rows[keep]].year.min()) + self.min_history_years
         frozen = HorizonDistributionModel(copy.deepcopy(self.mean_model), self.horizon).fit_oos_calibrated(
             data, rows[keep], y[keep], target_date_col=f"target_date_{self.horizon}", start_year=start)
         self.models_ = {"frozen": frozen, "online": OnlineDistributionModel.from_fitted(frozen, self.fixed_end)}

@@ -615,3 +615,13 @@ def test_online_calibration_comparison_columns(sources):
     table = model.fit(data, train, data["y_20"].to_numpy()[train]).predict(data, test)
     assert set(table.columns) == {f"{k}_{m}" for k in ("low", "high", "crps") for m in OnlineCalibrationComparison.METHODS}
     assert np.isfinite(table.to_numpy()).all()
+
+    # oos_start_year를 주면 동결 Z를 그 해부터의 표본 밖 잔차로 만든다(동결 번들과 같은 규칙)
+    y = data["y_20"].to_numpy()
+    keep = train[(pd.to_datetime(data["target_date_20"]).iloc[train] <= pd.Timestamp("2015-06-30")).to_numpy()]
+    bundle_like = HorizonDistributionModel(Naive(), horizon=20).fit_oos_calibrated(
+        data, keep, y[keep], target_date_col="target_date_20", start_year=2015)
+    pinned = OnlineCalibrationComparison(Naive(), horizon=20, fixed_end="2015-06-30", oos_start_year=2015).fit(data, train, y[train])
+    assert np.allclose(pinned.models_["frozen"].quantiles(data, test), bundle_like.quantiles(data, test))
+    default = OnlineCalibrationComparison(Naive(), horizon=20, fixed_end="2015-06-30").fit(data, train, y[train])  # 2017년부터라 표본 밖 잔차 없음
+    assert not np.allclose(pinned.models_["frozen"].quantiles(data, test), default.models_["frozen"].quantiles(data, test))
