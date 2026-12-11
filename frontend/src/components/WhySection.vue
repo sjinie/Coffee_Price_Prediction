@@ -101,7 +101,7 @@ const VERDICT_ORDER = ['동시·선행 모두', '동시만', '선행만']
 const verdictFacts = VERDICT_ORDER.map(v => ({ term: v, text: D.factors.filter(f => f.verdict === v).map(f => f.name).join(', ') || '없음' }))
 // 변동성(노트북 27): 평가 장의 HAR 그림과 같은 눈금(직전 변동성 대비 RMSE 감소율, 클수록 좋음)
 const TS = RESEARCH.insights.time_series
-const VOL_MODELS = [['garch', 'GARCH(1,1)', 'amber'], ['har', 'HAR(현행 서빙 폭)', 'ink']]  // EWMA·결합은 아래 목록에 적는다
+const VOL_MODELS = [['garch', 'GARCH(1,1)', 'amber'], ['har', 'HAR(연구용 기준선)', 'ink']]  // EWMA·결합은 아래 목록에 적는다
 const volSeries = VOL_MODELS.map(([key, name, color]) => ({ key, name, color }))
 const volRows = period => HORIZONS.map(h => ({
   label: `${h}일`, values: Object.fromEntries(VOL_MODELS.map(([key]) => [key, -TS.volatility[period][h][key]])),
@@ -249,14 +249,14 @@ const evaluationNotes = {
           <DotPlot v-for="[period, title] in [['탐색', '탐색 2012–2021'], ['평가', '평가 2022–2026']]" :key="period"
             :rows="volRows(period)" :domain="[-40, 25]" :format="v => `${formatSigned(v, 1)}%`" :tick-format="v => `${v}%`"
             :label="`${title}: 변동성 모형의 직전 변동성 대비 RMSE 감소율`" :series="volSeries">
-            {{ title }} 연도별 재학습. 직전 h거래일 변동성을 그대로 쓰는 것보다 로그 변동성 RMSE가 몇 % 줄었는지다. 오른쪽일수록 좋다.
+            {{ title }} 연도별 재학습. 직전 h거래일 변동성을 그대로 쓰는 것보다 로그 변동성 RMSE가 몇 % 줄었는지다. 오른쪽일수록 좋다. HAR은 미래 실현 변동성을 맞히는 연구용 Ridge 기준선이고, 서빙 범위의 폭(같은 입력을 쓰되 h일 수익률의 CRPS로 학습한 추정량)과는 다르다.
           </DotPlot>
         </div>
         <dl class="facts-list compact">
           <div><dt>가격 흐름(1·3·6개월, 랜덤워크 대비 RMSE 감소율)</dt><dd>ARIMA {{ flowRange('ARIMA') }}, 지수평활 {{ flowRange('ETS') }}, 추세 랜덤워크 {{ flowRange('RW+drift') }}. 랜덤워크를 유의하게 이긴 모형 없음</dd></div>
           <div><dt>다른 변동성 후보(20·60·120일, 직전 변동성 대비 RMSE 감소율)</dt><dd>결합(EWMA·GARCH·HAR) 탐색 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['탐색'][h].combo, 1)}%`).join(' · ') }}, 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].combo, 1)}%`).join(' · ') }}. EWMA 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].ewma, 1)}%`).join(' · ') }}</dd></div>
           <div><dt>변동성 충격의 반감기(GARCH)</dt><dd>약 {{ Math.round(TS.garch_half_life) }}거래일. 크게 출렁이기 시작하면 한두 달 이어진다</dd></div>
-          <div><dt>현행 HAR 교체 후보</dt><dd>{{ TS.replace_har.length ? TS.replace_har.join(', ') : '없음(사전 기준 미달). 다음 Run에서 GARCH 폭을 새로 등록해 확인한다' }}</dd></div>
+          <div><dt>HAR 기준선 교체 후보(사전 규칙)</dt><dd>{{ TS.replace_har.length ? TS.replace_har.join(', ') : '없음(사전 기준 미달). 다음 Run에서 GARCH 폭을 새로 등록해 확인한다' }}</dd></div>
         </dl>
       </WhyChapter>
 
