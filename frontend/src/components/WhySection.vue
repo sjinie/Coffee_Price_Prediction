@@ -256,7 +256,7 @@ const evaluationNotes = {
           <div><dt>가격 흐름(1·3·6개월, 랜덤워크 대비 RMSE 감소율)</dt><dd>ARIMA {{ flowRange('ARIMA') }}, 지수평활 {{ flowRange('ETS') }}, 추세 랜덤워크 {{ flowRange('RW+drift') }}. 랜덤워크를 유의하게 이긴 모형 없음</dd></div>
           <div><dt>다른 변동성 후보(20·60·120일, 직전 변동성 대비 RMSE 감소율)</dt><dd>결합(EWMA·GARCH·HAR) 탐색 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['탐색'][h].combo, 1)}%`).join(' · ') }}, 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].combo, 1)}%`).join(' · ') }}. EWMA 평가 {{ HORIZONS.map(h => `${formatSigned(-TS.volatility['평가'][h].ewma, 1)}%`).join(' · ') }}</dd></div>
           <div><dt>변동성 충격의 반감기(GARCH)</dt><dd>약 {{ Math.round(TS.garch_half_life) }}거래일. 크게 출렁이기 시작하면 한두 달 이어진다</dd></div>
-          <div><dt>현행 HAR 교체 후보</dt><dd>{{ TS.replace_har.length ? TS.replace_har.join(', ') : '없음(사전 기준 미달). 다음 Run에서 GARCH 폭을 새로 등록해 확인한다' }}</dd></div>
+          <div><dt>현행 HAR 교체 후보</dt><dd>{{ TS.replace_har.length ? TS.replace_har.join(', ') : '없음. 범위 폭을 GARCH로 바꾼 시험(노트북 28)도 탐색에서는 나았지만 평가 구간 20·60일에서 확인되지 않았다' }}</dd></div>
         </dl>
       </WhyChapter>
 

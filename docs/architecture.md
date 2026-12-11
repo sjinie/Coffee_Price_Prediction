@@ -288,6 +288,8 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 - **시계열 모형 (`27_time_series_models.ipynb` → `results/time_series_models.json`).** 가격 흐름은 월말 보정 로그가격의 확장 창 ARIMA(p,1,q; AIC)·Holt 감쇠 추세·RW+drift를 RW와 DM 검정으로 비교한다(탐색 구간만). 변동성은 `research_models.VolatilityPanel` 하나가 후보 7개(직전 변동성, 학습 평균, EWMA λ 0.94, GARCH(1,1), HAR, HAR-X, 결합)를 같은 행에서 낸다. 타깃 `v_h`는 노트북 22와 같다. 탐색은 `explore_folds`, 평가(2022–2026)는 지평마다 `open_period("rehearsal", run="27-vol-panel-h-v2")`로 열었다(`period_openings.jsonl` 31–33행). 28–30행의 1차 개봉(`27-vol-panel-h`)은 GARCH 학습 창 결함이 있어 결과를 쓰지 않는다(개발 기록 55).
 - **GARCH 구현(`research_models.garch11_fit`·`garch11_variance`·`garch11_mean_variance`).** 정규 로그우도를 scipy SLSQP로 풀고(α + β < 1 제약), 분산 점화식은 `lfilter`로 계산한다. `VolatilityPanel.fit`은 학습 구간(첫 학습 기준일 ~ 학습 행의 마지막 목표일)의 수익률로만 추정하고, `predict`는 기준일까지의 수익률만 걸러 h일 평균 분산을 낸다. 두 성질과 모수 복원은 `tests/test_models.py`가 확인한다.
 
+- **범위 폭 (`28_garch_width.ipynb` → `results/garch_width.json`).** `research_models.WidthDistributionModel`은 `HorizonDistributionModel`을 상속해 폭 σ(x)만 HAR·GARCH·기하평균 중에서 고른다. `WidthComparison`은 'blend'를 한 번 학습하고 width만 바꿔 세 후보의 중심 μ를 똑같이 둔다. 평가 구간은 `28-width-h`(`period_openings.jsonl` 34–36행)다. 채택 규칙 3에서 탈락해 동결 번들은 쓰지 않으므로, 서빙 모듈(`models.py`)은 바꾸지 않았다.
+
 ### 후보 소스의 시점 규칙
 
 조사한 다섯 후보(투기 포지션, 달러 인덱스, 원월물 가격, 브라질 수출량, 거래소 인증 재고)와 VIX를 무료·2005년 무렵부터의 이력·공개 시점 확인 가능이라는 조건으로 비교한 표는 노트북 12에 있다. 수집기까지 넣은 것은 셋이다. 후보 소스는 `source_jobs()`가 아니라 `candidate_jobs()`에 두었다. 운영 `pipeline.daily`는 목록의 파일이 하나라도 없으면 멈추므로, 같은 목록에 넣으면 새 소스의 첫 수집 실패가 운영 예측을 멈춘다. `python -m coffee.sources`가 운영 소스와 후보 소스를 함께 받고, 소스별 상태와 마지막 날짜를 출력하며, 가격의 마지막 날짜가 마감된 최신 거래일과 같고 실패한 소스가 없을 때만 종료 코드 0을 돌려준다. 파일은 `data/sources/candidate_*.parquet`이다.
