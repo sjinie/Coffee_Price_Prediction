@@ -541,3 +541,87 @@ def test_width_comparison_shares_center_and_differs_only_in_width(sources):
     assert np.isfinite(table.to_numpy()).all() and (table["crps_har"] >= 0).all()
     mus = [m.distribution(data, test)[0] for m in model.models_.values()]
     assert all(np.allclose(mus[0], mu) for mu in mus[1:])  # 중심은 세 후보가 같다
+
+
+def test_refresh_comparison_fixed_uses_only_rows_up_to_fixed_end(sources):
+    from coffee.dataset import build
+    from coffee.research_models import RefreshComparison
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[rows < 500], rows[(rows >= 520) & (rows < 540)]
+    y = data["y_20"].to_numpy()
+    fixed_end = "2015-06-30"
+    model = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, min_history_years=0).fit(data, train, y[train])
+    table = model.predict(data, test)
+    assert set(table.columns) == {f"{k}_{m}" for k in ("low", "high", "crps") for m in RefreshComparison.METHODS}
+    assert np.isfinite(table.to_numpy()).all()
+
+    # 고정은 fixed_end 뒤에 목표일이 있는 학습 행을 바꿔도 그대로다
+    tdate = pd.to_datetime(data["target_date_20"])
+    later = train[(tdate.iloc[train] > pd.Timestamp(fixed_end)).to_numpy()]
+    assert len(later) > 0
+    changed = y.copy()
+    changed[later] = changed[later] + 0.3
+    again = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, min_history_years=0).fit(data, train, changed[train])
+    assert np.allclose(again.predict(data, test)["crps_fixed"], table["crps_fixed"])
+    assert not np.allclose(again.predict(data, test)["low_updated"], table["low_updated"])
+
+    # oos_start_year를 주면 그 해부터의 표본 밖 잔차로 Z를 만든다(동결 번들과 같은 규칙)
+    keep = train[(tdate.iloc[train] <= pd.Timestamp(fixed_end)).to_numpy()]
+    bundle_like = HorizonDistributionModel(Naive(), horizon=20).fit_oos_calibrated(
+        data, keep, y[keep], target_date_col="target_date_20", start_year=2015)
+    pinned = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, oos_start_year=2015).fit(data, train, y[train])
+    assert np.allclose(pinned.models_["fixed"].quantiles(data, test), bundle_like.quantiles(data, test))
+
+def test_online_calibration_uses_only_residuals_settled_by_origin(sources):
+    from coffee.dataset import build
+    from coffee.research_models import OnlineDistributionModel
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train = rows[rows < 300]
+    y = data["y_20"].to_numpy()
+    train_end = data["target_date_20"].iloc[train].max()
+    model = HorizonDistributionModel(Naive(), horizon=20).fit(data, train, y[train])
+    frozen = model.quantiles(data, rows[-5:])
+    online = OnlineDistributionModel.from_fitted(model, train_end, window=60, minimum=30)
+    later = rows[rows > 420][:20]
+
+    # 확정 잔차가 최소보다 적은 기준일은 동결한 모양 그대로다
+    first = rows[rows > 300][:1]
+    assert np.allclose(online.quantiles(data, first), model.quantiles(data, first))
+    # 충분히 쌓이면 모양이 바뀐다
+    assert not np.allclose(online.quantiles(data, later), model.quantiles(data, later))
+    # 기준일 뒤에야 확정되는 타깃을 바꿔도 그 기준일의 범위·CRPS·상승 확률은 그대로다
+    t = later[-1]
+    changed = data.copy()
+    unsettled = pd.to_datetime(changed["target_date_20"]) > changed.index[t]
+    changed.loc[unsettled, "y_20"] = changed.loc[unsettled, "y_20"] * 3
+    for method in ("quantiles", "prob_up", "spread"):
+        assert np.allclose(getattr(online, method)(changed, np.array([t])), getattr(online, method)(data, np.array([t])))
+    # 원래 모델은 바뀌지 않는다
+    assert np.allclose(model.quantiles(data, rows[-5:]), frozen)
+
+
+def test_online_calibration_comparison_columns(sources):
+    from coffee.dataset import build
+    from coffee.research_models import OnlineCalibrationComparison
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[rows < 500], rows[(rows >= 520) & (rows < 540)]
+    model = OnlineCalibrationComparison(Naive(), horizon=20, fixed_end="2015-06-30", min_history_years=0)
+    table = model.fit(data, train, data["y_20"].to_numpy()[train]).predict(data, test)
+    assert set(table.columns) == {f"{k}_{m}" for k in ("low", "high", "crps") for m in OnlineCalibrationComparison.METHODS}
+    assert np.isfinite(table.to_numpy()).all()
+
+    # oos_start_year를 주면 동결 Z를 그 해부터의 표본 밖 잔차로 만든다(동결 번들과 같은 규칙)
+    y = data["y_20"].to_numpy()
+    keep = train[(pd.to_datetime(data["target_date_20"]).iloc[train] <= pd.Timestamp("2015-06-30")).to_numpy()]
+    bundle_like = HorizonDistributionModel(Naive(), horizon=20).fit_oos_calibrated(
+        data, keep, y[keep], target_date_col="target_date_20", start_year=2015)
+    pinned = OnlineCalibrationComparison(Naive(), horizon=20, fixed_end="2015-06-30", oos_start_year=2015).fit(data, train, y[train])
+    assert np.allclose(pinned.models_["frozen"].quantiles(data, test), bundle_like.quantiles(data, test))
+    default = OnlineCalibrationComparison(Naive(), horizon=20, fixed_end="2015-06-30").fit(data, train, y[train])  # 2017년부터라 표본 밖 잔차 없음
+    assert not np.allclose(pinned.models_["frozen"].quantiles(data, test), default.models_["frozen"].quantiles(data, test))
