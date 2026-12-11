@@ -16,7 +16,7 @@
   font-size: 16px; line-height: 1.7; font-synthesis: none; -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); word-break: keep-all; }
+body { margin: 0; background: var(--page); word-break: keep-all; overflow-wrap: anywhere; }  /* 띄어쓰기 없는 긴 숫자 묶음이 좁은 화면 폭을 밀지 않게 */
 p, h1, h2, h3, h4, dl, dd, figure, ul, ol { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 button, input, summary { font: inherit; color: inherit; }
@@ -175,6 +175,7 @@ svg text { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
 .claims li.no .claim-verdict { color: var(--muted); }
 .cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 56px; margin-top: clamp(64px, 8vw, 100px); }
 .cols3 .h4 { padding-bottom: 10px; border-bottom: 1px solid var(--grid); }
+.cols3 > div { min-width: 0; }
 .glance-more { margin-top: 40px; }
 .fix .when { display: block; margin-bottom: 4px; font: 500 12px/1.5 var(--mono); color: var(--muted); }
 
