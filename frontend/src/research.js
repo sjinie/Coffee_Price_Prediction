@@ -114,7 +114,7 @@ export const GLANCE = {
     { claim: '기후·거시 요인이 몇 달 뒤 가격을 미리 알려 준다', result: '점검까지 견딘 것은 헤알 환율과 브라질 서리철 기온(120일) 둘이었고 효과는 작았다.', verdict: '부분 채택', kind: 'part' },
     { claim: '뉴스가 가격을 앞선다', result: '이미 일어난 움직임을 설명했을 뿐이다. 2006–2019 과거 뉴스로 다시 시험한 301쌍에서도 서비스 모델은 나아지지 않았다.', verdict: '기각', kind: 'no' },
     { claim: '딥러닝·파운데이션 모델이 단순한 모델보다 낫다', result: 'DLinear·TCNN·iTransformer·Chronos 모두 확정 우위가 없었다.', verdict: '기각', kind: 'no' },
-    { claim: 'GARCH가 HAR 변동성 기준선보다 낫다', result: '미래 실현 변동성을 맞히는 연구용 HAR 기준선(Ridge)보다 6칸 모두 오차가 작았지만, 계산 전에 정한 기준(DM p < 0.05)을 넘지 못했다. 서빙 범위의 폭과의 비교는 아니다.', verdict: '기각', kind: 'no' },
+    { claim: 'GARCH가 HAR보다 낫다', result: '연구용 HAR 기준선보다 변동성 점예측이 6칸 모두 나았지만 사전 기준을 넘지 못했고, 서빙 범위의 실제 폭을 GARCH로 바꾼 시험(노트북 28)도 평가 구간 20·60일에서 확인되지 않아 현행을 유지한다.', verdict: '기각', kind: 'no' },
   ],
   data: [
     { term: '자료', text: '2005년부터의 커피 선물 일별 종가, 환율·금리·유가·운임, 엘니뇨 지수, 산지 6곳의 날씨, 뉴스. 13개 운영 소스와 연구용 3개(달러 인덱스·VIX·투기 포지션)' },
@@ -153,7 +153,7 @@ export const VERDICTS = [
   { subject: '동결 모델(train_end = 2021-12-31) · 자동 신호', verdict: 'walk-forward 평가 근거로 2026-12-08b 매수 기준(0.5) 복구', yes: true },
   { subject: '가격 영향 요인(2006–2021, 네 방법 교차)', verdict: '같은 달은 거시·수급·기후가 비슷한 몫, 점검을 견딘 선행 신호는 헤알 환율·서리철 기온(120일) 둘', yes: true },
   { subject: '고전 시계열 모형의 가격 흐름 예측', verdict: 'ARIMA·지수평활·추세 랜덤워크 모두 랜덤워크 대비 유의한 우위 0건(최선: ARIMA 6개월 −0.1%, DM p 0.46)', yes: false },
-  { subject: 'GARCH(1,1) 변동성 vs 연구용 HAR 기준선', verdict: '6칸 모두 오차가 작았으나 사전 기준(탐색 DM p < 0.05) 미달. 서빙 폭과의 비교는 아님', yes: false },
+  { subject: 'GARCH(1,1) vs HAR(연구용 기준선·서빙 폭)', verdict: '점예측은 연구용 기준선보다 6칸 모두 오차가 작았지만 사전 기준(탐색 DM p < 0.05) 미달, 범위 폭(서빙 폭)은 탐색에서 나았지만 평가 20·60일에서 확인 실패. 현행 유지', yes: false },
 ]
 
 export const LIMITS = [

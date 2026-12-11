@@ -495,3 +495,49 @@ def test_volatility_panel_uses_only_returns_known_at_origin(sources):
     refit = VolatilityPanel(20, "log_vol_20", target_date_col="target_date_20").fit(changed, train, y[train])
     base = VolatilityPanel(20, "log_vol_20", target_date_col="target_date_20").fit(data, train, y[train])
     assert refit.garch_ == base.garch_ and refit.ret_mean_ == base.ret_mean_ and refit.start_var_ == base.start_var_
+
+
+def test_width_distribution_model_options(sources):
+    from coffee.dataset import build
+    from coffee.research_models import WidthDistributionModel
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[(rows >= 60) & (rows < 300)], rows[(rows >= 320) & (rows < 340)]
+    y = data["y_20"].to_numpy()
+    with pytest.raises(ValueError):
+        WidthDistributionModel(Naive(), horizon=20, width="ewma")
+
+    model = WidthDistributionModel(Naive(), horizon=20, width="blend").fit(data, train, y[train])
+    model.garch_ = (0.05, 0.08, 0.90)  # 합성 수익률은 군집이 없어 α가 0으로 추정된다. 과거에 반응하는 모수로 검사한다
+    _, s_blend = model.distribution(data, test)
+    model.width = "garch"
+    _, s_garch = model.distribution(data, test)
+    model.width = "har"
+    _, s_har = model.distribution(data, test)
+    assert np.allclose(s_blend, np.sqrt(s_har * s_garch)) and not np.allclose(s_garch, s_har)
+    # 'har'는 부모(현행 서빙 모델)와 같은 폭이다
+    parent = HorizonDistributionModel(Naive(), horizon=20).fit(data, train, y[train])
+    assert np.allclose(parent.distribution(data, test)[1], s_har)
+
+    # GARCH 폭은 기준일 t까지의 수익률만 쓴다(수익률이 없는 기준일 포함)
+    model.width = "garch"
+    gap = next(int(r) for r in rows if r > 340 and np.isnan(data["ret"].iloc[r]))
+    for t in list(test) + [gap]:
+        alone = model.distribution(data.iloc[:t + 1], np.array([t]))[1]
+        assert np.allclose(alone, model.distribution(data, np.array([t]))[1])
+
+
+def test_width_comparison_shares_center_and_differs_only_in_width(sources):
+    from coffee.dataset import build
+    from coffee.research_models import WIDTHS, WidthComparison
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[rows < 300], rows[(rows >= 320) & (rows < 340)]
+    model = WidthComparison(Naive(), horizon=20, min_history_years=0).fit(data, train, data["y_20"].to_numpy()[train])
+    table = model.predict(data, test)
+    assert set(table.columns) == {f"{k}_{w}" for k in ("low", "high", "crps") for w in WIDTHS}
+    assert np.isfinite(table.to_numpy()).all() and (table["crps_har"] >= 0).all()
+    mus = [m.distribution(data, test)[0] for m in model.models_.values()]
+    assert all(np.allclose(mus[0], mu) for mu in mus[1:])  # 중심은 세 후보가 같다

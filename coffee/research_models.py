@@ -1505,6 +1505,99 @@ class VolatilityPanel:
         }, index=data.index[rows])
 
 
+WIDTHS = ("har", "garch", "blend")  # 분포 폭 σ(x)의 후보(노트북 28)
+
+
+class WidthDistributionModel(HorizonDistributionModel):
+    """폭 σ(x)만 바꿀 수 있는 지평 분포 모델(노트북 28). 중심 μ와 모양 Z를 만드는 법은 부모와 같다.
+
+    'har'는 HAR 3피처의 DistributionModel(현행), 'garch'는 GARCH(1,1)의 앞으로 h일 평균 분산으로 낸
+    h일 수익률 표준편차 √(h·σ̄²), 'blend'는 둘의 기하평균이다. GARCH는 data["ret"]를 기준일까지 걸러 쓴다.
+    노트북 28에서 채택 규칙을 통과하지 못해 동결 번들은 쓰지 않는다.
+    """
+
+    def __init__(self, mean_model, horizon: int, description: str | None = None, width: str = "har"):
+        if width not in WIDTHS:
+            raise ValueError(f"알 수 없는 폭: {width!r}")
+        super().__init__(mean_model, horizon, description)
+        self.width = width
+
+    def fit(self, data, rows, y):
+        self._fit_garch(data, np.asarray(rows, dtype=int))  # 부모의 fit이 끝에서 distribution을 부르므로 먼저 추정한다
+        return super().fit(data, rows, y)
+
+    def _fit_garch(self, data, rows):
+        """학습 구간(첫 학습 기준일 ~ 학습 행의 마지막 목표일)의 보정 수익률로 GARCH(1,1)를 추정한다."""
+        last = pd.to_datetime(data[f"target_date_{self.horizon}"]).iloc[rows].max()
+        known = data.loc[(data.index >= data.index[rows].min()) & (data.index <= last), "ret"].dropna()
+        self.ret_mean_ = float(known.mean())
+        scaled = (known.to_numpy() - self.ret_mean_) * 100  # % 단위로 바꿔 최적화를 안정시킨다
+        self.start_var_ = float(scaled.var())
+        self.garch_ = garch11_fit(scaled)
+
+    def _garch_sigma(self, data, rows) -> np.ndarray:
+        """기준일까지의 수익률로 낸 h일 로그수익률의 표준편차 √(h × 앞으로 h일 평균 분산)."""
+        r = data["ret"].dropna()
+        s2 = garch11_variance((r.to_numpy() - self.ret_mean_) * 100, *self.garch_, start_var=self.start_var_)
+        next_var = pd.Series(s2[1:], index=r.index).reindex(data.index).ffill().to_numpy()[rows]
+        return np.sqrt(self.horizon * garch11_mean_variance(next_var, *self.garch_, horizon=self.horizon)) / 100
+
+    def distribution(self, data, rows) -> tuple[np.ndarray, np.ndarray]:
+        mu, sigma = super().distribution(data, rows)
+        if self.width != "har":
+            sigma_garch = self._garch_sigma(data, rows)
+            sigma = sigma_garch if self.width == "garch" else np.sqrt(sigma * sigma_garch)
+        return mu, sigma
+
+
+class WidthComparison:
+    """노트북 28: 중심 μ와 모양 Z를 만드는 법은 같고 폭 σ만 다른 분포 모델 셋(WIDTHS)을 같은 행에서 비교한다.
+
+    HAR·GARCH 폭을 모두 가진 'blend' 모델을 한 번 학습하고 width만 바꿔 쓰므로 세 후보의 중심 μ는 같다.
+    모양 Z는 후보마다 학습 구간 안의 연도별 표본 밖 잔차(학습 시작 min_history_years년 뒤부터)로 보정한다.
+    predict는 후보마다 80% 범위의 끝과 행별 CRPS를 낸다. data의 타깃 열은 CRPS를 계산할 때만 읽는다.
+    """
+    name = "WidthComparison"
+
+    def __init__(self, mean_model, horizon: int, target_date_col: str | None = None, min_history_years: int = 3):
+        self.mean_model = _build_model_spec(mean_model)
+        self.horizon, self.min_history_years = int(horizon), int(min_history_years)
+        self.target_date_col = target_date_col or f"target_date_{self.horizon}"
+        self.features = list(dict.fromkeys(list(self.mean_model.features) + list(HAR_FEATURES)))
+
+    def _blend(self, data, rows, y):
+        return WidthDistributionModel(copy.deepcopy(self.mean_model), self.horizon, width="blend").fit(data, rows, y)
+
+    def fit(self, data, rows, y):
+        rows, y = np.asarray(rows, dtype=int), np.asarray(y, dtype=float)
+        base = self._blend(data, rows, y)
+        start = int(data.index[rows].year.min()) + self.min_history_years
+        inner = [(self._blend(data, rows[tr], y[tr]), rows[va], y[va])
+                 for tr, va in _expanding_oos_splits(data, rows, self.target_date_col, start)]
+        self.models_ = {}
+        for width in WIDTHS:
+            residuals = []
+            for model, va_rows, va_y in inner:
+                model.width = width
+                residuals.append(model.residuals(data, va_rows, va_y))
+            chosen = copy.copy(base)  # 학습한 중심·HAR·GARCH는 공유하고 폭과 모양만 다르게 둔다
+            chosen.width = width
+            if residuals:
+                chosen.calibrate(np.concatenate(residuals))
+            self.models_[width] = chosen
+        return self
+
+    def predict(self, data, rows):
+        rows = np.asarray(rows, dtype=int)
+        y = data[f"y_{self.horizon}"].to_numpy(float)[rows]
+        out = {}
+        for width, model in self.models_.items():
+            q = model.quantiles(data, rows)
+            out[f"low_{width}"], out[f"high_{width}"] = q[:, 0], q[:, 2]
+            out[f"crps_{width}"] = model.crps(data, rows, y)
+        return pd.DataFrame(out, index=data.index[rows])
+
+
 RESEARCH_MODELS = {
     "RandomForestModel": RandomForestModel,
     "RandomForestClassifierModel": RandomForestClassifierModel,
