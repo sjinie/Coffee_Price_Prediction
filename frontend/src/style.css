@@ -16,7 +16,7 @@
   font-size: 16px; line-height: 1.7; font-synthesis: none; -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--page); word-break: keep-all; }
+body { margin: 0; background: var(--page); word-break: keep-all; overflow-wrap: anywhere; }  /* 띄어쓰기 없는 긴 숫자 묶음이 좁은 화면 폭을 밀지 않게 */
 p, h1, h2, h3, h4, dl, dd, figure, ul, ol { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
 button, input, summary { font: inherit; color: inherit; }
@@ -162,6 +162,23 @@ svg text { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
 .step-4 :is(.L-mask, .L-one, .L-today) { opacity: 0; }
 .step-5 :is(.L-mask, .L-one) { opacity: 0; }
 
+/* 분석 한눈에: 가설 판정표. 기각한 가설은 회색 잉크에 가는 취소선, 채택은 흰 잉크로 굵게 */
+.glance { padding-block: clamp(110px, 15vw, 190px) 0; }
+.glance-lead { margin-top: 18px; }
+.claims { margin-top: clamp(40px, 5vw, 64px); border-top: 3px solid var(--ink); }
+.claims li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 1.3fr); gap: 4px 40px; align-items: baseline; padding-block: 20px; border-bottom: 1px solid var(--grid); }
+.claim { font-size: clamp(18px, 1.7vw, 22px); line-height: 1.4; letter-spacing: -.015em; }
+.claim-result { font-size: 15px; color: var(--ink-2); }
+.claim-verdict { font-size: 15px; color: var(--ink-2); text-align: right; white-space: nowrap; }
+.claims li.yes .claim-verdict { color: var(--ink); font-weight: 600; }
+.claims li.no .claim { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.claims li.no .claim-verdict { color: var(--muted); }
+.cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 56px; margin-top: clamp(64px, 8vw, 100px); }
+.cols3 .h4 { padding-bottom: 10px; border-bottom: 1px solid var(--grid); }
+.cols3 > div { min-width: 0; }
+.glance-more { margin-top: 40px; }
+.fix .when { display: block; margin-bottom: 4px; font: 500 12px/1.5 var(--mono); color: var(--muted); }
+
 /* Why */
 .why { padding-block: clamp(120px, 16vw, 210px) 0; }
 .chapter { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 10fr); gap: 14px 48px; padding-top: clamp(96px, 12vw, 150px); }
@@ -284,7 +301,8 @@ th { font-weight: 500; color: var(--ink-2); } th small { display: block; font-si
 
 /* 모바일: 여러 단은 모두 한 단으로 */
 @media (max-width: 860px) {
-  .hero-head, .scrolly, .chapter, .clocks, .split, .fix, .cols2, .verdicts li, .spec { grid-template-columns: minmax(0, 1fr); }
+  .hero-head, .scrolly, .chapter, .clocks, .split, .fix, .cols2, .cols3, .verdicts li, .claims li, .spec { grid-template-columns: minmax(0, 1fr); }
+  .claim-verdict { text-align: left; }
   .hero-meta { justify-items: start; text-align: left; }
   .hero .keys { justify-content: flex-start; }
   .hz-row { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 80%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }

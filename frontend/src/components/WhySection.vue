@@ -4,7 +4,7 @@ import {
   HORIZONS, extremeWeek, formatPercent, formatSigned, isNumber, seasonality, weeklyAnomalyGrid, weeklyRainGrid,
   weeklyReturnGrid,
 } from '../lib.js'
-import { FINDINGS, FIXES, MODEL_VERSION, NEWS_FACTS, NOTES, RESEARCH, VOLATILITY, VOLATILITY_NOTE } from '../research.js'
+import { DECISIONS, FINDINGS, MODEL_VERSION, NEWS_FACTS, NOTES, RESEARCH, VOLATILITY, VOLATILITY_NOTE } from '../research.js'
 import CopSpike from './CopSpike.vue'
 import CrpsBars from './CrpsBars.vue'
 import DecisionSpec from './DecisionSpec.vue'
@@ -271,9 +271,9 @@ const evaluationNotes = {
             환율 오류 시세: Yahoo 페소 환율(COP/USD). 흐린 선이 원자료, 흰 선이 이상치 규칙을 거친 값이다. 이 기간에 원자료가 하루 만에 크게 떨어졌다 돌아온 {{ RESEARCH.fx_cop.replaced.length }}일을 직전 값으로 바꿨다.
           </CopSpike>
         </div>
-        <div class="fixes">
-          <div v-for="fix in FIXES" :key="fix.title" class="fix"><h4>{{ fix.title }}</h4><p>{{ fix.text }}</p></div>
-        </div>
+        <ol class="fixes" aria-label="방향을 바꾼 결정, 시간 순서">
+          <li v-for="d in DECISIONS" :key="d.when + d.title" class="fix"><h4><span class="when">{{ d.when }}</span>{{ d.title }}</h4><p>{{ d.why }}</p></li>
+        </ol>
       </WhyChapter>
 
       <WhyChapter side="의사결정" :finding="FINDINGS.decision" :notes="NOTES.decision">
