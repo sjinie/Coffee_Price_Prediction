@@ -566,3 +566,46 @@ def test_refresh_comparison_fixed_uses_only_rows_up_to_fixed_end(sources):
     again = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, min_history_years=0).fit(data, train, changed[train])
     assert np.allclose(again.predict(data, test)["crps_fixed"], table["crps_fixed"])
     assert not np.allclose(again.predict(data, test)["low_updated"], table["low_updated"])
+
+
+def test_online_calibration_uses_only_residuals_settled_by_origin(sources):
+    from coffee.dataset import build
+    from coffee.research_models import OnlineDistributionModel
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train = rows[rows < 300]
+    y = data["y_20"].to_numpy()
+    train_end = data["target_date_20"].iloc[train].max()
+    model = HorizonDistributionModel(Naive(), horizon=20).fit(data, train, y[train])
+    frozen = model.quantiles(data, rows[-5:])
+    online = OnlineDistributionModel.from_fitted(model, train_end, window=60, minimum=30)
+    later = rows[rows > 420][:20]
+
+    # 확정 잔차가 최소보다 적은 기준일은 동결한 모양 그대로다
+    first = rows[rows > 300][:1]
+    assert np.allclose(online.quantiles(data, first), model.quantiles(data, first))
+    # 충분히 쌓이면 모양이 바뀐다
+    assert not np.allclose(online.quantiles(data, later), model.quantiles(data, later))
+    # 기준일 뒤에야 확정되는 타깃을 바꿔도 그 기준일의 범위·CRPS·상승 확률은 그대로다
+    t = later[-1]
+    changed = data.copy()
+    unsettled = pd.to_datetime(changed["target_date_20"]) > changed.index[t]
+    changed.loc[unsettled, "y_20"] = changed.loc[unsettled, "y_20"] * 3
+    for method in ("quantiles", "prob_up", "spread"):
+        assert np.allclose(getattr(online, method)(changed, np.array([t])), getattr(online, method)(data, np.array([t])))
+    # 원래 모델은 바뀌지 않는다
+    assert np.allclose(model.quantiles(data, rows[-5:]), frozen)
+
+
+def test_online_calibration_comparison_columns(sources):
+    from coffee.dataset import build
+    from coffee.research_models import OnlineCalibrationComparison
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[rows < 500], rows[(rows >= 520) & (rows < 540)]
+    model = OnlineCalibrationComparison(Naive(), horizon=20, fixed_end="2015-06-30", min_history_years=0)
+    table = model.fit(data, train, data["y_20"].to_numpy()[train]).predict(data, test)
+    assert set(table.columns) == {f"{k}_{m}" for k in ("low", "high", "crps") for m in OnlineCalibrationComparison.METHODS}
+    assert np.isfinite(table.to_numpy()).all()

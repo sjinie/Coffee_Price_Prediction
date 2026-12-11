@@ -15,7 +15,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .evaluate import LOOKBACK
-from .models import (CLIP, HAR_FEATURES, LEVELS, CatBoostModel, DistributionModel, ForecastCombinationModel,
+from .models import (CLIP, HAR_FEATURES, LEVELS, CatBoostModel, crps_from_shape, DistributionModel, ForecastCombinationModel,
                      HorizonDistributionModel, TargetScaledModel, _build_model_spec, _expanding_oos_splits,
                      _fit_scaler, _inner_year_folds, _transform_scaled)
 from .targets import three_class
@@ -1625,6 +1625,97 @@ class RefreshComparison:
         if not keep.any():
             raise ValueError(f"목표일이 {self.fixed_end} 이하인 학습 행이 없다")
         self.models_ = {"fixed": self._fit(data, rows[keep], y[keep]), "updated": self._fit(data, rows, y)}
+        return self
+
+    def predict(self, data, rows):
+        rows = np.asarray(rows, dtype=int)
+        y = data[f"y_{self.horizon}"].to_numpy(float)[rows]
+        out = {}
+        for method, model in self.models_.items():
+            q = model.quantiles(data, rows)
+            out[f"low_{method}"], out[f"high_{method}"] = q[:, 0], q[:, 2]
+            out[f"crps_{method}"] = model.crps(data, rows, y)
+        return pd.DataFrame(out, index=data.index[rows])
+
+
+ONLINE_WINDOW, ONLINE_MINIMUM = 504, 252  # 온라인 보정에 쓰는 확정 잔차 수(약 2년)와 최소 수(약 1년), 노트북 30
+
+
+class OnlineDistributionModel(HorizonDistributionModel):
+    """기준일까지 확정된 표본 밖 잔차로 모양 Z를 기준일마다 다시 맞추는 지평 분포 모델(노트북 30).
+
+    표본 밖 = 목표일이 train_end 뒤라 학습에 쓰지 않은 행. 기준일 t에는 목표일이 t 이하인 행의 표준화 잔차
+    (y − μ)/σ 가운데 목표일이 가장 늦은 window개로 모양을 만들고, minimum개보다 적으면 학습 때의 모양을 쓴다.
+    노트북 30에서 채택 규칙을 통과하지 못해 동결 번들은 쓰지 않는다.
+    """
+
+    @classmethod
+    def from_fitted(cls, model: HorizonDistributionModel, train_end, window: int = ONLINE_WINDOW,
+                    minimum: int = ONLINE_MINIMUM):
+        online = cls.__new__(cls)
+        online.__dict__.update(model.__dict__)  # 학습한 중심·폭·모양을 그대로 쓴다
+        online.train_end_, online.window_, online.minimum_ = pd.Timestamp(train_end), int(window), int(minimum)
+        return online
+
+    def _shapes(self, data, rows) -> list:
+        tdate = pd.to_datetime(data[f"target_date_{self.horizon}"])
+        y = data[f"y_{self.horizon}"]
+        out_of_sample = (tdate > self.train_end_) & y.notna() & data[self.features].notna().all(axis=1)
+        known = np.flatnonzero(out_of_sample.to_numpy())
+        known = known[np.argsort(tdate.to_numpy()[known], kind="stable")]
+        resid = self.residuals(data, known, y.to_numpy(float)[known]) if len(known) else np.empty(0)
+        known_dates = tdate.to_numpy()[known]
+        shapes = []
+        for r in np.asarray(rows, dtype=int):
+            k = np.searchsorted(known_dates, data.index[r].to_datetime64(), side="right")  # 기준일까지 확정된 잔차 수
+            pool = resid[max(0, k - self.window_):k]
+            shapes.append(self.shape_ if len(pool) < self.minimum_ else np.sort(pool - np.median(pool)))
+        return shapes
+
+    def quantiles(self, data, rows, levels=LEVELS) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        z = np.array([np.quantile(shape, levels) for shape in self._shapes(data, rows)]).reshape(len(mu), -1)
+        return mu[:, None] + sigma[:, None] * z
+
+    def spread(self, data, rows) -> np.ndarray:
+        return self.distribution(data, rows)[1] * np.array([np.std(shape) for shape in self._shapes(data, rows)])
+
+    def prob_up(self, data, rows) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return np.array([1 - np.searchsorted(shape, -m / s, side="right") / len(shape)
+                         for shape, m, s in zip(self._shapes(data, rows), mu, sigma)])
+
+    def crps(self, data, rows, y) -> np.ndarray:
+        mu, sigma = self.distribution(data, rows)
+        return np.array([float(crps_from_shape(m, s, shape, v))
+                         for shape, m, s, v in zip(self._shapes(data, rows), mu, sigma, np.asarray(y, dtype=float))])
+
+
+class OnlineCalibrationComparison:
+    """노트북 30: fixed_end까지 한 번 학습한 지평 분포 모델의 동결 Z와 온라인 Z를 같은 행에서 비교한다.
+
+    학습은 RefreshComparison의 '고정'과 같다(목표일이 fixed_end 이하인 학습 행, 학습 시작 min_history_years년 뒤부터의
+    연도별 표본 밖 잔차로 모양 Z). 온라인은 같은 학습 모델에 HorizonDistributionModel.enable_online만 켠 것이다.
+    predict는 방식마다 80% 범위의 끝과 행별 CRPS를 낸다. 타깃 열은 CRPS와 확정 잔차를 계산할 때만 읽는다.
+    """
+    name = "OnlineCalibrationComparison"
+    METHODS = ("frozen", "online")
+
+    def __init__(self, mean_model, horizon: int, fixed_end: str, min_history_years: int = 3):
+        self.mean_model = _build_model_spec(mean_model)
+        self.horizon, self.fixed_end, self.min_history_years = int(horizon), str(fixed_end), int(min_history_years)
+        self.features = list(dict.fromkeys(list(self.mean_model.features) + list(HAR_FEATURES)))
+
+    def fit(self, data, rows, y):
+        rows, y = np.asarray(rows, dtype=int), np.asarray(y, dtype=float)
+        tdate = pd.to_datetime(data[f"target_date_{self.horizon}"]).to_numpy()[rows]
+        keep = tdate <= np.datetime64(pd.Timestamp(self.fixed_end))
+        if not keep.any():
+            raise ValueError(f"목표일이 {self.fixed_end} 이하인 학습 행이 없다")
+        start = int(data.index[rows[keep]].year.min()) + self.min_history_years
+        frozen = HorizonDistributionModel(copy.deepcopy(self.mean_model), self.horizon).fit_oos_calibrated(
+            data, rows[keep], y[keep], target_date_col=f"target_date_{self.horizon}", start_year=start)
+        self.models_ = {"frozen": frozen, "online": OnlineDistributionModel.from_fitted(frozen, self.fixed_end)}
         return self
 
     def predict(self, data, rows):
