@@ -290,6 +290,8 @@ Yahoo `KC=F`는 근월물을 이어 붙인 값이라 월물이 바뀌는 날 두
 
 - **범위 폭 (`28_garch_width.ipynb` → `results/garch_width.json`).** `research_models.WidthDistributionModel`은 `HorizonDistributionModel`을 상속해 폭 σ(x)만 HAR·GARCH·기하평균 중에서 고른다. `WidthComparison`은 'blend'를 한 번 학습하고 width만 바꿔 세 후보의 중심 μ를 똑같이 둔다. 평가 구간은 `28-width-h`(`period_openings.jsonl` 34–36행)다. 채택 규칙 3에서 탈락해 동결 번들은 쓰지 않으므로, 서빙 모듈(`models.py`)은 바꾸지 않았다.
 
+- **학습 마감 비교 (`29_refreeze_train_end.ipynb` → `results/refreeze_train_end.json`).** `research_models.RefreshComparison`은 같은 지평 분포 모델을 두 방식으로 학습해 같은 행에서 비교한다. '고정'은 `fixed_end`까지 목표일이 끝난 행만, '갱신'은 그해 학습 행 전부를 쓴다. 평가 구간은 `29-refresh-h`(`period_openings.jsonl` 37–39행)다. 규칙을 통과하지 못해 학습 마감 계약(`train_end ≤ 2021-12-31`, `test_portfolio`)과 동결 번들을 그대로 둔다. 노트북의 동결 셀은 통과했을 때만 실행되며, 이번에는 실행되지 않았다.
+
 ### 후보 소스의 시점 규칙
 
 조사한 다섯 후보(투기 포지션, 달러 인덱스, 원월물 가격, 브라질 수출량, 거래소 인증 재고)와 VIX를 무료·2005년 무렵부터의 이력·공개 시점 확인 가능이라는 조건으로 비교한 표는 노트북 12에 있다. 수집기까지 넣은 것은 셋이다. 후보 소스는 `source_jobs()`가 아니라 `candidate_jobs()`에 두었다. 운영 `pipeline.daily`는 목록의 파일이 하나라도 없으면 멈추므로, 같은 목록에 넣으면 새 소스의 첫 수집 실패가 운영 예측을 멈춘다. `python -m coffee.sources`가 운영 소스와 후보 소스를 함께 받고, 소스별 상태와 마지막 날짜를 출력하며, 가격의 마지막 날짜가 마감된 최신 거래일과 같고 실패한 소스가 없을 때만 종료 코드 0을 돌려준다. 파일은 `data/sources/candidate_*.parquet`이다.
