@@ -14,7 +14,8 @@ export const FEATURE_GROUP_LABELS = {
   colombia_climate: '콜롬비아 기후', cycle_enso: '주기·ENSO',
 }
 
-// 노트북 22: HAR 변동성 모델의 직전 변동성 대비 RMSE 감소율(%). 분포 모델의 기준선(B1)이 이 폭을 쓴다.
+// 노트북 22: 연구용 HAR 기준선(Ridge, 미래 실현 변동성의 로그를 직접 예측)의 직전 변동성 대비 RMSE 감소율(%).
+// B1과 서빙 폭은 같은 HAR 입력을 쓰지만 h일 수익률의 CRPS로 학습한 다른 추정량이다.
 export const VOLATILITY = [
   { horizon: 20, dev: 15.03, holdout: 19.7 },
   { horizon: 60, dev: 8.88, holdout: 8.0 },
@@ -88,7 +89,7 @@ export const NOTES = {
   },
 }
 
-export const VOLATILITY_NOTE = '기준선(B1)의 폭은 HAR 변동성 예측이다. 연도별 재학습(walk-forward) 평가에서 직전 변동성(log_vol_h) 대비 RMSE 감소율(%)은 탐색(2012–2021) 4.9–15.0%, 평가(2022–2026) 20·60일 8.0–19.7%, 120일 −23.1%였다(노트북 22). 동결 모델(2026-12-08b)의 학습 마감일은 2021-12-31이다.'
+export const VOLATILITY_NOTE = 'HAR 입력(최근 5·20·60일 변동성)으로 미래 실현 변동성을 직접 맞히는 연구용 Ridge 기준선의 성적이다. 연도별 재학습(walk-forward) 평가에서 직전 변동성(log_vol_h) 대비 RMSE 감소율(%)은 탐색(2012–2021) 4.9–15.0%, 평가(2022–2026) 20·60일 8.0–19.7%, 120일 −23.1%였다(노트북 22). 기준선(B1)과 동결 모델(2026-12-08b, 학습 마감 2021-12-31)의 범위 폭은 같은 HAR 입력을 쓰지만 h일 수익률의 CRPS로 학습한 별도 추정량이다.'
 
 // 시행착오 장의 결정 기록: 방향을 바꾼 순간을 시간 순서로. 출처는 docs/experiment_ledger.md '방향이 바뀐 순간'
 export const DECISIONS = [
