@@ -1395,6 +1395,116 @@ class DistributionEvalModel:
         }, index=data.index[rows])
 
 
+EWMA_LAMBDA = 0.94  # RiskMetrics(1996)가 일간 자료에 권한 감쇠 계수
+
+
+def ewma_variance(returns: pd.Series, lam: float = EWMA_LAMBDA) -> pd.Series:
+    """EWMA 분산 σ²_{t+1|t} = λ·σ²_{t|t−1} + (1−λ)·r_t². t일 값은 t일까지의 수익률로 낸 다음 날 분산이다.
+
+    결측 수익률(월물 교체일·종가 없는 날)은 건너뛰고 직전 값을 잇는다.
+    """
+    r = returns.dropna()
+    var = (r ** 2).ewm(alpha=1 - lam, adjust=False).mean()
+    return var.reindex(returns.index).ffill()
+
+
+def garch11_variance(returns, omega: float, alpha: float, beta: float, start_var: float) -> np.ndarray:
+    """GARCH(1,1) 조건부 분산 s2[t+1] = ω + α·r_t² + β·s2[t] (s2[0] = start_var). 길이는 len(returns) + 1이다.
+
+    s2[t]는 r_0..r_{t−1}만으로 낸 r_t의 분산이고, 마지막 값은 다음 날의 분산 예측이다.
+    """
+    from scipy.signal import lfilter
+
+    r = np.asarray(returns, dtype=float)
+    # 위 점화식을 1차 IIR 필터로 계산한다(파이썬 반복문과 같은 값, tests/test_models.py가 확인)
+    rest = lfilter([1.0], [1.0, -beta], omega + alpha * r ** 2, zi=[beta * start_var])[0]
+    return np.concatenate([[start_var], rest])
+
+
+def garch11_fit(returns) -> tuple[float, float, float]:
+    """정규분포 가정 GARCH(1,1)의 최대우도 추정 (ω, α, β). returns는 평균을 뺀 일간 수익률이다.
+
+    정상성 조건 α + β < 1을 제약으로 둔다. 최적화가 실패하면 RuntimeError.
+    """
+    from scipy.optimize import minimize
+
+    r = np.asarray(returns, dtype=float)
+    var0 = float(r.var())
+
+    def negative_loglik(theta):
+        s2 = garch11_variance(r, *theta, start_var=var0)[:-1]
+        return 0.5 * float(np.sum(np.log(s2) + r ** 2 / s2))
+
+    result = minimize(negative_loglik, x0=[0.05 * var0, 0.05, 0.90], method="SLSQP",
+                      bounds=[(1e-6 * var0, None), (0.0, 1.0), (0.0, 1.0)],
+                      constraints=[{"type": "ineq", "fun": lambda t: 0.999 - t[1] - t[2]}])
+    if not result.success:
+        raise RuntimeError(f"GARCH(1,1) 추정 실패: {result.message}")
+    return tuple(float(v) for v in result.x)
+
+
+def garch11_mean_variance(next_var, omega: float, alpha: float, beta: float, horizon: int):
+    """앞으로 h일 조건부 분산의 평균. k일 뒤 분산은 장기 분산 ω/(1−α−β)로 (α+β)^(k−1)씩 되돌아간다."""
+    persistence = alpha + beta
+    long_run = omega / (1 - persistence)
+    decay = (1 - persistence ** horizon) / ((1 - persistence) * horizon)
+    return long_run + (np.asarray(next_var, dtype=float) - long_run) * decay
+
+
+class VolatilityPanel:
+    """노트북 27의 변동성 후보 7개를 같은 행에서 한 번에 학습·예측한다.
+
+    타깃은 v_h = log(다음 h거래일 일간 수익률의 표준편차). predict는 후보마다 한 열인 표를 돌려준다:
+    naive(직전 h일 변동성), mean(학습 평균), ewma, garch, har, harx(HAR + 외부 요인), combo(ewma·garch·har 평균).
+    EWMA·GARCH는 data["ret"]를 기준일까지 걸러 쓰므로 기준일 뒤의 수익률을 보지 않는다.
+    """
+    name = "VolatilityPanel"
+    COLUMNS = ["naive", "mean", "ewma", "garch", "har", "harx", "combo"]
+
+    def __init__(self, horizon: int, naive_col: str, extra_features=(), target_date_col: str | None = None,
+                 lam: float = EWMA_LAMBDA, har_alpha: float = 1.0):
+        self.horizon, self.naive_col, self.lam, self.har_alpha = int(horizon), naive_col, lam, har_alpha
+        self.extra_features, self.target_date_col = list(extra_features), target_date_col
+        self.features = list(dict.fromkeys(HAR_FEATURES + [naive_col] + self.extra_features))
+
+    def fit(self, data, rows, y):
+        y = np.asarray(y, dtype=float)
+        self.mean_ = float(y.mean())
+        self.har_ = RidgeModel(HAR_FEATURES, alpha=self.har_alpha).fit(data, rows, y)
+        self.harx_ = RidgeModel(HAR_FEATURES + self.extra_features, alpha=self.har_alpha).fit(data, rows, y)
+        # GARCH는 학습 구간(첫 학습 기준일 ~ 학습 행의 마지막 목표일)의 수익률로만 추정한다.
+        # 목표일 열이 없으면 마지막 학습 기준일까지. 다른 후보와 같은 학습 창을 쓴다(노트북 27 사전 등록)
+        dates = pd.to_datetime(data[self.target_date_col]).iloc[rows] if self.target_date_col else data.index[rows]
+        window = (data.index >= data.index[rows].min()) & (data.index <= dates.max())
+        known = data.loc[window, "ret"].dropna()
+        self.ret_mean_ = float(known.mean())
+        scaled = (known.to_numpy() - self.ret_mean_) * 100  # % 단위로 바꿔 최적화를 안정시킨다
+        self.start_var_ = float(scaled.var())
+        self.garch_ = garch11_fit(scaled)
+        return self
+
+    def _garch_log_vol(self, data, rows):
+        r = data["ret"].dropna()
+        s2 = garch11_variance((r.to_numpy() - self.ret_mean_) * 100, *self.garch_, start_var=self.start_var_)
+        next_var = pd.Series(s2[1:], index=r.index).reindex(data.index).ffill().to_numpy()[rows]
+        mean_var = garch11_mean_variance(next_var, *self.garch_, horizon=self.horizon)
+        return np.log(np.sqrt(mean_var) / 100)
+
+    def predict(self, data, rows):
+        ewma = np.log(np.sqrt(ewma_variance(data["ret"], self.lam).to_numpy()[rows]))
+        garch = self._garch_log_vol(data, rows)
+        har = self.har_.predict(data, rows)
+        return pd.DataFrame({
+            "naive": data[self.naive_col].to_numpy(float)[rows],
+            "mean": np.full(len(rows), self.mean_),
+            "ewma": ewma,
+            "garch": garch,
+            "har": har,
+            "harx": self.harx_.predict(data, rows),
+            "combo": (ewma + garch + har) / 3,
+        }, index=data.index[rows])
+
+
 RESEARCH_MODELS = {
     "RandomForestModel": RandomForestModel,
     "RandomForestClassifierModel": RandomForestClassifierModel,

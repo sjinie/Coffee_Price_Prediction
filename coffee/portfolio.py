@@ -1,6 +1,6 @@
 """포트폴리오 화면에 쓰는 연구 자료를 만든다.
 
-API로 바로 읽을 수 없는 것(노트북 05의 뉴스 시차 상관, 원자료 요약, 피처 묶음, 평가 구간,
+API로 바로 읽을 수 없는 것(노트북 05의 뉴스 시차 상관, 원자료 요약, 피처 묶음, 평가 구간, 노트북 26·27의 영향 요인·변동성 비교,
 노트북 18–22 결과, 환율 오류 시세)을 담는다. 예측 방법(피처, 평가 구간, 동결 모델)을 바꾸면
 노트북을 다시 실행한 뒤 이것도 다시 실행하고 frontend/src/research.js의 문장도 함께 고친다.
 
@@ -114,6 +114,45 @@ def notebook_results() -> dict:
     }
 
 
+def insight_results() -> dict:
+    """노트북 26(영향 요인)과 27(시계열 모형 비교)의 결과 가운데 영향 요인·변동성 장에 쓰는 것."""
+    d26 = json.loads((RESULTS / "price_drivers.json").read_text(encoding="utf-8"))
+    d27 = json.loads((RESULTS / "time_series_models.json").read_text(encoding="utf-8"))
+    r3 = lambda v: round(float(v), 3)
+    ic = {(row["feature"], row["지평"]): row for row in d26["ic"]}
+    verdict = {row["feature"]: row["판정"] for row in d26["종합"]}
+    robust = {(row["feature"], row["지평"]) for row in d26["ic_사후점검"]["민감도"] if row["견고"]}  # 블록 2h·3h에서도 유의
+    factors = [{
+        "feature": row["feature"], "name": row["요인"], "group": row["묶음"],
+        "beta": r3(row["표준화 계수"]), "low": r3(row["95% 하한"]), "high": r3(row["95% 상한"]), "q": r3(row["BH q"]),
+        "ic": {str(h): r3(ic[(row["feature"], h)]["ic"]) for h in HORIZONS},
+        "ic_sig": [h for h in HORIZONS if ic[(row["feature"], h)]["significant"]],
+        "ic_robust": [h for h in HORIZONS if (row["feature"], h) in robust],
+        "verdict": verdict[row["feature"]],
+    } for row in d26["동시_회귀"]["요인"]]
+    volatility = {
+        period: {h: {name: round(float(scores[name]["vs_naive_pct"]), 1) for name in d27["labels"]}
+                 for h, scores in d27["변동성"][period].items()}
+        for period in ("탐색", "평가")
+    }
+    return {
+        "drivers": {
+            "months": d26["구간"]["months"], "r2": r3(d26["동시_회귀"]["r2"]), "factors": factors,
+            "groups": [{"group": g["묶음"], "dr2": r3(g["ΔR²"]), "p": round(float(g["p"]), 4)} for g in d26["동시_회귀"]["묶음"]],
+            "placebo_rate": round(float(d26["ic_사후점검"]["위약_유의_비율"]), 3),
+            "serving_important": [{"horizon": x["지평"], "group": x["묶음"], "years": x["양수연도"], "pct": round(float(x["평균"]), 1)}
+                                  for x in d26["모델_중요도"]["서빙_중요도"] if x["중요"]],
+        },
+        "time_series": {
+            "flow": [{"k": x["지평(개월)"], "model": x["모델"], "rmse_pct": round(float(x["RW 대비 RMSE(%)"]), 1),
+                      "dm_p": round(float(x["DM p"]), 3), "hit": round(float(x["방향 적중률"]), 3)} for x in d27["가격_흐름"]["표"]],
+            "volatility": volatility,
+            "garch_half_life": round(float(d27["garch_모수_2006_2021"]["half_life_days"]), 1),
+            "replace_har": [x["모델"] for x in d27["변동성"]["판정"] if x["HAR 교체 후보"]],
+        },
+    }
+
+
 def fx_spikes(sources: dict) -> dict:
     """페소 환율 원자료와 이상치 규칙(features.clean_sources)이 바꾼 날. 시행착오 그림에 쓴다."""
     raw = sources["fx_cop"].set_index("date")["close"][FX_WINDOW[0]:FX_WINDOW[1]]
@@ -153,6 +192,7 @@ def build() -> dict:
         },
         "moves": horizon_moves(data),
         "results": notebook_results(),
+        "insights": insight_results(),
         "fx_cop": fx_spikes(sources),
     }
 

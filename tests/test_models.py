@@ -435,3 +435,63 @@ def test_distribution_eval_wrapper_and_oos_calibration_are_causal(sources):
         m1.crps(data, tr_rows[:20], data["y_20"].to_numpy()[tr_rows[:20]]),
         crps_from_shape(*m1.distribution(data, tr_rows[:20]), m1.shape_, data["y_20"].to_numpy()[tr_rows[:20]]),
     )
+
+
+def _simulate_garch(n, omega, alpha, beta, seed=0):
+    rng = np.random.default_rng(seed)
+    r, var = np.empty(n), omega / (1 - alpha - beta)
+    for t in range(n):
+        r[t] = np.sqrt(var) * rng.standard_normal()
+        var = omega + alpha * r[t] ** 2 + beta * var
+    return r
+
+
+def test_garch11_filter_matches_loop_and_fit_recovers_parameters():
+    from coffee.research_models import garch11_fit, garch11_mean_variance, garch11_variance
+
+    r = _simulate_garch(6000, omega=0.05, alpha=0.08, beta=0.90)
+    s2 = garch11_variance(r, 0.05, 0.08, 0.90, start_var=1.0)
+    loop = [1.0]
+    for value in r:
+        loop.append(0.05 + 0.08 * value ** 2 + 0.90 * loop[-1])
+    assert np.allclose(s2, loop)
+
+    omega, alpha, beta = garch11_fit(r)
+    assert abs(alpha - 0.08) < 0.03 and abs(beta - 0.90) < 0.04 and alpha + beta < 1
+    # 1일 평균은 다음 날 분산 그대로, 아주 긴 지평은 장기 분산으로 수렴한다
+    assert np.isclose(garch11_mean_variance(3.0, omega, alpha, beta, 1), 3.0)
+    assert np.isclose(garch11_mean_variance(3.0, omega, alpha, beta, 100000), omega / (1 - alpha - beta), rtol=1e-3)
+    # 중간 지평은 k일 뒤 분산 예측 LR + (α+β)^(k−1)(σ²−LR)를 1..h일 평균한 값과 같다
+    long_run = omega / (1 - alpha - beta)
+    brute = np.mean([long_run + (alpha + beta) ** (k - 1) * (3.0 - long_run) for k in range(1, 21)])
+    assert np.isclose(garch11_mean_variance(3.0, omega, alpha, beta, 20), brute)
+
+
+def test_volatility_panel_uses_only_returns_known_at_origin(sources):
+    from coffee.dataset import build
+    from coffee.research_models import VolatilityPanel
+
+    data = build(sources)
+    data["v_20"] = np.log(data["ret"].rolling(20, min_periods=19).std().shift(-20))
+    rows = np.flatnonzero((data[HAR_FEATURES + ["v_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[(rows >= 60) & (rows < 300)], rows[(rows >= 320) & (rows < 340)]
+    y = data["v_20"].to_numpy()
+    panel = VolatilityPanel(20, "log_vol_20", target_date_col="target_date_20").fit(data, train, y[train])
+    panel.garch_ = (0.05, 0.08, 0.90)  # 합성 수익률은 군집이 없어 추정 α가 0이다. 과거에 반응하는 모수로 바꿔 검사한다
+    full = panel.predict(data, test)
+    assert list(full.columns) == VolatilityPanel.COLUMNS and np.isfinite(full.to_numpy()).all()
+
+    # 기준일 t까지만 남긴 자료로 낸 예측이 전체 자료로 낸 예측과 같다(수익률이 없는 기준일 포함)
+    gap = next(int(r) for r in rows if r > 340 and np.isnan(data["ret"].iloc[r]))
+    for t in list(test) + [gap]:
+        alone = panel.predict(data.iloc[:t + 1], np.array([t]))
+        assert np.allclose(alone[["ewma", "garch"]].to_numpy(), panel.predict(data, np.array([t]))[["ewma", "garch"]].to_numpy())
+
+    # GARCH는 학습 창(첫 학습 기준일 ~ 마지막 목표일) 밖의 수익률을 보지 않는다
+    last_target = pd.to_datetime(data["target_date_20"]).iloc[train].max()
+    outside = (data.index < data.index[train[0]]) | (data.index > last_target)
+    changed = data.copy()
+    changed.loc[outside, "ret"] = changed.loc[outside, "ret"] * 5
+    refit = VolatilityPanel(20, "log_vol_20", target_date_col="target_date_20").fit(changed, train, y[train])
+    base = VolatilityPanel(20, "log_vol_20", target_date_col="target_date_20").fit(data, train, y[train])
+    assert refit.garch_ == base.garch_ and refit.ret_mean_ == base.ret_mean_ and refit.start_var_ == base.start_var_

@@ -77,8 +77,14 @@ test('Why 섹션: 장은 문제 정의부터 의사결정까지 정한 순서이
   const { default: WhySection } = await server.ssrLoadModule('/src/components/WhySection.vue')
   const html = await renderToString(createSSRApp(WhySection, { allPrices: [], weather: null }))
   const sides = [...html.matchAll(/<p class="side">([^<]+)<\/p>/g)].map(m => m[1])
-  assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '뉴스 분석', '평가', '결과', '시행착오', '의사결정'])
-  assert.equal([...html.matchAll(/<dl class="qmj">/g)].length, 8)
+  assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '영향 요인', '뉴스 분석', '평가', '결과', '변동성 예측', '시행착오', '의사결정'])
+  assert.equal([...html.matchAll(/<dl class="qmj">/g)].length, 10)
+  // 영향 요인 장은 네 방법 중 하나라도 확인된 요인만 그림의 행으로 그리고, 확인되지 않은 요인은 넣지 않는다
+  const rowLabels = [...html.matchAll(/<text class="direct-label strong"[^>]*>([^<]+)<\/text>/g)].map(m => m[1])
+  for (const name of ['브라질 고온', '헤알 환율', '투기 순포지션', '헤알 환율 · 120일', '미국 금리 · 20일']) {
+    assert.ok(rowLabels.includes(name), `그림 행에 ${name}이(가) 없다`)
+  }
+  assert.doesNotMatch(html, /ENSO 상태/)
 })
 
 test('CRPS 막대: 값이 ±1% 안이면 0.5 간격 눈금을 소수로 적어 같은 글자가 겹치지 않는다', async () => {
@@ -125,5 +131,5 @@ test('Why 섹션: 활성 모델이 연구 버전과 다르면 평가 차트를 �
     assert.ok(!rolloutHtml.includes(staleValue), `이전 모델 값 ${staleValue}가 새 기간 화면에 노출됨`)
   }
   const sides = [...rolloutHtml.matchAll(/<p class="side">([^<]+)<\/p>/g)].map(m => m[1])
-  assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '뉴스 분석', '평가', '결과', '시행착오', '의사결정'])
+  assert.deepEqual(sides, ['문제 정의', '데이터 탐색', '피처 선택', '영향 요인', '뉴스 분석', '평가', '결과', '변동성 예측', '시행착오', '의사결정'])
 })
