@@ -34,9 +34,9 @@ const leading = D.factors.flatMap(f => f.ic_robust.map(h => `${f.name} ${h}일 $
         <div>
           <h3 class="h4">핵심 요인</h3>
           <dl class="facts-list compact">
-            <div><dt>같은 달 가격과 함께 움직임(표준화 계수)</dt><dd>{{ concurrent.map(f => `${f.name} ${formatSigned(f.beta, 2)}`).join(', ') }}</dd></div>
-            <div><dt>몇 달 뒤 가격을 미리 알려 줌(순위 상관)</dt><dd>{{ leading.join(', ') }}</dd></div>
-            <div><dt>변동 폭을 키움</dt><dd>브라질 가뭄 일수(세 지평 모두). 위험 회피 심리(VIX)는 20일에서만</dd></div>
+            <div><dt>같은 달 보정 수익률과 함께 움직임(표준화 계수)</dt><dd>{{ concurrent.map(f => `${f.name} ${formatSigned(f.beta, 2)}`).join(', ') }}</dd></div>
+            <div><dt>몇 달 뒤 보정 수익률과의 순위 상관(블록 점검을 견딘 것)</dt><dd>{{ leading.join(', ') }}</dd></div>
+            <div><dt>변동 폭과의 연관(HAR-X 분석)</dt><dd>브라질 가뭄 일수는 세 지평 모두에서 양의 연관이 뚜렷했다. 위험 회피 심리(VIX)는 20일에서만 뚜렷했고, 2006–2013 표본이 그 결과를 이끌어 2014–2021에서는 사라졌다</dd></div>
           </dl>
         </div>
       </div>
