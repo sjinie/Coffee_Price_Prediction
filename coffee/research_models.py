@@ -1598,6 +1598,46 @@ class WidthComparison:
         return pd.DataFrame(out, index=data.index[rows])
 
 
+class RefreshComparison:
+    """노트북 29: 같은 지평 분포 모델을 '고정'(fixed_end까지 한 번 학습)과 '갱신'(주어진 학습 행 전부)으로 학습해 비교한다.
+
+    walk_forward·open_period가 해마다 넘기는 학습 행 가운데 목표일이 fixed_end 이하인 행만 고정에 쓴다.
+    두 방식 모두 fit_oos_calibrated로 학습 자료 안의 연도별 표본 밖 잔차(학습 시작 min_history_years년 뒤부터)를
+    모양 Z로 쓴다. predict는 방식마다 80% 범위의 끝과 행별 CRPS를 낸다. 타깃 열은 CRPS를 계산할 때만 읽는다.
+    """
+    name = "RefreshComparison"
+    METHODS = ("fixed", "updated")
+
+    def __init__(self, mean_model, horizon: int, fixed_end: str, min_history_years: int = 3):
+        self.mean_model = _build_model_spec(mean_model)
+        self.horizon, self.fixed_end, self.min_history_years = int(horizon), str(fixed_end), int(min_history_years)
+        self.features = list(dict.fromkeys(list(self.mean_model.features) + list(HAR_FEATURES)))
+
+    def _fit(self, data, rows, y):
+        start = int(data.index[rows].year.min()) + self.min_history_years
+        return HorizonDistributionModel(copy.deepcopy(self.mean_model), self.horizon).fit_oos_calibrated(
+            data, rows, y, target_date_col=f"target_date_{self.horizon}", start_year=start)
+
+    def fit(self, data, rows, y):
+        rows, y = np.asarray(rows, dtype=int), np.asarray(y, dtype=float)
+        tdate = pd.to_datetime(data[f"target_date_{self.horizon}"]).to_numpy()[rows]
+        keep = tdate <= np.datetime64(pd.Timestamp(self.fixed_end))
+        if not keep.any():
+            raise ValueError(f"목표일이 {self.fixed_end} 이하인 학습 행이 없다")
+        self.models_ = {"fixed": self._fit(data, rows[keep], y[keep]), "updated": self._fit(data, rows, y)}
+        return self
+
+    def predict(self, data, rows):
+        rows = np.asarray(rows, dtype=int)
+        y = data[f"y_{self.horizon}"].to_numpy(float)[rows]
+        out = {}
+        for method, model in self.models_.items():
+            q = model.quantiles(data, rows)
+            out[f"low_{method}"], out[f"high_{method}"] = q[:, 0], q[:, 2]
+            out[f"crps_{method}"] = model.crps(data, rows, y)
+        return pd.DataFrame(out, index=data.index[rows])
+
+
 RESEARCH_MODELS = {
     "RandomForestModel": RandomForestModel,
     "RandomForestClassifierModel": RandomForestClassifierModel,

@@ -541,3 +541,28 @@ def test_width_comparison_shares_center_and_differs_only_in_width(sources):
     assert np.isfinite(table.to_numpy()).all() and (table["crps_har"] >= 0).all()
     mus = [m.distribution(data, test)[0] for m in model.models_.values()]
     assert all(np.allclose(mus[0], mu) for mu in mus[1:])  # 중심은 세 후보가 같다
+
+
+def test_refresh_comparison_fixed_uses_only_rows_up_to_fixed_end(sources):
+    from coffee.dataset import build
+    from coffee.research_models import RefreshComparison
+
+    data = build(sources)
+    rows = np.flatnonzero((data[HAR_FEATURES + ["y_20"]].notna().all(axis=1)).to_numpy())
+    train, test = rows[rows < 500], rows[(rows >= 520) & (rows < 540)]
+    y = data["y_20"].to_numpy()
+    fixed_end = "2015-06-30"
+    model = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, min_history_years=0).fit(data, train, y[train])
+    table = model.predict(data, test)
+    assert set(table.columns) == {f"{k}_{m}" for k in ("low", "high", "crps") for m in RefreshComparison.METHODS}
+    assert np.isfinite(table.to_numpy()).all()
+
+    # 고정은 fixed_end 뒤에 목표일이 있는 학습 행을 바꿔도 그대로다
+    tdate = pd.to_datetime(data["target_date_20"])
+    later = train[(tdate.iloc[train] > pd.Timestamp(fixed_end)).to_numpy()]
+    assert len(later) > 0
+    changed = y.copy()
+    changed[later] = changed[later] + 0.3
+    again = RefreshComparison(Naive(), horizon=20, fixed_end=fixed_end, min_history_years=0).fit(data, train, changed[train])
+    assert np.allclose(again.predict(data, test)["crps_fixed"], table["crps_fixed"])
+    assert not np.allclose(again.predict(data, test)["low_updated"], table["low_updated"])
