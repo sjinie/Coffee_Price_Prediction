@@ -159,14 +159,19 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
 
 
 def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
-    """가격·기상·과거 기사와, 모델이 배우지 않은 기간의 예측을 채운다."""
+    """가격·기상·과거 기사와, 모델이 배우지 않은 기간의 예측을 채운다.
+
+    가장 최근 거래일은 비워 둔다. 여기서 backfill로 적으면 daily가 그날의 예측을 live로 남기지 못한다.
+    """
+    now = now or datetime.now(timezone.utc)
     sources = load_sources()
-    sources["prices"] = closed_prices(sources["prices"], now or datetime.now(timezone.utc))
+    sources["prices"] = closed_prices(sources["prices"], now)
     data = build_dataset(sources)
     models, version, train_end = _load_and_activate(conn)
     steps = [{"step": "prices", "upserted": store_prices(conn, sources["prices"], data)},
              store_weather(conn, sources, since=SETTINGS["collect_start"])]
-    origins = np.flatnonzero((data.index > train_end) & data["close"].notna().to_numpy())
+    latest, _ = scheduled_time(now)
+    origins = np.flatnonzero((data.index > train_end) & (data.index < latest) & data["close"].notna().to_numpy())
     inserted = db.insert_forecasts(conn, make_forecasts(data, origins, models, version, "backfill"), replace=True)
     steps.append({"step": "forecast", "origins": len(origins), "inserted": inserted})
     archive = DATA_DIR / "news" / "headlines.parquet"  # 노트북 03이 쓰는 과거 기사. 없으면 뉴스는 매일 쌓이는 것부터 보인다

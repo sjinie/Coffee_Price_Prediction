@@ -204,6 +204,14 @@ def test_backfill_fills_only_the_period_the_model_never_saw(monkeypatch, daily_s
     assert min(row["origin_date"] for row in daily_stubs).isoformat() == "2016-01-04"
 
 
+def test_backfill_leaves_the_latest_session_to_daily(daily_stubs):
+    # 합성 자료의 마지막 종가는 2016-12-30. 예약 시각 전이든 뒤든 그날은 daily가 live로 남길 몫이다.
+    for now in (datetime(2016, 12, 31, 2, 0, tzinfo=timezone.utc), datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc)):
+        daily_stubs.clear()
+        pipeline.backfill(FakeConn(), now)
+        assert max(row["origin_date"] for row in daily_stubs).isoformat() == "2016-12-29"
+
+
 def test_stored_prices_mark_the_days_the_contract_changed(monkeypatch, daily_stubs):
     stored = []
     monkeypatch.setattr(db, "upsert_prices", lambda conn, prices: stored.append(prices) or len(prices))
