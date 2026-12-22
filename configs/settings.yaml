@@ -47,12 +47,12 @@ news:
     - "arabica coffee (frost OR drought OR crop OR exports OR stocks)"
     - "coffee (tariff OR Conab OR Cecafe OR USDA)"
     - '"coffee prices"'
-  model: "google/gemini-decision-2"     # Vercel AI Gateway의 Decision 모델 (비교: 노트북 03). 바꾼 뒤 할 일은 docs/architecture.md
+  model: "subquadratic/subq-snap-1.3"   # Vercel AI Gateway의 Decision 모델 (비교: 노트북 03). 바꾼 뒤 할 일은 docs/architecture.md
   prompt_version: "pressure-v1"         # 질문 문구(coffee/news.py QUESTIONS)를 바꾸면 함께 올린다
-  max_articles_per_run: 100             # 건당 약 0.00004달러라 하루 최대 약 0.004달러
+  max_articles_per_run: 100             # 건당 약 0.0000075달러라 하루 최대 약 0.001달러
 
 # 일일 배치의 예약 시각(UTC). .github/workflows/daily.yml의 cron과 같아야 한다(테스트가 확인).
-# 수동 실행은 기준일의 이 시각이 지난 뒤에만 예측을 저장한다.
+# 수동 실행은 기준일의 이 시각이 지난 뒤에만 수집·예측한다.
 daily_schedule_utc: "06:17"
 
 model_version: "2026-12-22b"  # 서비스가 읽는 model_artifacts/<버전> (노트북 04에서 저장)

@@ -14,7 +14,7 @@ from .sources import load_sources
 
 OUTPUT = ROOT / "frontend" / "src" / "research-data.json"
 FX_WINDOW = ("2013-01-01", "2016-03-31")  # 페소 환율의 오류 시세 17개 가운데 11개가 이 기간에 있다
-NEWS_RUN, BUDGET_RUN = "37-news-description-gemini", "35-budget-cap-constant-width"
+NEWS_RUN, BUDGET_RUN = "32-news-description", "35-budget-cap-constant-width"
 
 
 def _opened(run: str) -> dict:
