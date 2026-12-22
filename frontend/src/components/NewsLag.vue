@@ -15,13 +15,14 @@ const cx = i => M.left + slot.value * (i + 0.5)
 const bars = computed(() => props.lag.k.map((k, i) => ({
   k, r: props.lag.r[i], d: barPath(cx(i), y(0), y(props.lag.r[i]), bw.value), side: k <= 0 ? 'past' : 'future',
 })))
+const at = k => props.lag.r[props.lag.k.indexOf(k)].toFixed(2)
 const peak = computed(() => bars.value.reduce((a, b) => (b.r > a.r ? b : a)))
 const peakX = computed(() => cx(props.lag.k.indexOf(peak.value.k)))
 </script>
 
 <template>
   <div ref="box" class="chart-box">
-    <svg :width="width" :height="H" role="img" :aria-label="`뉴스 압력과 앞뒤 날짜 수익률의 상관. 뉴스가 나온 날 ${peak.r.toFixed(2)}로 가장 크고, 다음 날부터는 우연과 구별되지 않는다.`">
+    <svg :width="width" :height="H" role="img" :aria-label="`뉴스 압력과 앞뒤 날짜 수익률의 상관. 뉴스가 나온 날 ${at(0)}, 다음 날 ${at(1)}이고, 이틀 뒤부터는 우연과 구별되지 않는다.`">
       <rect class="band-zero" :x="M.left" :width="width - M.left - M.right" :y="y(lag.band)" :height="y(-lag.band) - y(lag.band)" />
       <g class="grid"><line v-for="v in [-0.1, 0, 0.1]" :key="v" :x1="M.left" :x2="width - M.right" :y1="y(v)" :y2="y(v)" /></g>
       <g class="axis-label"><text v-for="v in [-0.1, 0, 0.1]" :key="`t${v}`" :x="M.left - 8" :y="y(v) + 4" text-anchor="end">{{ v.toFixed(1) }}</text></g>
