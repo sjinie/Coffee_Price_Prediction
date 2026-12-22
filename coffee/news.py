@@ -86,7 +86,7 @@ def ask(title: str, model: str = MODEL, retries: int = 3) -> dict | None:
                 raise NewsError(f"HTTP {response.status_code}")  # 키나 잔액 문제라 나머지 기사도 마찬가지다
             if response.status_code == 200:
                 return _parse(response.json())
-        except (requests.RequestException, KeyError, ValueError):
+        except (requests.RequestException, KeyError, ValueError, TypeError, AttributeError):
             pass  # 연결이 끊겼거나 알아볼 수 없는 답이다
         time.sleep(2 * (attempt + 1))
     return None
@@ -94,10 +94,10 @@ def ask(title: str, model: str = MODEL, retries: int = 3) -> dict | None:
 
 def _parse(body: dict) -> dict:
     answers = {answer["name"]: answer for answer in body["answers"]}
-    pressure = {p["value"]: p["probability"] for p in answers["pressure"]["probabilities"]}
-    levels = [level["probability"] for level in answers["impact"]["probabilities"]]
+    pressure = {p["value"]: float(p["probability"]) for p in answers["pressure"]["probabilities"]}
+    levels = [float(level["probability"]) for level in answers["impact"]["probabilities"]]
     return {"pressure": max(PRESSURES, key=pressure.get), **{f"p_{name}": pressure[name] for name in PRESSURES},
-            "p_market": answers["market"]["probability"], "p_new_fact": answers["new_fact"]["probability"],
+            "p_market": float(answers["market"]["probability"]), "p_new_fact": float(answers["new_fact"]["probability"]),
             "impact": sum(size * p for size, p in enumerate(levels)),  # 0 없음, 1 작음, 2 큼의 기댓값
             "cost_usd": float(body["provider_metadata"]["gateway"].get("cost") or 0)}
 

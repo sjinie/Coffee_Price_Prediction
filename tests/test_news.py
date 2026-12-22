@@ -53,7 +53,8 @@ def disconnect():
     raise news.requests.ConnectionError("끊김")
 
 
-@pytest.mark.parametrize("reply", [lambda: Fake(503), lambda: Fake(400), lambda: Fake(body={"answers": []}), disconnect])
+@pytest.mark.parametrize("reply", [lambda: Fake(503), lambda: Fake(400), lambda: Fake(body={"answers": []}), lambda: Fake(body={"answers": None}),
+                                   lambda: Fake(body=[]), lambda: Fake(body=body(market=None)), disconnect])
 def test_one_article_without_an_answer_does_not_lose_the_others(monkeypatch, reply):
     monkeypatch.setattr(news.requests, "post", lambda *args, json, **kwargs: reply() if "Frost" in json["input"] else Fake(body=body()))
     rows = news.classify([{"title": "Frost hits coffee"}, {"title": "Coffee exports fall"}])
