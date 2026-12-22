@@ -110,8 +110,6 @@ flowchart LR
 
 **새 모델을 배포한 뒤**에는 Actions에서 Daily pipeline을 `backfill`, `daily` 순서로 한 번씩 실행한다. `backfill`은 2022년부터의 예측을 채우고 가장 최근 거래일은 비워 둔다. 그 하루는 `daily`가 `live`로 남긴다.
 
-**뉴스 분류 모델이나 질문을 바꾼 뒤**에는 보관한 기사(`data/news/headlines.parquet`)를 새 모델로 다시 분류하고, 그 파일이 있는 컴퓨터에서 `backfill`을 돌린다. Actions에는 이 파일이 없고, `daily`는 최근 7일의 기사만 다시 묻기 때문이다. 다른 모델이 분류한 보관 파일은 넣지 않는다.
-
 **되돌리기.** 문제가 된 커밋을 `git revert`해 `main`에 병합하면 이전 코드가 다시 배포된다. 스키마에서 지운 열까지 되살려야 하면 서버에서 `sudo -i`로 백업을 새 이름의 DB에 먼저 복원해 비교한다.
 
 ```bash

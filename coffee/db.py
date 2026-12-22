@@ -99,18 +99,12 @@ def insert_forecasts(conn, rows: list[dict], replace: bool = False) -> int:
 
 
 def insert_news(conn, rows: list[dict]) -> int:
-    """제목마다 한 번만 쓴다. 모델이나 질문이 바뀌었을 때만 새 분류로 바꾼다(한 화면에 두 모델의 답이 섞이지 않게)."""
-    updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in NEWS_COLUMNS[1:])
-    return _insert(conn, "news", NEWS_COLUMNS, rows,
-                   f"(title_hash) DO UPDATE SET {updates} "
-                   f"WHERE (news.model, news.prompt_version) <> (EXCLUDED.model, EXCLUDED.prompt_version)")
+    return _insert(conn, "news", NEWS_COLUMNS, rows)
 
 
-def known_news(conn, since: date, model: str, prompt_version: str) -> set[str]:
-    """since 이후에 나온 기사 가운데 이 모델과 질문으로 이미 분류한 제목의 해시."""
-    return {row["title_hash"] for row in conn.execute(
-        "SELECT title_hash FROM news WHERE published_at >= %s AND model = %s AND prompt_version = %s",
-        (since, model, prompt_version))}
+def known_news(conn, since: date) -> set[str]:
+    """since 이후에 나온 기사 가운데 이미 분류한 제목의 해시."""
+    return {row["title_hash"] for row in conn.execute("SELECT title_hash FROM news WHERE published_at >= %s", (since,))}
 
 
 def start_run(conn, command: str) -> int:

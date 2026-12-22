@@ -126,22 +126,13 @@ def test_backfill_replace_updates_backfill_without_overwriting_live(conn):
     assert stored == {date(2026, 9, 29): ("backfill", 0.2), date(2026, 9, 30): ("live", 0.6)}
 
 
-def test_news_is_relabelled_only_when_the_model_changes(conn):
-    db.insert_news(conn, [news("a", "2026-09-29"), news("b", "2026-09-29")])
-    assert db.insert_news(conn, [news("a", "2026-09-29", "down")]) == 0  # 같은 모델의 두 번째 답은 버린다
-    assert db.insert_news(conn, [{**news("a", "2026-09-29", "down"), "model": "m2"}]) == 1
-    labels = {row["title"]: (row["pressure"], row["model"]) for row in conn.execute("SELECT * FROM news")}
-    assert labels == {"a": ("down", "m2"), "b": ("up", "m")}
-    assert db.known_news(conn, date(2026, 9, 1), "m2", "v") == {"a"}  # b는 새 모델에 다시 묻는다
-
-
 def test_daily_pressure_averages_only_important_news_by_new_york_day(conn):
     rows = [news("a", "2026-09-29 15:00"), news("b", "2026-09-30 02:00", "down"),   # 뉴욕은 아직 9/29
             news("c", "2026-09-29 16:00", "down", important=False), news("d", "2026-09-29 17:00", market=0.1, important=False),
             news("e", "2026-09-30 15:00", "none", important=False)]
     assert db.insert_news(conn, rows) == 5
     assert db.insert_news(conn, rows[:1]) == 0  # 같은 제목은 한 번만
-    assert db.known_news(conn, date(2026, 9, 30), "m", "v") == {"b", "e"}
+    assert db.known_news(conn, date(2026, 9, 30)) == {"b", "e"}
     stored = db.read_news(conn, date(2026, 9, 1))
     assert {row["title"] for row in stored["articles"]} == {"a", "b", "c", "e"}  # 원자재 시장 기사가 아닌 d는 화면에 보내지 않는다
     first, second = stored["daily"]
