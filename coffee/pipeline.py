@@ -83,7 +83,7 @@ def update_news(conn, now: datetime) -> dict:
     since = today - timedelta(days=NEWS_LOOKBACK_DAYS)
     found = {article["title_hash"]: article for query in SETTINGS["news"]["queries"]
              for article in news.fetch_google_news(query, since, today + timedelta(days=1)) if news.is_coffee(article["title"])}
-    known = db.known_news(conn, since - timedelta(days=1))
+    known = db.known_news(conn, since - timedelta(days=1), news.MODEL, news.PROMPT_VERSION)
     new = sorted((article for key, article in found.items() if key not in known),
                  key=lambda article: article["published_at"], reverse=True)[: SETTINGS["news"]["max_articles_per_run"]]
     labelled = news.classify(new)
@@ -176,7 +176,7 @@ def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
     steps.append({"step": "forecast", "origins": len(origins), "inserted": inserted})
     archive = DATA_DIR / "news" / "headlines.parquet"  # 노트북 03이 쓰는 과거 기사. 없으면 뉴스는 매일 쌓이는 것부터 보인다
     if archive.exists():
-        rows = pd.read_parquet(archive).query("p_market >= 0.5").to_dict("records")
+        rows = pd.read_parquet(archive).to_dict("records")
         steps.append({"step": "news_archive", "articles": len(rows), "inserted": db.insert_news(conn, rows)})
     conn.commit()
     return EXIT_OK, steps

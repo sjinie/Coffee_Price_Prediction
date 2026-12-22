@@ -74,7 +74,7 @@ FROM forecasts f
 JOIN prices p ON p.date = f.target_date
 WHERE f.price_low IS NOT NULL;
 
--- Decision 모델이 분류한 커피 기사 제목. 이전 모델의 분류는 news_articles에 그대로 두고 쓰지 않는다.
+-- Decision 모델이 분류한 커피 기사 제목. 모델이나 질문이 바뀌면 새 분류로 바꾼다.
 CREATE TABLE IF NOT EXISTS news (
     title_hash     text PRIMARY KEY,               -- 소문자로 바꾼 제목의 sha256
     title          text NOT NULL,

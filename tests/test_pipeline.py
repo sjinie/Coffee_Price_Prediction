@@ -72,7 +72,7 @@ def test_update_news_asks_only_about_new_coffee_titles(monkeypatch):
     monkeypatch.setattr(news, "fetch_google_news", lambda query, start, end: found)
     monkeypatch.setattr(news, "classify", lambda articles: asked.extend(articles) or [
         {**article, "important": True, "cost_usd": 0.00001} for article in articles[:1]])
-    monkeypatch.setattr(db, "known_news", lambda conn, since: {news.title_hash(titles[2])})
+    monkeypatch.setattr(db, "known_news", lambda conn, since, model, prompt_version: {news.title_hash(titles[2])})
     monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows))
     step = update_news(FakeConn(), now)
     assert [article["title"] for article in asked] == [titles[1], titles[0]]  # 최신부터, 이미 분류한 제목과 커피가 아닌 제목은 빼고
@@ -220,11 +220,10 @@ def test_stored_prices_mark_the_days_the_contract_changed(monkeypatch, daily_stu
     assert prices.loc["2015", "roll_day"].sum() == 5  # 3·5·7·9·12월물. 날짜 규칙은 test_prices.py가 확인한다
 
 
-def test_backfill_loads_only_market_news_from_the_archive(monkeypatch, daily_stubs):
+def test_backfill_loads_the_news_archive(monkeypatch, daily_stubs):
     stored = []
     monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows) or len(rows))
     (pipeline.DATA_DIR / "news").mkdir()
-    pd.DataFrame({"title": ["Frost hits coffee", "Best coffee shops"], "p_market": [0.9, 0.1]}).to_parquet(
-        pipeline.DATA_DIR / "news" / "headlines.parquet")
+    pd.DataFrame({"title": ["Frost hits coffee", "Best coffee shops"]}).to_parquet(pipeline.DATA_DIR / "news" / "headlines.parquet")
     pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
-    assert [row["title"] for row in stored] == ["Frost hits coffee"]
+    assert len(stored) == 2  # 시장 기사가 아닌 것도 넣는다. 화면에 보일 때 거른다(db.read_news)
