@@ -6,12 +6,12 @@
 
 ```mermaid
 flowchart LR
-  subgraph GitHub Actions · 하루 한 번
+  subgraph actions["GitHub Actions · 하루 한 번"]
     S[수집<br/>sources.py] --> F[정리와 입력<br/>features.py]
     F --> M[예측<br/>model.py]
     N[뉴스 분류<br/>news.py]
   end
-  subgraph 서버 · Azure VM
+  subgraph vm["서버 · Azure VM"]
     P[(PostgreSQL)] --> A[API<br/>api.py] --> W[화면<br/>frontend/]
   end
   M --> P
