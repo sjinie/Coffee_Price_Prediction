@@ -62,9 +62,9 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
       <p v-if="failed && !news" class="cap" role="status">뉴스를 불러오지 못했습니다. <button class="text-button" type="button" @click="emit('retry')">다시 시도</button></p>
       <div class="pair news-why">
         <figure>
-          <h3 class="h4">다음 날부터는 관계가 없다</h3>
+          <h3 class="h4">다음 날부터는 우연과 구별되지 않는다</h3>
           <NewsLag :lag="RESEARCH.news.lag" />
-          <figcaption class="cap">중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관, 2022–2026년. 옅은 띠 안은 우연과 구별되지 않는다.</figcaption>
+          <figcaption class="cap">중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관, 2022–2026년. 옅은 띠 안이 우연과 구별되지 않는 크기다.</figcaption>
         </figure>
         <dl class="facts-list"><div v-for="item in NEWS_FACTS" :key="item.term"><dt>{{ item.term }}</dt><dd>{{ item.text }}</dd></div></dl>
       </div>
