@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: production   # 배포(ci.yml)와 동시에 돌지 않는다
-  cancel-in-progress: false
+  queue: max          # 기다리던 작업을 취소하지 않고 차례로 돌린다
 
 jobs:
   daily:
