@@ -92,6 +92,10 @@ def update_news(conn, now: datetime) -> dict:
             "important": sum(row["important"] for row in labelled), "cost_usd": round(sum(row["cost_usd"] for row in labelled), 6)}
 
 
+def store_prices(conn, prices: pd.DataFrame, data: pd.DataFrame) -> int:
+    return db.upsert_prices(conn, prices.assign(roll_day=prices["date"].map(data["roll_day"]).eq(True)))
+
+
 def store_weather(conn, sources: dict, since) -> dict:
     """산지 기상을 since부터 적재한다. NASA가 최근 값을 고칠 수 있어 같은 날짜는 새 값으로 바꾼다."""
     upserted = 0
@@ -120,7 +124,7 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
     sources = load_sources()
     sources["prices"] = closed_prices(sources["prices"], now)
     data = build_dataset(sources)
-    db.upsert_prices(conn, sources["prices"].tail(30))
+    store_prices(conn, sources["prices"].tail(30), data)
     steps.append(store_weather(conn, sources, since=now.date() - timedelta(days=30)))
     models, version, _ = _load_and_activate(conn)
 
@@ -160,7 +164,7 @@ def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
     sources["prices"] = closed_prices(sources["prices"], now or datetime.now(timezone.utc))
     data = build_dataset(sources)
     models, version, train_end = _load_and_activate(conn)
-    steps = [{"step": "prices", "upserted": db.upsert_prices(conn, sources["prices"])},
+    steps = [{"step": "prices", "upserted": store_prices(conn, sources["prices"], data)},
              store_weather(conn, sources, since=SETTINGS["collect_start"])]
     origins = np.flatnonzero((data.index > train_end) & data["close"].notna().to_numpy())
     inserted = db.insert_forecasts(conn, make_forecasts(data, origins, models, version, "backfill"), replace=True)

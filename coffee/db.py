@@ -16,7 +16,7 @@ FORECAST_COLUMNS = ["model_version", "origin_date", "horizon", "target_date", "o
 NEWS_COLUMNS = ["title_hash", "title", "url", "source", "published_at", "analyzed_at", "pressure", "p_up", "p_down", "p_none",
                 "p_market", "p_new_fact", "impact", "important", "model", "prompt_version", "cost_usd"]
 WEATHER_COLUMNS = ["region", "date", "precip", "t_mean", "t_min", "t_max"]
-PRICE_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
+PRICE_COLUMNS = ["date", "open", "high", "low", "close", "volume", "roll_day"]
 
 
 def connect(url: str | None = None) -> psycopg.Connection:
@@ -128,7 +128,7 @@ def finish_run(conn, run_id: int, status: str, steps: list, message: str | None 
 # ---- API 조회 ----
 
 def read_prices(conn, start: date) -> list[dict]:
-    return conn.execute("SELECT date, close FROM prices WHERE date >= %s ORDER BY date", (start,)).fetchall()
+    return conn.execute("SELECT date, close, roll_day FROM prices WHERE date >= %s ORDER BY date", (start,)).fetchall()
 
 
 def read_weather(conn, region: str, start: date) -> dict:

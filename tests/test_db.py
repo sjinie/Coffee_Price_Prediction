@@ -42,7 +42,7 @@ def news(title, when, pressure="up", important=True, market=0.9):
 
 def test_prices_upsert_replaces_values_and_stores_nan_as_null(conn):
     prices = pd.DataFrame({"date": pd.to_datetime(["2026-09-30", "2026-10-01"]), "open": [1.0, 2.0],
-                           "high": [1.0, 2.0], "low": [1.0, 2.0], "close": [300.0, 301.0], "volume": [10, 20]})
+                           "high": [1.0, 2.0], "low": [1.0, 2.0], "close": [300.0, 301.0], "volume": [10, 20], "roll_day": False})
     assert db.upsert_prices(conn, prices) == 2
     db.upsert_prices(conn, prices.assign(open=[np.nan, 2.0], close=[299.0, 301.0]))
     row = conn.execute("SELECT open, close FROM prices WHERE date = '2026-09-30'").fetchone()
@@ -77,7 +77,7 @@ def test_scores_count_only_finished_forecasts_of_the_active_model(conn):
                         + [forecast(date(2025, 2, 3), 20, target=date(2027, 1, 1)),          # 아직 결과가 없다
                            forecast(days[0], 20, version="old", target=days[0] + timedelta(days=30))])
     prices = pd.DataFrame({"date": pd.to_datetime([day + timedelta(days=30) for day in days]), "close": closes})
-    db.upsert_prices(conn, prices.assign(open=closes, high=closes, low=closes, volume=1))
+    db.upsert_prices(conn, prices.assign(open=closes, high=closes, low=closes, volume=1, roll_day=False))
     total, first, second = db.read_scores(conn)
     assert (total["year"], total["n"], total["in_range"], total["over_cap"]) == (None, 4, 0.5, 0.25)
     assert total["direction_hit"] == 0.75  # 모두 오른다고 봤고 세 번 올랐다
@@ -88,6 +88,7 @@ def test_scores_count_only_finished_forecasts_of_the_active_model(conn):
 def test_previous_schema_is_upgraded_in_place(conn):
     """운영 중인 이전 구조(구매 신호가 있는 테이블)에 그대로 적용해도 예측이 남아 있어야 한다."""
     conn.execute("DROP VIEW forecast_outcomes")
+    conn.execute("ALTER TABLE prices DROP COLUMN roll_day")
     conn.execute("ALTER TABLE forecasts DROP COLUMN quantiles, DROP COLUMN drivers, ADD COLUMN predicted_return float8, "
                  "ADD COLUMN predicted_vol float8, ADD COLUMN vol_percentile float8, ADD COLUMN signal text NOT NULL")
     db.activate_model(conn, "v0", "2021-12-31", MODEL)
@@ -149,7 +150,7 @@ def test_api_reads_active_model_rows(conn, monkeypatch):
     db.insert_forecasts(conn, [forecast(date(2026, 9, 29), h) for h in (20, 60, 120)]
                         + [forecast(date(2026, 9, 30), h) for h in (20, 60, 120)])
     prices = pd.DataFrame({"date": pd.to_datetime([today]), "open": [1.0], "high": [1.0], "low": [1.0],
-                           "close": [300.0], "volume": [1]})
+                           "close": [300.0], "volume": [1], "roll_day": [True]})
     db.upsert_prices(conn, prices)
     db.upsert_prices(conn, prices.assign(date=pd.to_datetime(["2026-09-30"]), close=[310.0]))
     db.insert_news(conn, [news("a", datetime.now(timezone.utc).replace(tzinfo=None))])
@@ -165,7 +166,7 @@ def test_api_reads_active_model_rows(conn, monkeypatch):
     assert [row["actual_close"] for row in history] == [310.0, None]  # 9/29 예측의 목표일 9/30은 실제 가격이 있다
     assert client.get("/api/scores").json()[0]["n"] == 1
     assert client.get("/api/forecasts/history", params={"horizon": 7}).status_code == 422
-    assert client.get("/api/prices", params={"days": 5}).json()[-1]["close"] == 300.0
+    assert client.get("/api/prices", params={"days": 5}).json()[-1] == {"date": today.isoformat(), "close": 300.0, "roll_day": True}
     # start를 주면 days와 관계없이 그날부터 읽는다(전체 보기가 시간이 지나도 2005년부터 시작하도록)
     assert [row["close"] for row in client.get("/api/prices", params={"days": 1, "start": "2026-09-01"}).json()] == [310.0, 300.0]
     assert client.get("/api/news").json()["daily"][0]["important_articles"] == 1

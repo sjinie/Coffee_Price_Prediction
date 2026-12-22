@@ -203,6 +203,14 @@ def test_backfill_fills_only_the_period_the_model_never_saw(monkeypatch, daily_s
     assert min(row["origin_date"] for row in daily_stubs).isoformat() == "2016-01-04"
 
 
+def test_stored_prices_mark_the_days_the_contract_changed(monkeypatch, daily_stubs):
+    stored = []
+    monkeypatch.setattr(db, "upsert_prices", lambda conn, prices: stored.append(prices) or len(prices))
+    pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
+    prices = stored[0].set_index("date")
+    assert prices.loc["2015", "roll_day"].sum() == 5  # 3·5·7·9·12월물. 날짜 규칙은 test_prices.py가 확인한다
+
+
 def test_backfill_loads_only_market_news_from_the_archive(monkeypatch, daily_stubs):
     stored = []
     monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows) or len(rows))
