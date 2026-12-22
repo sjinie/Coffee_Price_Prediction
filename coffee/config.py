@@ -18,6 +18,5 @@ MACRO_SERIES = SETTINGS["macro"]
 
 _periods = SETTINGS["periods"]
 TRAIN_START = pd.Timestamp(_periods["train_start"])
-DEV_YEARS = tuple(range(_periods["development"][0], _periods["development"][1] + 1))
-HOLDOUT_YEARS = tuple(range(_periods["holdout"][0], _periods["holdout"][1] + 1))
-FORWARD_START = pd.Timestamp(_periods["forward_start"])
+EXPLORE_YEARS = tuple(range(_periods["explore"][0], _periods["explore"][1] + 1))
+CHECK_YEARS = tuple(range(_periods["check"][0], _periods["check"][1] + 1))

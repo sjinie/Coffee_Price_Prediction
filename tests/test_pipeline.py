@@ -1,4 +1,3 @@
-import copy
 import re
 from datetime import datetime, timezone
 
@@ -8,98 +7,52 @@ import pytest
 
 from coffee import db, jev, pipeline
 from coffee.config import HORIZONS
-from coffee.dataset import build_serving_dataset
-from coffee.evaluate import usable_rows
-from coffee.features import (COMPRESSED_CLIMATE_CYCLE_FEATURES, COMPRESSED_SERVING_FEATURES,
-                             ECONOMIC_SIGN_PRIORS, add_news)
-from coffee.models import (
-    CatBoostModel,
-    ForecastCombinationModel,
-    HorizonDistributionModel,
-    TargetScaledModel,
-)
-from coffee.pipeline import (EXIT_OK, EXIT_WARNING, RISK_WINDOW, _rolling_percentile, closed_prices, make_forecasts,
+from coffee.evaluate import GRID
+from coffee.features import DRIVERS
+from coffee.pipeline import (EXIT_OK, EXIT_WARNING, RISK_WINDOW, _percentile_in_window, closed_prices, make_forecasts,
                              update_news)
 
 
-@pytest.fixture
-def small_models(sources):
-    data = add_news(build_serving_dataset(sources), None, "live")
-    models = {}
-    for h in HORIZONS:
-        if h == 60:
-            mean_model = TargetScaledModel(
-                CatBoostModel(COMPRESSED_SERVING_FEATURES, iterations=20, depth=3, l2_leaf_reg=30.0),
-                horizon=60, winsor_q=0.02, inner_shrink=False, center_target=True,
-            )
-        else:
-            mean_model = ForecastCombinationModel(
-                COMPRESSED_CLIMATE_CYCLE_FEATURES, horizon=h, method="mean",
-                sign_priors=ECONOMIC_SIGN_PRIORS, inner_filter=False, inner_shrink=False, alpha=100.0,
-            )
-        dist = HorizonDistributionModel(mean_model, horizon=h)
-        fit = usable_rows(data, dist.features, h, "2015-01-01", "2015-12-31", fit_end="2015-12-31")
-        models[h] = dist.fit(data, fit, data[f"y_{h}"].to_numpy()[fit])
-    thresholds = {20: 0.52, 60: None, 120: None}  # None: 근거 있는 기준이 없어 신호를 내지 않는다
-    meta = {"train_end": "2015-12-31",
-            "horizons": {str(h): {"features": models[h].features, "threshold": thresholds[h]} for h in HORIZONS}}
-    return data, {"version": "test", "distribution": models, "distribution_meta": meta}
+def test_forecast_rows_come_from_one_distribution(trained):
+    data, models = trained
+    origins = np.arange(len(data) - 3, len(data))  # 마지막 기준일의 목표일은 아직 오지 않은 거래일이다
+    rows = pd.DataFrame(make_forecasts(data, origins, models, "test", "live"))
+    assert len(rows) == len(origins) * len(HORIZONS) and (rows["target_date"] > rows["origin_date"]).all()
+    q = np.array(rows["quantiles"].tolist())
+    assert q.shape[1] == len(GRID) and (np.diff(q, axis=1) >= 0).all()
+    for column, level in (("price_low", 0.1), ("predicted_price", 0.5), ("price_high", 0.9)):
+        assert np.allclose(rows[column], q[:, list(GRID).index(level)], atol=0.01)
+    assert ((rows["prob_up"] > 0.5) == (rows["predicted_price"] > rows["origin_close"]))[(rows["prob_up"] - 0.5).abs() > 0.01].all()
+    assert rows["vol_percentile"].between(0, 1).all()
 
 
-def test_forecast_rows_follow_the_serving_contract(small_models):
-    data, models = small_models
-    origins = np.arange(len(data) - 3, len(data))  # 마지막 기준일의 목표일은 자료 밖의 미래 거래일
-    rows = pd.DataFrame(make_forecasts(data, origins, models, "live"))
-    assert len(rows) == len(origins) * len(HORIZONS)
-    assert rows["prob_up"].between(0, 1).all() and rows["signal"].isin(["buy", "wait", "hold"]).all()
-    assert (rows["target_date"] > rows["origin_date"]).all()
-    assert np.allclose(rows["predicted_price"], rows["origin_close"] * np.exp(rows["predicted_return"]))
-    # 범위·가운데·상승 확률이 같은 분포에서 나온다: 가운데가 현재가보다 높으면 상승 확률이 50%를 넘는다
-    assert ((rows["price_low"] < rows["predicted_price"]) & (rows["predicted_price"] < rows["price_high"])).all()
-    decided = rows["prob_up"] != 0.5
-    assert ((rows["prob_up"] > 0.5) == (rows["predicted_price"] > rows["origin_close"]))[decided].all()
-    assert (rows.loc[rows["horizon"] != 20, "signal"] == "hold").all()  # 기준이 없는 지평은 늘 보류
-    assert rows["vol_percentile"].between(0, 1).all() and (rows["predicted_vol"] > 0).all()
-    last = rows[(rows["horizon"] == 120) & (rows["origin_date"] == data.index[-1].date())]
-    assert last["target_date"].iloc[0] > data.index[-1].date()
+def test_drivers_explain_the_whole_move_of_the_center(trained):
+    data, models = trained
+    for row in make_forecasts(data, [len(data) - 1], models, "test", "live"):
+        assert list(row["drivers"]) == list(DRIVERS)
+        move = 100 * models[row["horizon"]].center_.predict(data, [len(data) - 1])[0]
+        assert sum(row["drivers"].values()) == pytest.approx(move, abs=0.6)  # 반올림과 트리의 기준값만큼만 다르다
 
 
-def test_forecast_survives_a_feature_published_late(small_models):
-    data, models = small_models
-    late = data.copy()
-    late.loc[late.index[-1], "ret_20"] = np.nan  # 기준일에 공개가 늦은 피처
-    late.loc[late.index[-1], "br_rain90_z_ma60"] = np.nan
-    origin = [len(data) - 1]
-    rows = pd.DataFrame(make_forecasts(late, origin, models, "live"))
-    assert rows[["predicted_price", "price_low", "price_high", "prob_up"]].notna().all().all()
+def test_target_dates_match_the_dataset(trained):
+    data, models = trained
+    origins = np.arange(len(data) - 200, len(data) - 130)
+    for row in make_forecasts(data, origins, models, "test", "backfill"):
+        assert row["target_date"] == data.loc[pd.Timestamp(row["origin_date"]), f"target_date_{row['horizon']}"].date()
 
 
-def test_rolling_percentile_ranks_against_recent_three_years():
-    rising = _rolling_percentile(pd.Series(np.arange(1000, dtype=float)))
-    falling = _rolling_percentile(pd.Series(np.arange(1000, 0, -1, dtype=float)))
+def test_percentile_ranks_today_within_the_recent_three_years():
+    rising = _percentile_in_window(pd.Series(np.arange(1000.0)))
+    falling = _percentile_in_window(pd.Series(np.arange(1000.0, 0, -1)))
     assert np.isnan(rising.iloc[RISK_WINDOW // 3 - 2]) and rising.iloc[-1] == 1.0
     assert falling.iloc[-1] == pytest.approx(1 / RISK_WINDOW)
+    assert np.isnan(_percentile_in_window(pd.Series([*range(400), np.nan])).iloc[-1])
 
 
-def test_target_dates_match_the_dataset_targets(small_models):
-    data, models = small_models
-    origins = np.arange(len(data) - 200, len(data) - 130)  # 120거래일 뒤 목표일까지 자료 안에 있는 기준일
-    for row in make_forecasts(data, origins, models, "backfill"):
-        expected = data.loc[pd.Timestamp(row["origin_date"]), f"target_date_{row['horizon']}"]
-        assert row["target_date"] == expected.date()
-
-
-def test_percentile_is_missing_when_todays_value_is_missing():
-    values = pd.Series(np.r_[np.arange(400, dtype=float), np.nan])
-    assert np.isnan(_rolling_percentile(values).iloc[-1])
-
-
-def test_closed_prices_drops_todays_unfinished_bar():
+def test_unfinished_bar_is_dropped_until_the_close():
     prices = pd.DataFrame({"date": pd.to_datetime(["2026-10-01", "2026-10-02"]), "close": [1.0, 2.0]})
-    intraday = datetime(2026, 10, 2, 15, 0, tzinfo=timezone.utc)
-    after_close = datetime(2026, 10, 2, 23, 30, tzinfo=timezone.utc)
-    assert closed_prices(prices, intraday)["close"].tolist() == [1.0]
-    assert closed_prices(prices, after_close)["close"].tolist() == [1.0, 2.0]
+    assert closed_prices(prices, datetime(2026, 10, 2, 15, 0, tzinfo=timezone.utc))["close"].tolist() == [1.0]
+    assert closed_prices(prices, datetime(2026, 10, 2, 23, 30, tzinfo=timezone.utc))["close"].tolist() == [1.0, 2.0]
 
 
 class FakeConn:
@@ -159,37 +112,26 @@ def test_update_news_warns_when_a_request_costs_more_than_the_reserve(monkeypatc
 
 
 @pytest.fixture
-def daily_stubs(monkeypatch, sources, small_models):
+def daily_stubs(monkeypatch, sources, trained):
     """daily를 외부 수집·DB 없이 돌린다. 저장하려던 예측 행을 돌려준다."""
-    _, models = small_models
     saved = []
     monkeypatch.setattr(pipeline, "update_all", lambda end: [{"source": "prices", "status": "ok"}])
     monkeypatch.setattr(pipeline, "load_sources", lambda: {name: frame.copy() for name, frame in sources.items()})
-    monkeypatch.setattr(pipeline, "load_models", lambda: models)
+    monkeypatch.setattr(pipeline, "load_models", lambda directory: (trained[1], {"train_end": "2015-12-31", "files": {}}))
     monkeypatch.setattr(db, "upsert_prices", lambda conn, prices: len(prices))
     monkeypatch.setattr(db, "upsert_weather", lambda conn, region, frame: len(frame))
     monkeypatch.setattr(db, "activate_model", lambda *args: None)
-    monkeypatch.setattr(db, "read_model_metadata", lambda conn, version: None)
-    monkeypatch.setattr(db, "read_news_inputs", lambda conn, since: [])
     monkeypatch.setattr(db, "insert_forecasts", lambda conn, rows, replace=False: saved.extend(rows) or len(rows))
     monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "selected": 0})
     return saved
 
 
-def test_same_version_corrects_evaluation_but_refuses_a_changed_prediction_setting(monkeypatch, small_models):
-    _, models = small_models
-    registered = {"distribution": copy.deepcopy(models["distribution_meta"])}
-    registered["distribution"]["horizons"]["20"]["dev"] = {"base_brier": 0.24}  # 등록된 쪽의 검증 성적만 다르다
-    activated = []
-    monkeypatch.setattr(db, "read_model_metadata", lambda conn, version: registered)
-    monkeypatch.setattr(db, "activate_model", lambda *args: activated.append(args))
-    pipeline._activate(FakeConn(), models)
-    assert len(activated) == 1
-
-    registered["distribution"]["horizons"]["20"]["threshold"] = 0.6  # 매수 기준이 다르면 같은 버전으로 둘 수 없다
-    with pytest.raises(RuntimeError, match="새 버전"):
-        pipeline._activate(FakeConn(), models)
-    assert len(activated) == 1
+def test_collection_never_asks_for_a_day_that_has_not_closed(monkeypatch, daily_stubs):
+    # 06:17 UTC는 미국에서 아직 전날이다. 그날 날짜로 물으면 FRED가 "미래 날짜"라며 거절한다.
+    asked = []
+    monkeypatch.setattr(pipeline, "update_all", lambda end: asked.append(end) or [])
+    pipeline.daily(FakeConn(), datetime(2016, 12, 31, 6, 17, tzinfo=timezone.utc), scheduled=True)
+    assert [day.isoformat() for day in asked] == ["2016-12-30"]
 
 
 def test_daily_does_not_store_a_late_forecast_as_live(daily_stubs):
@@ -275,13 +217,7 @@ def test_main_records_a_short_failure_message_and_exits_1(monkeypatch):
     assert finished == {"status": "warning", "message": "가; 나"}
 
 
-def test_backfill_stops_before_writing_without_news_archive(monkeypatch):
-    # 예측 행은 덮어쓰지 않으므로 뉴스 점수 0으로 계산한 소급 예측을 남기면 고칠 수 없다
-    def missing():
-        raise FileNotFoundError("/Users/someone/data/jev/responses.json")
-
-    monkeypatch.setattr(pipeline, "load_jev_archive", missing)
-    monkeypatch.setattr(pipeline, "load_sources", lambda: pytest.fail("보관 뉴스를 확인하기 전에 자료를 읽음"))
-    with pytest.raises(RuntimeError, match="보관 뉴스") as error:
-        pipeline.backfill(conn=None)
-    assert "/Users/" not in str(error.value)   # 실행 기록은 공개 API로 보이므로 로컬 절대 경로를 남기지 않는다
+def test_backfill_fills_only_the_period_the_model_never_saw(monkeypatch, daily_stubs):
+    code, steps = pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
+    assert code == EXIT_OK and {row["kind"] for row in daily_stubs} == {"backfill"}
+    assert min(row["origin_date"] for row in daily_stubs).isoformat() == "2016-01-04"

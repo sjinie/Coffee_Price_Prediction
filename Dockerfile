@@ -14,8 +14,6 @@ EXPOSE 8000
 CMD ["uvicorn", "coffee.api:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM base AS pipeline
-# LightGBM이 쓰는 OpenMP 런타임
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 COPY requirements-pipeline.txt .
 RUN pip install --no-cache-dir -r requirements-pipeline.txt
 COPY --chown=app:app coffee ./coffee
