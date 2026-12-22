@@ -108,7 +108,7 @@ flowchart LR
 
 배포와 매일의 배치는 동시에 돌지 않고 차례를 기다린다. 기다리는 사이 `main`에 더 새로운 커밋이 들어오면 앞 커밋은 배포하지 않는다.
 
-**새 모델을 배포한 뒤**에는 Actions에서 Daily pipeline을 `daily`, `backfill` 순서로 한 번씩 실행한다. `backfill`이 2022년부터의 예측을 채운다. 거꾸로 돌리면 그날의 예측이 `live`로 남지 않는다.
+**새 모델을 배포한 뒤**에는 Actions에서 Daily pipeline을 `backfill`, `daily` 순서로 한 번씩 실행한다. `backfill`은 2022년부터의 예측을 채우고 가장 최근 거래일은 비워 둔다. 그 하루는 `daily`가 `live`로 남긴다.
 
 **되돌리기.** 문제가 된 커밋을 `git revert`해 `main`에 병합하면 이전 코드가 다시 배포된다. 스키마에서 지운 열까지 되살려야 하면 서버에서 `sudo -i`로 백업을 새 이름의 DB에 먼저 복원해 비교한다.
 
@@ -124,5 +124,4 @@ docker compose exec -T postgres pg_restore -U postgres -d coffee_restored < back
 Vue 3이고 차트 라이브러리는 쓰지 않는다. 문장은 대부분 `content.js`, 계산은 `lib.js`에 있다.
 
 - 매일 바뀌는 숫자(예측, 성적, 뉴스, 실행 기록)는 API에서 읽는다.
-- 모델이나 노트북을 바꾸면 달라지는 숫자는 `research-data.json`에서 읽는다. 서비스 중인 모델과 다르면 `tests/test_portfolio.py`가 실패한다.
-- 문장에 직접 적은 숫자는 `content.js`와 `TrustSection.vue`에 있다. 바꿀 때는 노트북과 결정 기록을 먼저 본다.
+- 모델이나 노트북을 바꾸면 달라지는 숫자는 `research-data.json`과 화면의 문장에 있다. 고치는 순서는 위의 "새 모델을 올리는 순서"와 같다.
