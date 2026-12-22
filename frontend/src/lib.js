@@ -138,7 +138,7 @@ export function weeklyReturnGrid(prices, years) {
 }
 
 // /api/weather의 주간 강수 합계를 7일 기준으로 바꾼다. 마지막 주는 8~9일이라 그대로 두면 많아 보인다.
-// 관측일이 7일보다 적은 주(결측이 있는 주)는 늘려 그리지 않는다(docs/architecture.md 기상 API).
+// 관측일이 7일보다 적은 주(결측이 있는 주)는 늘려 그리지 않는다.
 export function weeklyRainGrid(weather, years) {
   const rowOf = new Map((weather?.years ?? []).map((year, i) => [year, i]))
   return years.map(year => {

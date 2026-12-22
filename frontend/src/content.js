@@ -11,7 +11,7 @@ const { important, quiet, all } = research.news.same_day
 // 한눈에: 질문, 답, 근거. kind는 답의 종류(yes 됐다, part 일부만, no 안 됐다)
 export const CLAIMS = [
   { q: '석 달 뒤 원두 값을 맞힐 수 있나', a: '못 맞힌다', kind: 'no', href: notebook('02_problem'),
-    why: 'LightGBM은 "지금 가격 그대로"보다 오차가 7–23% 컸다. 그래서 가격 하나 대신 예산 상한과 확률로 답한다.' },
+    why: 'LightGBM은 "지금 가격 그대로"보다 오차가 7% 컸고, 한 달과 여섯 달 뒤에서는 더 나빴다. 그래서 가격 하나 대신 예산 상한과 확률로 답한다.' },
   { q: '날씨와 엘니뇨가 예측에 도움이 되나', a: '여섯 달 뒤에는 된다', kind: 'yes', href: notebook('04_model'),
     why: `날씨와 엘니뇨로 만든 여섯 달 모델은 배우지 않은 2022–2026년에 "지금 가격 그대로"보다 오차가 ${gain(120)} 작았다. 같은 방법의 한 달 모델은 ${gain(20)}로 차이가 거의 없다.` },
   { q: '트리 모델이 선형 모델보다 낫나', a: '분명한 차이가 없다', kind: 'part', href: notebook('04_model'),
@@ -42,8 +42,8 @@ export const STEPS = [
 export const NEWS_FACTS = [
   { term: '모으기', text: `2006년부터의 커피 기사 제목 ${research.news.headlines.toLocaleString('ko-KR')}건` },
   { term: '분류', text: '글을 쓰는 대신 정해진 선택지에 확률로 답하는 Decision 모델(SubQ Snap 1.3)이 제목을 읽는다. 하루의 압력은 오를 확률에서 내릴 확률을 뺀 값이다' },
-  { term: '거르기', text: `시장 기사이고, 새 사실이고, 방향이 있고, 영향이 작지 않은 ${research.news.important.toLocaleString('ko-KR')}건만 중요 뉴스로 쓴다. 거르자 같은 날 가격과의 상관이 ${all}에서 ${important}로 커졌다` },
-  { term: '조심할 점', text: `가격이 움직였다고 적은 제목까지 빼면 상관이 ${quiet}로 사라진다. 뉴스가 가격을 움직였다기보다, 움직인 가격을 뉴스가 설명한 것에 가깝다` },
+  { term: '거르기', text: `시장 기사이고, 새 사실이고, 방향이 있고, 영향이 '작음' 이상인 ${research.news.important.toLocaleString('ko-KR')}건만 중요 뉴스로 쓴다. 거르자 같은 날 가격과의 상관이 ${all}에서 ${important}로 커졌다` },
+  { term: '조심할 점', text: `2022–2026년에는 가격이 움직였다고 적은 제목까지 빼면 상관이 ${quiet}로 사라진다(2012–2021년에는 0.13이 남았다). 뉴스가 가격을 움직였다기보다, 움직인 가격을 뉴스가 설명한 것에 가깝다` },
   { term: '분류의 정확도', text: '정답을 아는 제목 48개를 모두 맞혔다. 실제 기사에서는 큰 언어 모델 3종의 다수결과 92.5% 일치했다. 사람이 채우는 검수표는 아직 비어 있다' },
 ]
 

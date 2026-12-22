@@ -41,7 +41,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
   <section id="results" class="block trust" aria-labelledby="trust-title">
     <div class="inner">
       <h2 id="trust-title" class="h2">상한은 대체로 지켰고, 빗나간 날은 주로 아래쪽이었다</h2>
-      <p class="prose lead">모델은 2021년까지만 배웠다. 그 뒤의 모든 날을 그날까지의 자료로 예측하고 실제 종가로 채점했다. 가로축은 예측한 해다.</p>
+      <p class="prose lead">모델은 2021년까지만 배웠다. 그 뒤의 모든 날을 그날까지의 자료로 예측하고 실제 종가로 채점했다. 이미 지난 기간이라 예측은 나중에 한꺼번에 계산했다. 가로축은 예측한 해다.</p>
       <ul class="keys"><li><i class="key line" />80% 범위 안에 든 비율 (목표 80%)</li><li><i class="key up" />상한을 넘은 비율 (목표 10%)</li></ul>
       <div ref="box">
       <div v-if="past.length" class="panels">
@@ -95,7 +95,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
           <div><dt>석 달, 여섯 달 뒤</dt><dd>위험을 최대 6%p, 7%p 낮게 말했다. 멀리 볼수록 예산을 조금 더 잡는 편이 안전하다.</dd></div>
           <div><dt>2024년의 여섯 달 예측</dt><dd>그 뒤 값이 크게 올라 세 번에 한 번 상한을 넘었다. 전체로는 7%여도 해마다 7%인 것은 아니다.</dd></div>
           <div><dt>2025년</dt><dd>80%여야 할 범위에 57–60%만 들었다. 예상보다 싸진 날이 더 많아 예산에는 덜 위험했지만, 범위로는 가장 나빴던 해다.</dd></div>
-          <div><dt>진짜 시험은 지금부터</dt><dd v-if="!live">실시간 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">매일 저장하는 실시간 예측이 {{ live.all }}건 쌓였고, 그중 {{ live.done }}건의 결과가 나왔다.</dd><dd v-else>지금 모델의 실시간 예측은 다음 거래일부터 쌓인다. 위 성적은 이미 지난 기간을 나중에 계산한 것이다.</dd></div>
+          <div><dt>진짜 시험은 지금부터</dt><dd v-if="!live">실시간 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">매일 저장하는 실시간 예측이 {{ live.all }}건 쌓였고, 그중 {{ live.done }}건의 결과가 나왔다.</dd><dd v-else>지금 모델의 실시간 예측은 다음 거래일부터 쌓인다.</dd></div>
         </dl>
       </div>
     </div>
