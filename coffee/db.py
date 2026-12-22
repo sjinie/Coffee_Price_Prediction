@@ -43,15 +43,15 @@ def _clean(value):
 
 
 def _insert(conn, table: str, columns: list[str], rows: list[dict], on_conflict: str = "DO NOTHING") -> int:
-    """행을 넣고 실제로 들어간 행 수를 돌려준다. table·columns는 이 파일의 상수만 받는다."""
+    """행을 넣고 실제로 들어간 행 수를 돌려준다. table·columns는 이 파일의 상수만 받는다.
+
+    Actions에서 서버까지 한 번 오가는 데 0.2초쯤 걸리므로, 행마다 보내지 않고 executemany로 묶어 보낸다.
+    """
     sql = (f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))}) "
            f"ON CONFLICT {on_conflict}")
-    inserted = 0
     with conn.cursor() as cursor:
-        for row in rows:
-            cursor.execute(sql, [_clean(row.get(column)) for column in columns])
-            inserted += cursor.rowcount
-    return inserted
+        cursor.executemany(sql, ([_clean(row.get(column)) for column in columns] for row in rows))
+        return cursor.rowcount  # 영향받은 행 수의 합계
 
 
 def upsert_prices(conn, prices) -> int:
@@ -62,16 +62,11 @@ def upsert_prices(conn, prices) -> int:
 
 
 def upsert_weather(conn, region: str, frame) -> int:
-    """NASA의 수정 관측값도 반영한다. NaN은 NULL로 두고 executemany로 왕복을 줄인다."""
+    """NASA의 수정 관측값도 반영한다. NaN은 NULL로 둔다."""
     rows = frame.rename(columns={"PRECTOTCORR": "precip", "T2M": "t_mean", "T2M_MIN": "t_min", "T2M_MAX": "t_max"})
-    rows = rows.assign(region=region, date=frame["date"].dt.date)[WEATHER_COLUMNS].itertuples(index=False, name=None)
+    rows = rows.assign(region=region, date=frame["date"].dt.date)[WEATHER_COLUMNS].to_dict("records")
     update = ", ".join(f"{column} = EXCLUDED.{column}" for column in WEATHER_COLUMNS[2:])
-    with conn.cursor() as cursor:
-        cursor.executemany(
-            "INSERT INTO weather (region, date, precip, t_mean, t_min, t_max) VALUES (%s, %s, %s, %s, %s, %s) "
-            f"ON CONFLICT (region, date) DO UPDATE SET {update}",
-            (tuple(_clean(value) for value in row) for row in rows))
-        return cursor.rowcount  # psycopg 3.3.6: returning=False이면 영향받은 행 수의 합계
+    return _insert(conn, "weather", WEATHER_COLUMNS, rows, f"(region, date) DO UPDATE SET {update}")
 
 
 def activate_model(conn, version: str, train_end: str, metadata: dict) -> None:
