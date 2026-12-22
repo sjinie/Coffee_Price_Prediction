@@ -41,7 +41,7 @@ flowchart LR
 |---|---|---|
 | 커피 선물 종가 (KC=F) | Yahoo Finance | 그날 마감부터 |
 | 콜롬비아 페소 | Yahoo Finance | 다음 날 |
-| 브라질 헤알, WTI 유가, 해상 운임 | FRED의 ALFRED 최초 공개값 | 공개 다음 날. 공개 기록이 없는 과거는 7일(운임 45일) 늦는다고 가정 |
+| 브라질 헤알, WTI 유가, 해상 운임 | FRED가 보관한, 처음 공개됐을 때의 값(ALFRED) | 공개 다음 날. 공개 기록이 없는 과거는 7일(운임 45일) 늦는다고 가정 |
 | 엘니뇨 지수 (ONI) | NOAA | 3개월 평균의 마지막 달이 끝나고 10일 뒤 |
 | 산지 여섯 곳의 비와 기온 | NASA POWER | 관측 4일 뒤 |
 | 커피 기사 제목 | Google News | 예측에 쓰지 않는다 |
@@ -54,7 +54,12 @@ flowchart LR
 2. **틀린 정도.** 2012년부터 해마다 전년까지만 배워 예측해 보고 실제와 벌어진 만큼을 모두 모은다. 이 모음의 10%, 50%, 90% 지점이 범위의 아래 끝, 가운데, 예산 상한이 된다.
 3. **저장.** `model_artifacts/<버전>/`에 모델 파일과 `metadata.json`(입력, 성적, 파일 해시)을 둔다. 해시가 다르면 읽지 않는다. 학습은 2021-12-31까지 결과가 나온 자료로 한 번 했다.
 
-새 모델을 올릴 때는 노트북 04에서 저장하고, `settings.yaml`의 `model_version`을 바꾸고, `python -m coffee.portfolio`로 화면 숫자를 다시 만든다. 셋 중 하나를 빠뜨리면 테스트가 실패한다.
+**새 모델을 올리는 순서**
+
+1. `configs/settings.yaml`의 `model_version`을 새 값으로 바꾼다. 빠뜨리면 이미 있는 버전이라 저장되지 않고, 테스트도 알려 주지 않는다.
+2. 노트북 04를 실행해 저장한다.
+3. `python -m coffee.portfolio`로 화면의 연구 숫자를 다시 만든다. 빠뜨리면 테스트가 실패한다.
+4. `content.js`와 `TrustSection.vue`의 문장에 직접 적은 숫자를 노트북에 맞춘다. 테스트가 잡지 못한다.
 
 ## 표
 
@@ -63,11 +68,11 @@ flowchart LR
 | `prices` | 거래일 | 받은 종가 그대로. `roll_day`는 만기가 바뀐 날 |
 | `weather` | 산지 × 날 | 화면의 원형 그림에 쓴다 |
 | `models` | 모델 버전 | 서비스 중인 버전은 하나뿐이다 |
-| `forecasts` | 버전 × 기준일 × 지평 | 분위수 19개. `kind`가 그날 낸 예측(`live`)과 나중에 계산한 예측(`backfill`)을 나눈다 |
+| `forecasts` | 버전 × 기준일 × 며칠 뒤(20·60·120거래일) | 분위수 19개. `kind`가 그날 낸 예측(`live`)과 나중에 계산한 예측(`backfill`)을 나눈다 |
 | `news` | 기사 제목 | 분류 확률과 `important` |
 | `pipeline_runs` | 배치 실행 | 결과, 단계별 기록, 경고 이유 |
-| `forecast_outcomes` (뷰) | 결과가 나온 예측 | 범위 안에 들었나, 상한을 넘었나. 화면의 성적은 모두 여기서 나온다 |
-| `news_daily` (뷰) | 하루 | 중요 뉴스 수와 압력의 평균 |
+| `forecast_outcomes` (뷰) | 결과가 나온 예측 | 범위 안에 들었나, 상한을 넘었나. 화면에서 범위와 상한의 성적은 여기서 나온다 |
+| `news_daily` (뷰) | 하루 | 중요 뉴스 수와 압력(오를 확률 − 내릴 확률)의 평균 |
 
 파이프라인은 쓰는 계정(`coffee_pipeline`), API는 읽기만 하는 계정(`coffee_api`)으로 접속한다.
 
@@ -83,8 +88,9 @@ flowchart LR
 |---|---|
 | 자료 하나를 못 받음 | 전에 받은 값으로 예측하고 경고를 남긴다 |
 | 종가가 늦음 | 예측을 저장하지 않고 경고를 남긴다 |
+| 예약 시각(06:17 UTC) 전에 손으로 실행 | 그날 나올 자료가 아직 없다. 자료와 뉴스만 받고 경고를 남긴다 |
 | 뉴스 분류 실패 | 예측은 저장하고, 못 한 기사는 다음 실행에서 다시 묻는다 |
-| 같은 날 두 번 실행 | 예약 실행만 그날의 `live` 예측을 새 값으로 바꾼다 |
+| 같은 기준일에 두 번 실행(주말 포함) | 예약 실행만 그 기준일의 `live` 예측을 새 값으로 바꾼다 |
 
 경고는 종료 코드 3이고 Actions에서는 노란 경고로 보인다. 이유는 `pipeline_runs.message`와 화면의 "최근 실행"에 남는다.
 
@@ -100,9 +106,9 @@ flowchart LR
 4. API와 화면을 새 이미지로 바꾸고, 화면이 쓰는 주소를 모두 불러 본다.
 5. 하나라도 응답하지 않으면 이전 이미지로 되돌리고 실패로 끝낸다.
 
-**새 모델을 배포한 뒤**에는 Actions에서 Daily pipeline을 `backfill`로 한 번 실행한다. 2022년부터의 예측을 채운다.
+**새 모델을 배포한 뒤**에는 Actions에서 Daily pipeline을 `daily`, `backfill` 순서로 한 번씩 실행한다. `backfill`이 2022년부터의 예측을 채운다. 거꾸로 돌리면 그날의 예측이 `live`로 남지 않는다.
 
-**되돌리기.** 문제가 된 커밋을 `git revert`해 `main`에 병합하면 이전 코드가 다시 배포된다. 스키마에서 지운 열까지 되살려야 하면 서버에서 백업을 새 이름의 DB로 먼저 복원해 비교한다.
+**되돌리기.** 문제가 된 커밋을 `git revert`해 `main`에 병합하면 이전 코드가 다시 배포된다. 스키마에서 지운 열까지 되살려야 하면 서버에서 `sudo -i`로 백업을 새 이름의 DB에 먼저 복원해 비교한다.
 
 ```bash
 cd /srv/coffee && docker compose exec -T postgres createdb -U postgres -O coffee_pipeline coffee_restored
@@ -113,8 +119,8 @@ docker compose exec -T postgres pg_restore -U postgres -d coffee_restored < back
 
 ## 화면
 
-Vue 3이고 차트 라이브러리는 쓰지 않는다. 문장은 `content.js`, 계산은 `lib.js`에 모여 있다.
+Vue 3이고 차트 라이브러리는 쓰지 않는다. 문장은 대부분 `content.js`, 계산은 `lib.js`에 있다.
 
 - 매일 바뀌는 숫자(예측, 성적, 뉴스, 실행 기록)는 API에서 읽는다.
 - 모델이나 노트북을 바꾸면 달라지는 숫자는 `research-data.json`에서 읽는다. 서비스 중인 모델과 다르면 `tests/test_portfolio.py`가 실패한다.
-- 문장에 직접 적은 숫자를 바꿀 때는 노트북과 결정 기록을 먼저 본다.
+- 문장에 직접 적은 숫자는 `content.js`와 `TrustSection.vue`에 있다. 바꿀 때는 노트북과 결정 기록을 먼저 본다.
