@@ -1,8 +1,8 @@
 # 로컬 재현
 #   docker compose up -d --build                 PostgreSQL, API, 대시보드(http://localhost:8080)
 #   docker compose run --rm pipeline migrate     스키마 적용
-#   docker compose run --rm pipeline backfill    가격·기상·2022년 이후 예측 적재 (data/ 필요)
-#   docker compose run --rm pipeline daily       매일 실행하는 갱신
+#   docker compose run --rm pipeline daily       자료를 받고 오늘의 예측을 저장한다(처음에는 2005년부터 받는다)
+#   docker compose run --rm pipeline backfill    2022년 이후의 예측을 채운다
 # 로컬에서는 API도 소유자 계정을 쓴다. 운영(deploy/)은 API에 읽기 전용 계정을 쓴다.
 x-database: &database
   DATABASE_URL: "postgresql://"   # 나머지 접속 정보는 아래 PG* 변수에서 읽는다(비밀번호를 URL에 넣지 않는다)
@@ -59,6 +59,7 @@ services:
       context: .
       target: pipeline
     profiles: [tools]   # up에는 포함하지 않고 run으로만 실행한다
+    user: root          # 처음 실행하면 Docker가 ./data를 root 소유로 만든다. 일반 계정으로는 거기에 쓸 수 없다
     environment:
       <<: *database
       FRED_API_KEY: ${FRED_API_KEY:-}

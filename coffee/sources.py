@@ -178,7 +178,7 @@ def update_all(end: date, directory: Path = SOURCES_DIR) -> list[dict]:
             results.append({"source": name, "status": "ok", "last_date": last.isoformat()})
         except Exception as exc:  # 수집 실패는 기록만 하고, 예측 가능 여부는 피처 단계가 판단한다
             results.append({"source": name, "status": "failed", "error": f"{type(exc).__name__}: {exc}"})
-        print(f"  {name}: {results[-1]['status']}", flush=True)
+        print(f"  {name}: {results[-1]['status']} {results[-1].get('error', '')}", flush=True)
     return results
 
 
