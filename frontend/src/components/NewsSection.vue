@@ -5,7 +5,8 @@ import { PRESSURE_LABELS, biggestMoves, extent, formatSigned, linePath, linearSc
 import { useWidth } from '../useWidth.js'
 import NewsLag from './NewsLag.vue'
 
-const props = defineProps({ prices: { type: Array, required: true }, news: { type: Object, default: null } })  // news: {articles, daily}
+const props = defineProps({ prices: { type: Array, required: true }, news: { type: Object, default: null }, failed: Boolean })  // news: {articles, daily}
+const emit = defineEmits(['retry'])
 const box = ref(null)
 const width = useWidth(box)
 const H = 300, M = { top: 20, right: 16, bottom: 26, left: 40 }
@@ -27,8 +28,8 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
 <template>
   <section id="news" class="block news" aria-labelledby="news-title">
     <div class="inner">
-      <h2 id="news-title" class="h2">뉴스는 가격을 설명하지만 앞서지는 않는다</h2>
-      <p class="prose lead">지난 1년에서 가장 크게 움직인 다섯 주와, 그 주에 같은 방향의 이유로 꼽힌 기사다. 기사는 Decision 모델이 분류하고 영향이 가장 큰 것을 골랐다.</p>
+      <h2 id="news-title" class="h2">뉴스는 가격이 움직인 뒤에 이유를 적는다</h2>
+      <p class="prose lead">지난 1년에서 가장 크게 움직인 다섯 주와, 그 주의 중요 뉴스 가운데 같은 방향으로 영향이 가장 큰 기사다. 반대 방향의 기사도 몇 건이었는지 함께 센다. 기사가 원인이라는 뜻은 아니다.</p>
       <div class="news-grid">
         <div ref="box" class="chart-box">
           <svg :width="width" :height="H" role="img" aria-label="지난 1년의 커피 선물 종가와 가장 크게 움직인 다섯 주">
@@ -43,22 +44,25 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
               <text :class="['move-no', move.side]" :x="move.end[0]" :y="move.end[1] + (move.side === 'up' ? -12 : 22)" text-anchor="middle">{{ move.no }}</text>
             </g>
           </svg>
+          <p class="cap">선물 만기가 바뀌는 날이 낀 주는 뺐다. 그날의 변화에는 두 계약의 가격 차이가 섞인다.</p>
         </div>
         <ol class="moves">
           <li v-for="move in moves" :key="move.no">
             <span :class="['move-no', move.side]">{{ move.no }}</span>
             <div>
               <p><b>{{ formatSigned(100 * move.change, 0) }}%</b> <span class="cap">{{ short(move.from.date) }} – {{ short(move.to.date) }}</span></p>
-              <p v-if="!news" class="cap">기사를 불러오는 중입니다.</p>
+              <p v-if="!news" class="cap">{{ failed ? '' : '기사를 불러오는 중입니다.' }}</p>
               <p v-else-if="move.article" class="headline"><a v-if="safeUrl(move.article.url)" :href="safeUrl(move.article.url)" target="_blank" rel="noopener noreferrer">{{ move.article.title }}</a><template v-else>{{ move.article.title }}</template></p>
               <p v-else class="cap">같은 방향의 중요 뉴스가 없었다.</p>
+              <p v-if="news" class="cap">같은 방향 {{ move.same }}건, 반대 방향 {{ move.opposite }}건</p>
             </div>
           </li>
         </ol>
       </div>
+      <p v-if="failed && !news" class="cap" role="status">뉴스를 불러오지 못했습니다. <button class="text-button" type="button" @click="emit('retry')">다시 시도</button></p>
       <div class="pair news-why">
         <figure>
-          <h3 class="h4">뉴스와 가격은 같은 날 함께 움직인다</h3>
+          <h3 class="h4">다음 날부터는 관계가 없다</h3>
           <NewsLag :lag="RESEARCH.news.lag" />
           <figcaption class="cap">중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관, 2022–2026년. 옅은 띠 안은 우연과 구별되지 않는다.</figcaption>
         </figure>

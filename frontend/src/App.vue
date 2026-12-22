@@ -33,8 +33,8 @@ async function load() {
   const get = (path, fallback) => getJson(path).catch(() => { failed.value = true; return fallback })
   failed.value = false
   const [prices, latest, scores, model, status, ...histories] = await Promise.all([
-    get('/api/prices?days=365', []), get('/api/forecasts/latest', []), get('/api/scores', []), get('/api/models', null), get('/api/status', null),
-    ...HORIZONS.map(h => get(`/api/forecasts/history?horizon=${h}&days=600`, [])),
+    get('/api/prices?days=365', []), get('/api/forecasts/latest', []), get('/api/scores', null), get('/api/models', null), get('/api/status', null),
+    ...HORIZONS.map(h => get(`/api/forecasts/history?horizon=${h}&days=600`, null)),
   ])
   data.value = { prices, latest, scores, model, status, history: Object.fromEntries(HORIZONS.map((h, i) => [h, histories[i]])) }
   loading.value = false
@@ -54,19 +54,19 @@ onMounted(load)
     <div class="hero-head">
       <div>
         <h1>원두 예산, 얼마로&nbsp;잡을까</h1>
-        <p class="hero-sub">커피 선물 가격이 한 달, 석 달, 여섯 달 뒤 어디까지 오를 수 있는지 매일 계산한다. 열 번 중 아홉 번은 그 안에서 살 수 있는 가격이 <b>예산 상한</b>이다.</p>
+        <p class="hero-sub">커피 선물 가격이 한 달, 석 달, 여섯 달 뒤 어디까지 오를 수 있는지 매일 계산한다. 그보다 비싸질 확률이 10%인 가격이 <b>예산 상한</b>이다.</p>
       </div>
       <div class="hero-meta">
         <nav aria-label="구역"><a href="#summary">요약</a><a href="#method">방법</a><a href="#results">성적</a><a href="#pipeline">파이프라인</a></nav>
         <p v-if="forecast" class="asof">{{ forecast.origin_date }} 종가 {{ forecast.origin_close.toFixed(1) }}¢ 기준</p>
         <ul class="keys" aria-label="범례">
-          <li><i class="key line" />실제 종가</li><li><i class="key band" />그때 낸 80% 범위</li><li><i class="key pred" />그 가운데</li><li><i class="key fan" />오늘의 예측</li>
+          <li><i class="key line" />실제 종가</li><li><i class="key band" />지난 예측의 80% 범위</li><li><i class="key pred" />그 가운데</li><li><i class="key fan" />오늘의 예측</li>
         </ul>
       </div>
     </div>
     <div class="hero-chart">
       <p v-if="loading" class="cap" role="status">가격과 예측을 불러오는 중입니다.</p>
-      <PriceChart v-else-if="data" :prices="data.prices" :history="data.history[horizon]" :forecast="forecast" />
+      <PriceChart v-else-if="data" :prices="data.prices" :history="data.history[horizon] ?? []" :forecast="forecast" />
     </div>
     <div class="hero-foot">
       <ForecastCards v-if="data?.latest.length" v-model:horizon="horizon" :forecasts="data.latest" />
@@ -77,9 +77,9 @@ onMounted(load)
   <main v-if="data">
     <BudgetTool v-if="data.latest.length" v-model:horizon="horizon" :forecasts="data.latest" />
     <AtAGlance />
-    <HowItWorks :prices="data.prices" :history="data.history[20]" :forecast="data.latest.find(row => row.horizon === 20)" />
+    <HowItWorks :prices="data.prices" :history="data.history[20] ?? []" :forecast="data.latest.find(row => row.horizon === 20)" />
     <Seasons :prices="later.prices" :weather="later.weather" :failed="laterFailed" @retry="loadLater" />
-    <NewsSection v-if="data.prices.length" :prices="data.prices" :news="later.news" />
+    <NewsSection v-if="data.prices.length" :prices="data.prices" :news="later.news" :failed="laterFailed" @retry="loadLater" />
     <TrustSection :scores="data.scores" :history="data.history" />
     <TurnsSection />
     <PipelineSection :model="data.model" :status="data.status" />

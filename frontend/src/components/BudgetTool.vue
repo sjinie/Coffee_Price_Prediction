@@ -25,6 +25,7 @@ const rows = computed(() => props.forecasts.map((row, i) => {
     dots: stackDots(values.map(x.value), DOT).map((dot, k) => ({ cx: dot.x, cy: base - DOT / 2 - 1 - dot.level * DOT, over: values[k] > budget.value })),
   }
 }))
+const riskText = computed(() => rows.value.map(row => `${HORIZON_NAMES[row.horizon]} ${row.risk}`).join(', '))
 const height = computed(() => TOP + props.forecasts.length * ROW + 22)
 const labelLeft = computed(() => x.value(budget.value) > width.value - 90)
 const current = computed(() => props.forecasts.find(row => row.horizon === horizon.value) ?? props.forecasts[0])
@@ -41,11 +42,11 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
       <div class="budget-grid">
         <div>
           <div class="budget-head">
-            <label for="budget" class="h4">1파운드에 쓸 수 있는 돈</label>
+            <label for="budget" class="h4">뉴욕 선물 가격으로 잡은 예산 (1파운드)</label>
             <p><output for="budget" class="big">{{ budget }}¢</output> <span class="cap">1kg에 {{ toKg(budget).toFixed(2) }}달러, 지금({{ formatNumber(close, 0) }}¢)보다 {{ formatSigned(100 * (budget / close - 1), 0) }}%</span></p>
           </div>
           <div ref="box" class="chart-box">
-            <svg :width="width" :height="height" role="img" :aria-label="`예산 ${budget}센트일 때 모자랄 확률: ${rows.map(r => `${HORIZON_NAMES[r.horizon]} ${r.risk}`).join(', ')}`">
+            <svg :width="width" :height="height" role="img" :aria-label="`예산 ${budget}센트일 때 모자랄 확률: ${riskText}`">
               <g v-for="row in rows" :key="row.horizon">
                 <line class="base" x1="0" :x2="width" :y1="row.base" :y2="row.base" />
                 <circle v-for="(dot, i) in row.dots" :key="i" :class="['quantile', { over: dot.over }]" :r="DOT / 2 - 1" :cx="dot.cx" :cy="dot.cy" />
@@ -57,8 +58,8 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
               <text class="direct-label strong" :x="x(budget) + (labelLeft ? -8 : 8)" y="14" :text-anchor="labelLeft ? 'end' : 'start'">내 예산</text>
             </svg>
           </div>
-          <input id="budget" v-model.number="budget" class="slider" type="range" :min="domain[0]" :max="domain[1]" step="1" :aria-valuetext="`${budget}센트`" />
-          <p class="cap">점 하나가 5%의 가능성이다. 노란 점은 그때 가격이 내 예산을 넘는 경우이고, 오른쪽 숫자가 모자랄 확률이다.</p>
+          <input id="budget" v-model.number="budget" class="slider" type="range" :min="domain[0]" :max="domain[1]" step="1" :aria-valuetext="`${budget}센트. 모자랄 확률 ${riskText}`" />
+          <p class="cap">점 하나가 5%의 가능성이다. 노란 점은 그때 가격이 내 예산을 넘는 경우이고, 오른쪽 숫자가 모자랄 확률이다. 실제 원두 값에는 환율, 산지 프리미엄, 운송비, 로스터의 마진이 더 붙는다.</p>
         </div>
         <div class="drivers">
           <div class="seg" role="group" aria-label="언제의 예측을 볼지">

@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from .config import DATA_DIR, HORIZONS, ROOT, SETTINGS
+from .config import ARTIFACTS_DIR, DATA_DIR, HORIZONS, ROOT, SETTINGS
 from .evaluate import OPENINGS
 from .features import clean_sources
 from .sources import load_sources
@@ -21,6 +21,28 @@ def _opened(run: str) -> dict:
     """확인 구간을 열 때 남긴 결과. 화면의 연구 숫자는 다시 계산하지 않고 이 기록에서 읽는다."""
     entries = [json.loads(line) for line in OPENINGS.read_text(encoding="utf-8").splitlines() if line.strip()]
     return next(entry["result"] for entry in entries if entry["run"] == run)
+
+
+def model_facts() -> dict:
+    """문장에 쓰는 모델 비교 결과. '지금 가격 그대로'보다 분포의 오차가 몇 % 달라졌나(2022–2026년)."""
+    metadata = json.loads((ARTIFACTS_DIR / SETTINGS["model_version"] / "metadata.json").read_text(encoding="utf-8"))
+    return {h: metadata["horizons"][h]["check"]["crps_vs_baseline_pct"] for h in metadata["horizons"]}
+
+
+def news_facts() -> dict:
+    """뉴스 압력과 가격의 상관(2022–2026년)."""
+    found = _opened(NEWS_RUN)
+    lag = {int(k): v for k, v in found["앞뒤"].items()}
+    return {"same_day": {key: round(found["상관"][name]["상관"], 2) for key, name in (
+                ("all", "시장 기사 전체"), ("important", "중요 뉴스"), ("quiet", "중요 뉴스 (가격 움직임을 적은 제목 제외)"))},
+            "lag": {"k": sorted(lag), "r": [round(lag[k], 3) for k in sorted(lag)],
+                    "band": round(2 / found["상관"]["중요 뉴스"]["거래일"] ** 0.5, 3)}}
+
+
+def calibration() -> dict:
+    """예산을 현재가의 +0·5·10·15·20%로 잡았을 때 [모델이 말한 초과 확률, 실제로 넘은 비율]."""
+    found = _opened(BUDGET_RUN)
+    return {str(h): [[round(v, 3) for v in pair] for pair in found[f"{h}|확률"].values()] for h in HORIZONS}
 
 
 def _spark(series: pd.Series, points: int = 160) -> list:
@@ -47,17 +69,13 @@ def fx_spikes(sources: dict) -> dict:
 
 def build() -> dict:
     sources, headlines = load_sources(), pd.read_parquet(DATA_DIR / "news" / "headlines.parquet")
-    news, budget = _opened(NEWS_RUN), _opened(BUDGET_RUN)
-    lag = {int(k): v for k, v in news["앞뒤"].items()}
     return {
         "model_version": SETTINGS["model_version"],
+        "gain": model_facts(),
+        "calibration": calibration(),
+        "news": {"headlines": len(headlines), "important": int(headlines["important"].sum()), **news_facts()},
         "sparks": sparks(sources, headlines),
         "fx_cop": fx_spikes(sources),
-        "news": {"headlines": len(headlines), "important": int(headlines["important"].sum()),
-                 "lag": {"k": sorted(lag), "r": [round(lag[k], 3) for k in sorted(lag)],
-                         "band": round(2 / news["상관"]["중요 뉴스"]["거래일"] ** 0.5, 3)}},
-        # 예산을 현재가의 +0·5·10·15·20%로 잡았을 때 [모델이 말한 초과 확률, 실제로 넘은 비율]
-        "calibration": {str(h): [[round(v, 3) for v in pair] for pair in budget[f"{h}|확률"].values()] for h in HORIZONS},
     }
 
 
