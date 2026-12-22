@@ -75,19 +75,19 @@ def fetch_google_news(query: str, start: date, end: date) -> list[dict]:
     return articles
 
 
-def ask(title: str, model: str = MODEL, retries: int = 4) -> dict | None:
-    """제목 하나의 답(확률)과 비용. 잠깐의 장애로 끝내 답을 못 받으면 None을 돌려주고, 다음 실행이 다시 묻는다."""
+def ask(title: str, model: str = MODEL, retries: int = 3) -> dict | None:
+    """제목 하나의 답(확률)과 비용. 답을 받지 못하면 None을 돌려주고, 다음 실행이 다시 묻는다."""
     headers = {"Authorization": f"Bearer {os.environ['AI_GATEWAY_API_KEY']}"}
     for attempt in range(retries):
         try:
-            response = requests.post(DECISIONS_URL, headers=headers, timeout=60,
+            response = requests.post(DECISIONS_URL, headers=headers, timeout=30,
                                      json={"model": model, "input": title, "questions": QUESTIONS})
-        except requests.RequestException:
-            response = None
-        if response is not None and response.status_code == 200:
-            return _parse(response.json())
-        if response is not None and response.status_code not in (429, 500, 502, 503, 504):
-            raise NewsError(f"HTTP {response.status_code}")  # 키나 요청 형식이 틀렸다. 다시 물어도 같다
+            if response.status_code in (401, 402, 403):
+                raise NewsError(f"HTTP {response.status_code}")  # 키나 잔액 문제라 나머지 기사도 마찬가지다
+            if response.status_code == 200:
+                return _parse(response.json())
+        except (requests.RequestException, KeyError, ValueError):
+            pass  # 연결이 끊겼거나 알아볼 수 없는 답이다
         time.sleep(2 * (attempt + 1))
     return None
 

@@ -130,7 +130,9 @@ def test_daily_pressure_averages_only_important_news_by_new_york_day(conn):
     assert db.insert_news(conn, rows) == 5
     assert db.insert_news(conn, rows[:1]) == 0  # 같은 제목은 한 번만
     assert db.known_news(conn, date(2026, 9, 30)) == {"b", "e"}
-    first, second = db.read_news(conn, date(2026, 9, 1))["daily"]
+    stored = db.read_news(conn, date(2026, 9, 1))
+    assert {row["title"] for row in stored["articles"]} == {"a", "b", "c", "e"}  # 원자재 시장 기사가 아닌 d는 화면에 보내지 않는다
+    first, second = stored["daily"]
     assert (first["day"], first["market_articles"], first["important_articles"]) == (date(2026, 9, 29), 3, 2)
     assert first["pressure"] == pytest.approx(0) and second["pressure"] is None
 

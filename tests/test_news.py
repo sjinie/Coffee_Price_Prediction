@@ -49,12 +49,26 @@ def test_important_news_must_pass_all_four_filters(change):
     assert not news.is_important(news._parse(body(**change)))
 
 
-def test_temporary_failure_skips_the_article_but_a_bad_key_stops(monkeypatch):
-    monkeypatch.setattr(news.requests, "post", lambda *args, json, **kwargs: Fake(503) if "Frost" in json["input"] else Fake(body=body()))
+def disconnect():
+    raise news.requests.ConnectionError("끊김")
+
+
+@pytest.mark.parametrize("reply", [lambda: Fake(503), lambda: Fake(400), lambda: Fake(body={"answers": []}), disconnect])
+def test_one_article_without_an_answer_does_not_lose_the_others(monkeypatch, reply):
+    monkeypatch.setattr(news.requests, "post", lambda *args, json, **kwargs: reply() if "Frost" in json["input"] else Fake(body=body()))
     rows = news.classify([{"title": "Frost hits coffee"}, {"title": "Coffee exports fall"}])
     assert [row["title"] for row in rows] == ["Coffee exports fall"]
     with pytest.raises(news.NewsError, match="한 건도"):
         news.classify([{"title": "Frost hits coffee"}])
+
+
+def test_a_short_outage_is_retried(monkeypatch):
+    replies = iter([disconnect, lambda: Fake(503), lambda: Fake(body=body())])
+    monkeypatch.setattr(news.requests, "post", lambda *args, **kwargs: next(replies)())
+    assert news.ask("Frost hits coffee")["pressure"] == "up"
+
+
+def test_a_bad_key_stops_without_showing_the_key(monkeypatch):
     monkeypatch.setattr(news.requests, "post", lambda *args, **kwargs: Fake(401))
     with pytest.raises(news.NewsError, match="HTTP 401") as error:
         news.classify([{"title": "Coffee exports fall"}])
