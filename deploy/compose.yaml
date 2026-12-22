@@ -1,34 +1,33 @@
-# VM 운영 구성. deploy/setup-db.sh가 이 파일로 이미지를 만들고 서비스를 띄운다.
-# 파이프라인은 GitHub runner에서 돌고 SSH 터널(127.0.0.1:15432)로 이 PostgreSQL에 적재한다.
-# postgres 서비스와 볼륨은 이전 버전과 같고, 새 버전은 같은 클러스터의 새 database(COFFEE_DB_NAME)를 쓴다.
+# 서버의 /srv/coffee/compose.yaml. 비밀번호와 배포할 커밋은 같은 폴더의 .env에서 읽는다.
+# 수집과 예측은 GitHub Actions에서 돌고, SSH 터널(127.0.0.1:15432)로 이 PostgreSQL에 쓴다.
+name: coffee
+
 services:
   postgres:
     image: postgres:17.11-bookworm@sha256:639ab7ceb90e13123085b741fb31ef493fba25463002f6da665352e7b534b652
     restart: unless-stopped
     environment:
-      POSTGRES_DB: coffee_price   # 볼륨을 처음 만들 때만 쓰인다(이전 버전 database)
-      POSTGRES_USER: postgres
+      POSTGRES_DB: ${COFFEE_DB_NAME:?required}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?required}
+      COFFEE_PIPELINE_DB_PASSWORD: ${COFFEE_PIPELINE_DB_PASSWORD:?required}
+      COFFEE_API_DB_PASSWORD: ${COFFEE_API_DB_PASSWORD:?required}
     ports:
       - "127.0.0.1:15432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro   # 볼륨을 처음 만들 때만 실행된다
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d coffee_price"]
+      test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 5s
       timeout: 5s
       retries: 12
 
   api:
     image: coffee-api:${COFFEE_SOURCE_SHA:?required}
-    build:
-      context: ..
-      target: api
     restart: unless-stopped
     environment:
       DATABASE_URL: "postgresql://"
       PGHOST: postgres
-      PGPORT: "5432"
       PGDATABASE: ${COFFEE_DB_NAME:?required}
       PGUSER: coffee_api   # SELECT 권한만 있는 계정
       PGPASSWORD: ${COFFEE_API_DB_PASSWORD:?required}
@@ -43,8 +42,6 @@ services:
 
   web:
     image: coffee-web:${COFFEE_SOURCE_SHA:?required}
-    build:
-      context: ../frontend
     restart: unless-stopped
     environment:
       API_UPSTREAM: http://api:8000

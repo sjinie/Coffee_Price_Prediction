@@ -1,5 +1,6 @@
 name: CI
 
+# PR과 main에서 테스트·빌드·컨테이너를 확인하고, main은 모두 통과하면 서버에 배포한다.
 on:
   pull_request:
   push:
@@ -58,11 +59,54 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  docker:
+  docker:   # README의 로컬 실행 순서 그대로 컨테이너를 띄워 본다
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      POSTGRES_PASSWORD: ci
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - run: docker build --target api --tag coffee-api:ci .
-      - run: docker build --target pipeline --tag coffee-pipeline:ci .
-      - run: docker build --tag coffee-web:ci frontend
+      - run: shellcheck deploy/*.sh deploy/coffee-deploy
+      - run: docker compose up -d --build --wait
+      - run: docker compose run --rm --build pipeline migrate
+      - name: 화면과 API가 응답하는지 확인
+        run: |
+          for path in / /api/prices /api/forecasts/latest /api/scores /api/status; do
+            curl -fsS -o /dev/null -w "%{http_code} $path\n" "http://127.0.0.1:8080$path"
+          done
+
+  deploy:
+    needs: [python, frontend, docker]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: production   # 일일 배치(daily.yml)와 동시에 돌지 않는다
+      queue: max          # 기다리던 작업을 취소하지 않고 차례로 돌린다
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # 메모리가 1 GiB인 서버 대신 여기서 이미지를 만든다.
+      - run: docker build --target api --tag "coffee-api:$GITHUB_SHA" .
+      - run: docker build --tag "coffee-web:$GITHUB_SHA" frontend
+      - name: 서버 접속 준비
+        run: bash deploy/ssh-setup.sh
+        env:
+          COFFEE_HOST: ${{ vars.COFFEE_HOST }}
+          COFFEE_SSH_KEY: ${{ secrets.COFFEE_SSH_KEY }}
+          COFFEE_KNOWN_HOSTS: ${{ secrets.COFFEE_KNOWN_HOSTS }}
+      - name: 서버의 구성 파일이 저장소와 같은지 확인   # 다르면 관리자가 prepare-vm.sh를 다시 실행한다
+        run: |
+          for file in compose.yaml Caddyfile init-db.sh; do
+            ssh coffee-vm "cat /srv/coffee/$file" | diff - "deploy/$file"
+          done
+          ssh coffee-vm 'cat /usr/local/sbin/coffee-deploy' | diff - deploy/coffee-deploy
+      - name: 이미지를 보내고 교체하기
+        shell: bash   # pipefail을 켠다
+        run: |
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo '::notice::main에 더 새로운 커밋이 있어 배포하지 않는다. 그 커밋의 실행이 배포한다.'
+            exit 0
+          fi
+          docker save "coffee-api:$GITHUB_SHA" "coffee-web:$GITHUB_SHA" | gzip | ssh coffee-vm "sudo coffee-deploy $GITHUB_SHA"

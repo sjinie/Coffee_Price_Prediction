@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# 서버의 /usr/local/sbin/coffee-deploy. GitHub Actions가 sudo로 부를 수 있는 명령은 이것 하나다.
+#   docker save coffee-api:<커밋> coffee-web:<커밋> | gzip | ssh coffee-vm sudo coffee-deploy <커밋>
+# 이미지를 받고, DB를 백업하고, 스키마를 적용한 뒤 api와 web을 바꾼다. 화면이나 API가 응답하지 않으면 이전 이미지로 되돌린다.
+# 스키마는 되돌리지 않는다. 데이터까지 되돌려야 하면 백업을 복원한다(docs/architecture.md).
+set -euo pipefail
+umask 077
+cd /srv/coffee
+
+new=${1:-}
+[[ $new =~ ^[0-9a-f]{40}$ ]] || { echo '사용법: coffee-deploy <커밋 SHA 40자리>' >&2; exit 2; }
+exec 9> deploy.lock   # SSH가 끊긴 앞 배포가 아직 돌고 있을 수 있다
+flock -n 9 || { echo '다른 배포가 진행 중이다' >&2; exit 1; }
+setting() { sed -n "s/^$1=//p" .env; }
+old=$(setting COFFEE_SOURCE_SHA) db=$(setting COFFEE_DB_NAME) domain=$(setting COFFEE_DOMAIN)
+export COFFEE_SOURCE_SHA=$new   # compose는 .env보다 이 값을 먼저 쓴다
+
+responds() {
+  local path
+  for path in / /api/prices /api/weather /api/forecasts/latest '/api/forecasts/history?horizon=20' /api/scores /api/news /api/models /api/status; do
+    curl -fsS -o /dev/null --max-time 20 --retry 5 --retry-all-errors --resolve "$domain:443:127.0.0.1" "https://$domain$path" \
+      || { echo "응답 없음: $path" >&2; return 1; }
+  done
+}
+
+docker load --quiet
+# 여기부터는 SSH가 끊겨도 끝까지 간다. 출력할 곳이 사라지면 명령이 도중에 죽으므로 tee가 대신 받아 deploy.log에도 남긴다.
+exec > >(trap '' PIPE; exec tee -p -a deploy.log) 2>&1
+docker image inspect "coffee-api:$new" "coffee-web:$new" > /dev/null
+# 같은 커밋을 다시 배포하거나 이전 이미지가 없으면 되돌릴 곳이 없다.
+if [[ $old = "$new" ]] || ! docker image inspect "coffee-api:$old" "coffee-web:$old" > /dev/null 2>&1; then old=; fi
+docker compose up -d --wait postgres
+
+rm -f backups/*.part
+backup=backups/$(date -u +%Y%m%dT%H%M%SZ).dump
+docker compose exec -T postgres pg_dump -U postgres -Fc "$db" > "$backup.part"
+mv "$backup.part" "$backup"
+
+# 새 이미지의 schema.sql을 표의 소유자로 적용한다. DB 관리자나 서버의 권한은 쓰지 않는다.
+PGPASSWORD=$(setting COFFEE_PIPELINE_DB_PASSWORD) docker compose run --rm -T -e PGUSER=coffee_pipeline -e PGPASSWORD api \
+  python -c 'from coffee import db; db.migrate(db.connect())' < /dev/null
+
+if ! { docker compose up -d --wait --wait-timeout 120 && responds; }; then
+  docker compose logs --tail 50 api web
+  if [[ -z $old ]]; then echo '새 버전이 응답하지 않는다. 되돌릴 이전 버전이 없다'
+  elif ! COFFEE_SOURCE_SHA=$old docker compose up -d --wait --wait-timeout 120; then echo "새 버전이 응답하지 않는데 ${old}로 되돌리지도 못했다"
+  elif responds; then echo "새 버전이 응답하지 않아 ${old}로 되돌렸다. 이전 버전은 응답한다"
+  else echo "새 버전이 응답하지 않아 ${old}로 되돌렸지만 응답하지 않는 주소가 있다"
+  fi
+  exit 1
+fi
+sed -i "s/^COFFEE_SOURCE_SHA=.*/COFFEE_SOURCE_SHA=$new/" .env
+echo "배포했다: $new (이전 ${old:-없음}, 백업 $backup)"
+
+# 성공했을 때만 정리한다. 백업은 최근 7개, 이미지는 바로 앞 버전까지 남긴다.
+find backups -maxdepth 1 -name '*.dump' | sort -r | tail -n +8 | xargs -r rm --
+[[ -z $old ]] || docker image ls --format '{{.Repository}}:{{.Tag}}' --filter 'reference=coffee-*' \
+  | grep -v -e ":$new\$" -e ":$old\$" | xargs -r docker image rm > /dev/null || true
