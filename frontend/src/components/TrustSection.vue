@@ -95,7 +95,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
           <div><dt>석 달, 여섯 달 뒤</dt><dd>위험을 최대 6%p, 7%p 낮게 말했다. 멀리 볼수록 예산을 조금 더 잡는 편이 안전하다.</dd></div>
           <div><dt>2024년의 여섯 달 예측</dt><dd>그 뒤 값이 크게 올라 세 번에 한 번 상한을 넘었다. 전체로는 7%여도 해마다 7%인 것은 아니다.</dd></div>
           <div><dt>2025년</dt><dd>80%여야 할 범위에 57–60%만 들어, 범위로는 가장 나빴던 해다. 예상보다 싸진 날이 더 많았지만, 한 달 뒤의 상한을 가장 자주 넘은 해이기도 하다.</dd></div>
-          <div><dt>진짜 시험은 지금부터</dt><dd v-if="!live">실시간 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">매일 저장하는 실시간 예측이 {{ live.all }}건 쌓였고, 그중 {{ live.done }}건의 결과가 나왔다.</dd><dd v-else>지금 모델의 실시간 예측은 다음 거래일부터 쌓인다.</dd></div>
+          <div><dt>진짜 시험은 지금부터</dt><dd v-if="!live">그날그날 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">그날그날 낸 예측이 {{ live.all }}건 쌓였고, 그중 {{ live.done }}건의 결과가 나왔다.</dd><dd v-else>지금 모델이 그날그날 내는 예측은 다음 거래일부터 쌓인다.</dd></div>
         </dl>
       </div>
     </div>

@@ -245,9 +245,10 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .spike-text { display: grid; gap: 16px; }
 
 /* 파이프라인 */
-.stages { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: clamp(36px, 4vw, 56px); border-top: 3px solid var(--ink); }
+.stages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: clamp(36px, 4vw, 56px); border-top: 3px solid var(--ink); }
 .stages li { display: grid; gap: 6px; align-content: start; padding: 16px 20px 0 0; font-size: 15px; line-height: 1.6; color: var(--ink-2); }
-.stages li + li { padding-left: 20px; border-left: 1px solid var(--grid); }
+.stages li:not(:nth-child(3n + 1)) { padding-left: 20px; border-left: 1px solid var(--grid); }
+.stages li:nth-child(n + 4) { margin-top: 28px; border-top: 1px solid var(--grid); }
 .stages .h4 { color: var(--ink); }
 .guard { margin-top: 6px; font-size: 14px; color: var(--muted); }
 .runs-title { margin: 40px 0 8px; }
@@ -286,7 +287,7 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
   .steps > li { min-height: 40vh; align-items: flex-start; padding-top: 24px; }
   .turn-list li { grid-template-columns: minmax(0, 1fr); }
   .stages { grid-template-columns: minmax(0, 1fr); }
-  .stages li, .stages li + li { padding: 16px 0; border-left: 0; border-bottom: 1px solid var(--grid); }
+  .stages li:nth-child(n) { margin-top: 0; padding: 16px 0; border: 0; border-bottom: 1px solid var(--grid); }
   .articles li { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {

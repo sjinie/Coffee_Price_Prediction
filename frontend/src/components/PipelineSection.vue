@@ -13,7 +13,7 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
       <p class="prose lead">하루 한 번 GitHub Actions가 자료를 모아 예측하고 서버의 PostgreSQL에 쓴다. 이 화면은 읽기 전용 API로 그 값을 읽는다.</p>
       <ol class="stages">
         <li v-for="(stage, i) in PIPELINE" :key="stage.name">
-          <p class="step-no">{{ i + 1 }}</p>
+          <p class="step-no">{{ i + 1 }} · {{ stage.where }}</p>
           <h3 class="h4">{{ stage.name }}</h3>
           <p>{{ stage.what }}</p>
           <p class="guard">{{ stage.guard }}</p>
