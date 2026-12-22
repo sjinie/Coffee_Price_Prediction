@@ -1,7 +1,7 @@
 # 로컬 재현
 #   docker compose up -d --build                 PostgreSQL, API, 대시보드(http://localhost:8080)
 #   docker compose run --rm pipeline migrate     스키마 적용
-#   docker compose run --rm pipeline backfill    가격·보관 뉴스·2026년 예측 적재 (data/ 필요)
+#   docker compose run --rm pipeline backfill    가격·기상·2022년 이후 예측 적재 (data/ 필요)
 #   docker compose run --rm pipeline daily       매일 실행하는 갱신
 # 로컬에서는 API도 소유자 계정을 쓴다. 운영(deploy/)은 API에 읽기 전용 계정을 쓴다.
 x-database: &database

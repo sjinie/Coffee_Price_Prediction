@@ -11,8 +11,7 @@ from fastapi.responses import JSONResponse
 
 from . import db
 
-HORIZONS = (20, 60, 120)  # schema.sql의 서빙 지평과 맞춘다 (API 이미지에는 config가 쓰는 pandas가 없다)
-
+HORIZONS = (20, 60, 120)  # 설정과 같은 값. API 이미지에는 config가 쓰는 pandas가 없어 따로 적는다
 REGIONS = ("br_sul_minas", "br_cerrado", "br_alta_mogiana", "co_huila", "co_caldas", "co_antioquia")
 
 app = FastAPI(title="커피 선물 예측 API")
@@ -22,7 +21,7 @@ if cors_origins:
 
 
 def _read(function, *args):
-    # ponytail: 요청마다 연결한다. 트래픽이 늘면 psycopg_pool로 바꾼다.
+    # shortcut: 요청마다 연결한다. 트래픽이 늘면 psycopg_pool로 바꾼다.
     with db.connect() as conn:
         return function(conn, *args)
 
@@ -55,7 +54,7 @@ def weather(region: str = "br_sul_minas"):
 
 @app.get("/api/forecasts/latest")
 def latest_forecasts():
-    return _read(db.read_latest_forecasts, HORIZONS)
+    return _read(db.read_latest_forecasts)
 
 
 @app.get("/api/forecasts/history")
@@ -63,6 +62,11 @@ def forecast_history(horizon: int = 20, days: int = Query(365, ge=1, le=3650)):
     if horizon not in HORIZONS:
         raise HTTPException(422, f"horizon은 {HORIZONS} 중 하나")
     return _read(db.read_forecast_history, horizon, _since(days))
+
+
+@app.get("/api/scores")
+def scores():
+    return _read(db.read_scores)
 
 
 @app.get("/api/news")

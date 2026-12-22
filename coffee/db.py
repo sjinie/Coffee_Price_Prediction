@@ -11,9 +11,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 SCHEMA = Path(__file__).with_name("schema.sql")
-FORECAST_COLUMNS = ["model_version", "origin_date", "horizon", "target_date", "origin_close", "predicted_return",
-                    "predicted_price", "prob_up", "signal", "price_low", "price_high", "predicted_vol",
-                    "vol_percentile", "kind"]
+FORECAST_COLUMNS = ["model_version", "origin_date", "horizon", "target_date", "origin_close", "predicted_price",
+                    "price_low", "price_high", "quantiles", "prob_up", "vol_percentile", "drivers", "kind"]
 NEWS_COLUMNS = ["content_hash", "url", "title", "source", "event_at", "analyzed_at", "available_at", "label",
                 "p_bullish", "p_bearish", "p_neutral", "p_uncertain", "relevance", "confidence", "model",
                 "prompt_version", "cost_usd"]
@@ -37,6 +36,8 @@ def _clean(value):
     """NaN·NaT는 NULL로, numpy 값은 Python 값으로 바꾼다(NaN이 그대로 저장되지 않게)."""
     if type(value).__module__ == "numpy":
         value = value.item()
+    if isinstance(value, dict):
+        return Jsonb(value)
     if value is None or value != value:  # NaN·NaT만 자기 자신과 같지 않다
         return None
     return value
@@ -63,11 +64,8 @@ def upsert_prices(conn, prices) -> int:
 
 def upsert_weather(conn, region: str, frame) -> int:
     """NASA의 수정 관측값도 반영한다. NaN은 NULL로 두고 executemany로 왕복을 줄인다."""
-    dates = frame["date"]
-    if dates.dt.tz is not None:
-        dates = dates.dt.tz_convert("UTC")
     rows = frame.rename(columns={"PRECTOTCORR": "precip", "T2M": "t_mean", "T2M_MIN": "t_min", "T2M_MAX": "t_max"})
-    rows = rows.assign(region=region, date=dates.dt.date)[WEATHER_COLUMNS].itertuples(index=False, name=None)
+    rows = rows.assign(region=region, date=frame["date"].dt.date)[WEATHER_COLUMNS].itertuples(index=False, name=None)
     update = ", ".join(f"{column} = EXCLUDED.{column}" for column in WEATHER_COLUMNS[2:])
     with conn.cursor() as cursor:
         cursor.executemany(
@@ -77,16 +75,14 @@ def upsert_weather(conn, region: str, frame) -> int:
         return cursor.rowcount  # psycopg 3.3.6: returning=False이면 영향받은 행 수의 합계
 
 
-def read_model_metadata(conn, version: str) -> dict | None:
-    row = conn.execute("SELECT metadata FROM models WHERE model_version = %s", (version,)).fetchone()
-    return row["metadata"] if row else None
-
-
 def activate_model(conn, version: str, train_end: str, metadata: dict) -> None:
-    """버전을 등록하고 활성으로 둔다. 이미 있는 버전은 metadata를 새 값으로 바꾼다.
+    """버전을 등록하고 활성으로 둔다. 이미 있는 버전인데 모델 파일이 다르면 멈춘다.
 
-    같은 버전에서 바꿔도 되는 것은 검증 성적뿐이다. 그 검사는 pipeline._activate가 먼저 한다.
+    한 버전의 예측이 서로 다른 모델에서 나오면 성적을 믿을 수 없다. 성적 설명만 고치는 것은 된다.
     """
+    row = conn.execute("SELECT metadata FROM models WHERE model_version = %s", (version,)).fetchone()
+    if row and row["metadata"]["files"] != metadata["files"]:
+        raise RuntimeError(f"모델 {version}의 파일이 등록된 것과 다르다. 새 버전으로 저장해야 한다")
     conn.execute("INSERT INTO models (model_version, train_end, metadata) VALUES (%s, %s, %s) "
                  "ON CONFLICT (model_version) DO UPDATE SET metadata = EXCLUDED.metadata",
                  (version, train_end, Jsonb(metadata)))
@@ -169,31 +165,33 @@ def read_weather(conn, region: str, start: date) -> dict:
     return result
 
 
-def read_latest_forecasts(conn, horizons: tuple[int, ...] | list[int] | None = None) -> list[dict]:
-    """활성 모델의 최신 기준일 예측을 지평 오름차순으로 읽는다. horizons를 주면 해당 지평만 조회한다."""
-    if horizons is None:
-        return conn.execute(
-            "SELECT f.* FROM forecasts f JOIN models m ON m.model_version = f.model_version AND m.is_active "
-            "WHERE f.origin_date = (SELECT max(origin_date) FROM forecasts WHERE model_version = m.model_version) "
-            "ORDER BY f.horizon").fetchall()
-    allowed = list(horizons)
-    if not allowed:
-        return []
+def read_latest_forecasts(conn) -> list[dict]:
+    """서비스 중인 모델의 최신 기준일 예측."""
     return conn.execute(
         "SELECT f.* FROM forecasts f JOIN models m ON m.model_version = f.model_version AND m.is_active "
-        "WHERE f.horizon = ANY(%s) AND f.origin_date = ("
-        "SELECT max(origin_date) FROM forecasts WHERE model_version = m.model_version AND horizon = ANY(%s)"
-        ") ORDER BY f.horizon",
-        (allowed, allowed)).fetchall()
+        "WHERE f.origin_date = (SELECT max(origin_date) FROM forecasts WHERE model_version = m.model_version) "
+        "ORDER BY f.horizon").fetchall()
 
 
 def read_forecast_history(conn, horizon: int, start: date) -> list[dict]:
-    """과거 예측과, 목표일이 지났으면 그날의 실제 종가."""
+    """과거 예측과 실제 종가. 목표일이 아직 오지 않았으면 실제 종가는 비어 있다."""
     return conn.execute(
-        "SELECT f.*, p.close AS actual_close FROM forecasts f "
+        "SELECT f.origin_date, f.target_date, f.origin_close, f.predicted_price, f.price_low, f.price_high, "
+        "f.prob_up, f.kind, p.close AS actual_close FROM forecasts f "
         "JOIN models m ON m.model_version = f.model_version AND m.is_active "
         "LEFT JOIN prices p ON p.date = f.target_date "
         "WHERE f.horizon = %s AND f.origin_date >= %s ORDER BY f.origin_date", (horizon, start)).fetchall()
+
+
+def read_scores(conn) -> list[dict]:
+    """서비스 중인 모델의 성적을 기간별로 채점한다. year가 비어 있는 행은 전체 기간이다."""
+    return conn.execute(
+        "SELECT o.kind, o.horizon, extract(year FROM o.origin_date)::int AS year, count(*) AS n, "
+        "avg(o.in_range::int)::float AS in_range, avg(o.over_cap::int)::float AS over_cap, "
+        "avg(o.direction_hit::int)::float AS direction_hit "
+        "FROM forecast_outcomes o JOIN models m ON m.model_version = o.model_version AND m.is_active "
+        "GROUP BY GROUPING SETS ((o.kind, o.horizon), (o.kind, o.horizon, extract(year FROM o.origin_date))) "
+        "ORDER BY o.kind, o.horizon, year NULLS FIRST").fetchall()
 
 
 def read_news(conn, since: date) -> dict:
@@ -207,13 +205,6 @@ def read_news(conn, since: date) -> dict:
         "tanh(sum((p_bullish - p_bearish) * relevance)) AS score, count(*) AS articles "
         "FROM news_articles WHERE event_at >= %s GROUP BY day ORDER BY day", (since,)).fetchall()
     return {"articles": articles, "daily": daily}
-
-
-def read_news_inputs(conn, since: date) -> list[dict]:
-    """분포 모델의 뉴스 입력. 분석이 끝난 시각(available_at)을 함께 읽어 news.daily_news(mode="live")가 쓴다."""
-    return conn.execute(
-        "SELECT event_at, available_at, p_bullish, p_bearish, relevance FROM news_articles WHERE available_at >= %s",
-        (since,)).fetchall()
 
 
 def read_active_model(conn) -> dict | None:
