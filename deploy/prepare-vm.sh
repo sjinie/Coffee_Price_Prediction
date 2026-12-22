@@ -54,8 +54,12 @@ install -d -m 0700 -o coffee-actions -g coffee-actions /srv/coffee/v2 /srv/coffe
 install -m 0644 compose.yaml Caddyfile /srv/coffee/
 install -m 0755 init-db.sh /srv/coffee/
 [[ -e /srv/coffee/.env ]] || install -m 0600 .env.example /srv/coffee/.env   # 값은 직접 채운다
-# 돌고 있는 Caddy는 바꾸기 전의 Caddyfile을 계속 읽으므로 다시 만든다.
-[[ -z $(docker ps -q --filter name=coffee-caddy) ]] || docker compose -f /srv/coffee/compose.yaml up -d --no-deps --force-recreate caddy
+# 돌고 있는 Caddy는 바꾸기 전의 Caddyfile을 계속 읽는다. 새 파일의 문법을 확인한 뒤 다시 만든다.
+if [[ -n $(docker ps -q --filter name=coffee-caddy) ]]; then
+  export COFFEE_SOURCE_SHA=unused   # compose 파일을 읽는 데만 필요하다. api와 web은 건드리지 않는다
+  docker compose -f /srv/coffee/compose.yaml run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile
+  docker compose -f /srv/coffee/compose.yaml up -d --no-deps --force-recreate caddy
+fi
 
 cat > /etc/ssh/sshd_config.d/00-coffee.conf <<'SSHD'
 PasswordAuthentication no
