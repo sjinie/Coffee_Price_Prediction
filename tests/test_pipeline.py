@@ -115,20 +115,21 @@ def test_daily_does_not_store_a_late_forecast_as_live(daily_stubs):
     assert any("저장하지 않음" in text for step in steps if step["step"] == "warnings" for text in step["messages"])
 
 
-def test_manual_daily_before_the_scheduled_time_collects_and_stores_nothing(monkeypatch, daily_stubs):
+def test_manual_daily_before_the_scheduled_time_collects_but_stores_no_forecast(monkeypatch, daily_stubs):
     # 합성 자료의 마지막 종가는 2016-12-30(금). 예약 배치가 이 기준일을 처리하는 시각은 12-31 06:17 UTC다.
     collected = []
     monkeypatch.setattr(pipeline, "update_all", lambda end: collected.append(end) or [])
     for early in (datetime(2016, 12, 30, 23, 30, tzinfo=timezone.utc),   # 마감 직후
                   datetime(2016, 12, 31, 5, 38, tzinfo=timezone.utc)):   # 다음 날 예약 시각 전
         code, steps = pipeline.daily(FakeConn(), early)
-        assert code == EXIT_WARNING and "예약 시각(12-31 06:17 UTC) 전" in steps[0]["messages"][0]
-    assert collected == [] and daily_stubs == []
+        assert code == EXIT_WARNING and "예약 시각(12-31 06:17 UTC) 전" in steps[-1]["messages"][0]
+        assert "news" in [step["step"] for step in steps]
+    assert len(collected) == 2 and daily_stubs == []   # 처음 받은 사람도 이 시간에 자료를 모으고 backfill로 넘어갈 수 있다
 
-    # 같은 시각이라도 예약 실행은 진행한다. 수동 실행은 예약 시각이 지나면 진행한다.
+    # 같은 시각이라도 예약 실행은 예측을 저장한다. 수동 실행은 예약 시각이 지나면 저장한다.
     pipeline.daily(FakeConn(), datetime(2016, 12, 31, 5, 38, tzinfo=timezone.utc), scheduled=True)
     pipeline.daily(FakeConn(), datetime(2016, 12, 31, 6, 17, tzinfo=timezone.utc))
-    assert len(collected) == 2 and len(daily_stubs) == 2 * len(HORIZONS)
+    assert len(daily_stubs) == 2 * len(HORIZONS)
 
 
 def test_only_the_scheduled_run_replaces_the_forecast_of_its_origin(monkeypatch, daily_stubs):

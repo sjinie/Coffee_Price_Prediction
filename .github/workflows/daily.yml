@@ -1,7 +1,7 @@
 name: Daily pipeline
 
 # 뉴욕 자정이 지난 06:17 UTC에 예약했지만 GitHub의 예약 실행은 몇 시간씩 늦게 시작한다. 빨리 봐야 하면 수동으로 돌린다.
-# 주말과 휴장일에는 새 종가가 없어 예측 없이 자료와 뉴스만 갱신한다.
+# 주말과 휴장일에는 새 종가가 없다. 마지막 거래일의 예측을 그새 나온 자료로 다시 쓰고 뉴스를 갱신한다.
 # cron을 바꾸면 configs/settings.yaml의 daily_schedule_utc도 같이 바꾼다(tests/test_pipeline.py가 확인).
 on:
   schedule:
