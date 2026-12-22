@@ -6,21 +6,22 @@ import pytest
 from scipy.stats import norm
 
 from coffee import evaluate
-from coffee.evaluate import GRID, block_bootstrap, compare, crps_normal, open_check_period, quantile_loss, walk_forward
+from coffee.evaluate import GRID, block_bootstrap, compare, open_check_period, quantile_loss, walk_forward
 from coffee.model import LinearCenter, NoChange, PriceRangeModel
 
 
 def test_quantile_loss_is_close_to_the_exact_crps_and_prefers_the_right_distribution():
     y = np.random.default_rng(0).normal(0, 1, 20_000)
     right = quantile_loss(y, np.tile(norm.ppf(GRID), (len(y), 1))).mean()
-    assert right == pytest.approx(crps_normal(y, 0.0, 1.0).mean(), rel=0.06)  # 5–95% 분위만 쓰는 근삿값이라 꼬리만큼 다르다
+    exact = y * (2 * norm.cdf(y) - 1) + 2 * norm.pdf(y) - 1 / np.sqrt(np.pi)  # 정규분포 예측의 CRPS(Gneiting·Raftery 2007)
+    assert right == pytest.approx(exact.mean(), rel=0.06)  # 5–95% 분위만 쓰는 근삿값이라 꼬리만큼 다르다
     assert right < quantile_loss(y, np.tile(norm.ppf(GRID, scale=2), (len(y), 1))).mean()
     assert right < quantile_loss(y, np.tile(norm.ppf(GRID, loc=1), (len(y), 1))).mean()
 
 
 def test_walk_forward_predicts_each_year_with_the_past_only(trained):
     data, _ = trained
-    make = lambda: PriceRangeModel(20, LinearCenter(), first_shape_year=2013)
+    make = lambda: PriceRangeModel(20, LinearCenter(), first_error_year=2013)
     table = walk_forward(data, make, years=(2014, 2015))
     changed = data.copy()
     changed.loc["2015-06":, "y_20"] = 9.9
@@ -31,7 +32,7 @@ def test_walk_forward_predicts_each_year_with_the_past_only(trained):
 
 def test_compare_needs_the_same_days_and_reports_zero_against_itself(trained):
     data, _ = trained
-    table = walk_forward(data, lambda: PriceRangeModel(20, NoChange(), first_shape_year=2013), years=(2014,))
+    table = walk_forward(data, lambda: PriceRangeModel(20, NoChange(), first_error_year=2013), years=(2014,))
     result = compare(table, table, block=20)
     assert result["vs_reference_pct"] == 0 and 0 <= result["coverage80"] <= 1
     with pytest.raises(ValueError, match="날짜"):

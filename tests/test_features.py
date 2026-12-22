@@ -1,10 +1,10 @@
 import numpy as np
 import pandas as pd
 
-from coffee.features import (CLIMATE, DRIVERS, MACRO, PRICE, SIGNS, VOLATILITY, build_dataset, clean_sources, daily_normal,
+from coffee.features import (CLIMATE, DRIVERS, MACRO, PRICE, SIGNS, build_dataset, clean_sources, daily_normal,
                              monthly_normal, replace_spikes, weather_rolling)
 
-INPUTS = [*PRICE, *MACRO, *CLIMATE, *VOLATILITY, "sigma"]
+INPUTS = [*PRICE, *MACRO, *CLIMATE, "sigma"]
 
 
 def test_future_data_never_changes_past_features(sources):

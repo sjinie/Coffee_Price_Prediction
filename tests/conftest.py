@@ -47,6 +47,6 @@ def sources():
 def trained():
     """(표, 지평별 모델). 2015년까지 배운 모델이라 2016년은 처음 보는 기간이다."""
     data = build_dataset(make_sources())
-    models = {h: PriceRangeModel(h, TreeCenter() if h == 60 else LinearCenter(), first_shape_year=2014).fit(data, "2015-12-31")
+    models = {h: PriceRangeModel(h, TreeCenter() if h == 60 else LinearCenter(), first_error_year=2014).fit(data, "2015-12-31")
               for h in HORIZONS}
     return data, models

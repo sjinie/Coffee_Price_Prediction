@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
-from scipy.special import ndtr
 
 from .config import CHECK_YEARS, EXPLORE_YEARS, ROOT
 
@@ -37,12 +36,6 @@ def quantile_loss(y, quantiles) -> np.ndarray:
     """분위수 손실의 평균 × 2. 예측 분포 전체와 실제 값의 거리(CRPS)의 근삿값이고 낮을수록 좋다."""
     gap = np.asarray(y, float)[:, None] - quantiles
     return 2 * np.mean(np.maximum(GRID * gap, (GRID - 1) * gap), axis=1)
-
-
-def crps_normal(y, mu, sigma) -> np.ndarray:
-    """정규분포 예측의 CRPS(Gneiting·Raftery 2007의 닫힌 식)."""
-    z = (np.asarray(y, float) - mu) / sigma
-    return sigma * (z * (2 * ndtr(z) - 1) + 2 * np.exp(-z ** 2 / 2) / np.sqrt(2 * np.pi) - 1 / np.sqrt(np.pi))
 
 
 def block_bootstrap(values, block: int, statistic=np.mean, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:

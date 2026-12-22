@@ -5,6 +5,7 @@
 
 lightgbm==4.7.0        # 노트북 04의 모델 비교에만 쓴다
 scikit-learn==1.7.2
+scipy==1.18.1
 matplotlib==3.11.2
 ipykernel==7.3.0
 nbconvert==7.17.1

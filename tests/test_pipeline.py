@@ -9,8 +9,7 @@ from coffee import db, news, pipeline
 from coffee.config import HORIZONS
 from coffee.evaluate import GRID
 from coffee.features import DRIVERS
-from coffee.pipeline import (EXIT_OK, EXIT_WARNING, RISK_WINDOW, _percentile_in_window, closed_prices, make_forecasts,
-                             update_news)
+from coffee.pipeline import EXIT_OK, EXIT_WARNING, closed_prices, make_forecasts, update_news
 
 
 def test_forecast_rows_come_from_one_distribution(trained):
@@ -23,7 +22,6 @@ def test_forecast_rows_come_from_one_distribution(trained):
     for column, level in (("price_low", 0.1), ("predicted_price", 0.5), ("price_high", 0.9)):
         assert np.allclose(rows[column], q[:, list(GRID).index(level)], atol=0.01)
     assert ((rows["prob_up"] > 0.5) == (rows["predicted_price"] > rows["origin_close"]))[(rows["prob_up"] - 0.5).abs() > 0.01].all()
-    assert rows["vol_percentile"].between(0, 1).all()
 
 
 def test_drivers_explain_the_whole_move_of_the_center(trained):
@@ -39,14 +37,6 @@ def test_target_dates_match_the_dataset(trained):
     origins = np.arange(len(data) - 200, len(data) - 130)
     for row in make_forecasts(data, origins, models, "test", "backfill"):
         assert row["target_date"] == data.loc[pd.Timestamp(row["origin_date"]), f"target_date_{row['horizon']}"].date()
-
-
-def test_percentile_ranks_today_within_the_recent_three_years():
-    rising = _percentile_in_window(pd.Series(np.arange(1000.0)))
-    falling = _percentile_in_window(pd.Series(np.arange(1000.0, 0, -1)))
-    assert np.isnan(rising.iloc[RISK_WINDOW // 3 - 2]) and rising.iloc[-1] == 1.0
-    assert falling.iloc[-1] == pytest.approx(1 / RISK_WINDOW)
-    assert np.isnan(_percentile_in_window(pd.Series([*range(400), np.nan])).iloc[-1])
 
 
 def test_unfinished_bar_is_dropped_until_the_close():

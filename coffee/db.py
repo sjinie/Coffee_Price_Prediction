@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 FORECAST_COLUMNS = ["model_version", "origin_date", "horizon", "target_date", "origin_close", "predicted_price",
-                    "price_low", "price_high", "quantiles", "prob_up", "vol_percentile", "drivers", "kind"]
+                    "price_low", "price_high", "quantiles", "prob_up", "drivers", "kind"]
 NEWS_COLUMNS = ["title_hash", "title", "url", "source", "published_at", "analyzed_at", "pressure", "p_up", "p_down", "p_none",
                 "p_market", "p_new_fact", "impact", "important", "model", "prompt_version", "cost_usd"]
 WEATHER_COLUMNS = ["region", "date", "precip", "t_mean", "t_min", "t_max"]

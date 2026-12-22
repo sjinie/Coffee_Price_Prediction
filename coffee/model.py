@@ -1,8 +1,9 @@
-"""h거래일 뒤 가격의 분포 = 가운데 + 폭 × 모양.
+"""h거래일 뒤 가격의 분포 = 가운데 예측 + 지금까지 틀린 정도.
 
 - 가운데: 지금 가격에서 어느 쪽으로 얼마나 움직일까. 20·120일은 LinearCenter, 60일은 TreeCenter(CatBoost)다.
-- 폭: 얼마나 출렁일까. 최근 1주·1개월·3개월의 출렁임으로 정한다(Width).
-- 모양: 과거에 해마다 미리 예측해 보고 실제로 틀린 정도를 모은 것. 급등 꼬리와 좌우 비대칭이 여기에 담긴다.
+- 틀린 정도: 2012년부터 해마다 전년까지만 배워 예측해 보고, 실제 가격과 벌어진 만큼을 모두 모은 것.
+  급등 쪽 꼬리가 더 길다는 사실이 여기에 담긴다. 최근의 출렁임에 따라 범위를 넓히고 좁히는 방식도 시험했지만
+  점수가 나빠져 뺐다(노트북 04).
 
     model = PriceRangeModel(20, LinearCenter()).fit(data, "2021-12-31")
     model.quantiles(data, rows)       # 80% 범위의 아래 끝·가운데·위 끝(로그수익률)
@@ -18,8 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .config import TRAIN_START
-from .evaluate import crps_normal
-from .features import CLIMATE, MACRO, PRICE, SIGNS, VOLATILITY
+from .features import CLIMATE, MACRO, PRICE, SIGNS
 
 LEVELS = (0.1, 0.5, 0.9)  # 80% 범위의 아래 끝, 가운데, 위 끝
 
@@ -127,7 +127,7 @@ class TreeCenter:
 
 
 class NoChange:
-    """기준선: 가격이 그대로라고 본다. 모든 후보는 이 가운데에 같은 폭을 붙인 분포를 이겨야 한다."""
+    """기준선: 가격이 그대로라고 본다. 모든 후보는 이 가운데에 틀린 정도를 붙인 분포를 이겨야 한다."""
     features = []
 
     def fit(self, data, rows, y, target_date):
@@ -137,43 +137,12 @@ class NoChange:
         return np.zeros(len(rows))
 
 
-class Width:
-    """폭 log σ = b + u·[최근 1주·1개월·3개월의 출렁임]. 출렁임은 몰려다녀서 최근 값이 앞으로를 알려 준다(HAR 모형).
-
-    수익률이 N(0, σ²)일 때의 CRPS(예측 분포와 실제 값의 거리)가 가장 작은 계수를 찾는다.
-    """
-
-    def fit(self, data, rows, y):
-        from scipy.optimize import minimize
-
-        raw = data[VOLATILITY].to_numpy(float)[rows]
-        self.mean_, self.spread_, self.unit_ = raw.mean(axis=0), raw.std(axis=0), float(np.std(y))
-        x, target = _scale(raw, self.mean_, self.spread_), y / self.unit_
-
-        def loss(theta):
-            sigma = np.exp(theta[0] + x @ theta[1:])
-            z = target / sigma
-            pdf = np.exp(-z ** 2 / 2) / np.sqrt(2 * np.pi)
-            slope = sigma * (2 * pdf - 1 / np.sqrt(np.pi))  # CRPS를 log σ로 미분한 값
-            return crps_normal(target, 0.0, sigma).sum(), np.concatenate([[slope.sum()], x.T @ slope])
-
-        result = minimize(loss, np.zeros(1 + len(VOLATILITY)), jac=True, method="L-BFGS-B", options={"maxiter": 5000})
-        if not result.success:
-            raise RuntimeError(f"폭 모델 학습이 수렴하지 않음: {result.message}")
-        self.theta_ = result.x
-        return self
-
-    def predict(self, data, rows) -> np.ndarray:
-        x = _scale(data[VOLATILITY].to_numpy(float)[rows], self.mean_, self.spread_)
-        return self.unit_ * np.exp(self.theta_[0] + x @ self.theta_[1:])
-
-
 class PriceRangeModel:
     """서비스가 쓰는 모델. 범위, 가운데 가격, 확률이 모두 이 분포 하나에서 나온다."""
 
-    def __init__(self, horizon: int, center, first_shape_year: int = 2012):
-        self.horizon, self.center, self.first_shape_year = horizon, center, first_shape_year
-        self.features = list(dict.fromkeys([*center.features, "sigma", *VOLATILITY]))
+    def __init__(self, horizon: int, center, first_error_year: int = 2012):
+        self.horizon, self.center, self.first_error_year = horizon, center, first_error_year
+        self.features = [*center.features, "sigma"]
 
     def rows(self, data, start=TRAIN_START, target_end=None) -> np.ndarray:
         """입력과 결과가 모두 있는 행. target_end를 주면 결과가 그날까지 나온 행만 고른다."""
@@ -182,42 +151,33 @@ class PriceRangeModel:
             usable &= data[f"target_date_{self.horizon}"] <= target_end
         return np.flatnonzero(usable)
 
-    def _fit_parts(self, data, rows):
+    def _fit_center(self, data, train_end):
+        rows = self.rows(data, target_end=train_end)
         y = data[f"y_{self.horizon}"].to_numpy(float)[rows]
         target_date = data[f"target_date_{self.horizon}"].to_numpy()[rows]
-        return (copy.deepcopy(self.center).fit(data, rows, y, target_date), Width().fit(data, rows, y))
+        return copy.deepcopy(self.center).fit(data, rows, y, target_date)
 
     def fit(self, data, train_end):
         train_end = pd.Timestamp(train_end)
         rows = self.rows(data, target_end=train_end)
         y, year = data[f"y_{self.horizon}"].to_numpy(float), data.index[rows].year
         errors = []
-        for test_year in range(self.first_shape_year, train_end.year + 1):
+        for test_year in range(self.first_error_year, train_end.year + 1):
             test = rows[year == test_year]
-            center, width = self._fit_parts(data, self.rows(data, target_end=_year_end(test_year - 1)))
-            errors.append((y[test] - center.predict(data, test)) / width.predict(data, test))
+            errors.append(y[test] - self._fit_center(data, _year_end(test_year - 1)).predict(data, test))
         errors = np.concatenate(errors)
-        self.shape_ = np.sort(errors - np.median(errors))
-        self.center_, self.width_ = self._fit_parts(data, rows)
+        self.errors_ = np.sort(errors - np.median(errors))
+        self.center_ = self._fit_center(data, train_end)
         self.train_rows_ = len(rows)
         return self
 
-    def distribution(self, data, rows) -> tuple[np.ndarray, np.ndarray]:
-        """기준일마다 가운데와 폭(로그수익률)."""
-        return self.center_.predict(data, rows), self.width_.predict(data, rows)
-
     def quantiles(self, data, rows, levels=LEVELS) -> np.ndarray:
-        center, width = self.distribution(data, rows)
-        return center[:, None] + width[:, None] * np.quantile(self.shape_, levels)
+        return self.center_.predict(data, rows)[:, None] + np.quantile(self.errors_, levels)
 
     def prob_above(self, data, rows, log_return) -> np.ndarray:
         """h거래일 뒤 로그수익률이 log_return보다 클 확률."""
-        center, width = self.distribution(data, rows)
-        return 1 - np.searchsorted(self.shape_, (log_return - center) / width, side="right") / len(self.shape_)
-
-    def spread(self, data, rows) -> np.ndarray:
-        """분포의 표준편차(로그수익률)."""
-        return self.width_.predict(data, rows) * float(np.std(self.shape_))
+        gap = log_return - self.center_.predict(data, rows)
+        return 1 - np.searchsorted(self.errors_, gap, side="right") / len(self.errors_)
 
 
 def _sha256(path: Path) -> str:

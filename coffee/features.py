@@ -27,7 +27,6 @@ CLIMATE = [
     "enso_x_biennial_sin", "enso_x_biennial_cos", "enso_x_month_sin", "enso_x_month_cos",
     "enso_x_br_rain90", "enso_x_co_spi90",
 ]
-VOLATILITY = ["log_vol_5", "log_vol_20", "log_vol_60"]  # 최근 1주·1개월·3개월의 출렁임. 범위의 폭을 정한다
 
 # 피처가 커질 때 가격이 움직여야 하는 방향(+1 오름, −1 내림). 자료를 보기 전에 경제 지식으로 정했다.
 SIGNS = {

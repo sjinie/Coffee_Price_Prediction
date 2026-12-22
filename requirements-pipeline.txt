@@ -1,7 +1,6 @@
 # 수집·피처·추론·DB 적재 (일일 배치, Docker pipeline 이미지)
 numpy==2.4.6
 pandas==2.3.3
-scipy==1.18.1
 pyarrow==25.0.1
 PyYAML==6.0.3
 requests==2.34.2

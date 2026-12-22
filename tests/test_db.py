@@ -29,7 +29,7 @@ def forecast(origin, horizon, kind="backfill", version="v1", prob=0.6, low=280.0
     return {"model_version": version, "origin_date": origin, "horizon": horizon,
             "target_date": target or origin + timedelta(days=1), "origin_close": 300.0, "predicted_price": np.float64(303.0),
             "price_low": low, "price_high": high, "quantiles": [280.0, 303.0, 320.0], "prob_up": np.float64(prob),
-            "vol_percentile": np.nan, "drivers": {"엘니뇨": -1.2}, "kind": kind}
+            "drivers": {"엘니뇨": -1.2}, "kind": kind}
 
 
 def news(title, when, pressure="up", important=True, market=0.9):
@@ -64,7 +64,7 @@ def test_only_one_model_is_active_and_a_forecast_is_written_once(conn):
     assert db.insert_forecasts(conn, [forecast(date(2026, 9, 30), h) for h in (20, 60, 120)]) == 3
     assert db.insert_forecasts(conn, [forecast(date(2026, 9, 30), 60, kind="live", prob=0.1)]) == 0
     stored = conn.execute("SELECT * FROM forecasts WHERE horizon = 60").fetchone()
-    assert stored["prob_up"] == 0.6 and stored["vol_percentile"] is None
+    assert stored["prob_up"] == 0.6
     assert stored["quantiles"] == [280.0, 303.0, 320.0] and stored["drivers"] == {"엘니뇨": -1.2}
 
 

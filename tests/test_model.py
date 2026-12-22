@@ -24,7 +24,7 @@ def test_changing_the_future_does_not_change_the_fitted_model(trained):
     changed = data.copy()
     unknown = changed["target_date_20"] > LAST_YEAR
     changed.loc[unknown, "y_20"] = 9.9
-    again = PriceRangeModel(20, LinearCenter(), first_shape_year=2014).fit(changed, LAST_YEAR)
+    again = PriceRangeModel(20, LinearCenter(), first_error_year=2014).fit(changed, LAST_YEAR)
     rows = np.arange(len(data) - 50, len(data))
     np.testing.assert_array_equal(again.quantiles(changed, rows), models[20].quantiles(data, rows))
 

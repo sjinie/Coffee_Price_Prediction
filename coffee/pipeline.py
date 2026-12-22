@@ -24,7 +24,6 @@ from .model import load_models
 from .prices import trading_sessions
 from .sources import latest_closed_day, load_sources, update_all
 
-RISK_WINDOW = 756            # 위험 수준을 매기는 최근 3년(거래일)
 NEWS_LOOKBACK_DAYS = 7       # 매일 다시 훑는 뉴스 기간. 하루 이틀 실패해도 메운다
 EXIT_OK, EXIT_WARNING, EXIT_FAILED = 0, 3, 1
 SCHEDULE_UTC = time.fromisoformat(SETTINGS["daily_schedule_utc"])  # daily.yml의 cron과 같다
@@ -40,11 +39,6 @@ def scheduled_time(now: datetime) -> tuple[pd.Timestamp, datetime]:
     last = latest_closed_day(now)
     session = trading_sessions(last - timedelta(days=10), last)[-1]
     return session, datetime.combine(session.date() + timedelta(days=1), SCHEDULE_UTC, tzinfo=timezone.utc)
-
-
-def _percentile_in_window(values: pd.Series) -> pd.Series:
-    """날마다 그 값이 최근 RISK_WINDOW개(그날 포함) 가운데 몇 번째인가(0~1)."""
-    return values.rolling(RISK_WINDOW, min_periods=RISK_WINDOW // 3).rank(pct=True, method="max")
 
 
 def drivers(model, data: pd.DataFrame, origins) -> list[dict]:
@@ -66,15 +60,12 @@ def make_forecasts(data: pd.DataFrame, origins, models: dict, version: str, kind
         prices = close[:, None] * np.exp(model.quantiles(data, origins, GRID))
         low, mid, high = (prices[:, list(GRID).index(level)] for level in (0.1, 0.5, 0.9))
         prob_up = model.prob_above(data, origins, 0.0)
-        width = pd.Series(model.width_.predict(data, np.arange(len(data)))).where(data["sigma"].notna().to_numpy())
-        percentile = _percentile_in_window(width).to_numpy()[origins]
         reasons = drivers(model, data, origins)
         for i, origin in enumerate(origins):
             rows.append({"model_version": version, "origin_date": data.index[origin].date(), "horizon": h,
                          "target_date": axis[origin + h].date(), "origin_close": close[i], "predicted_price": mid[i],
                          "price_low": low[i], "price_high": high[i], "quantiles": [round(float(p), 2) for p in prices[i]],
-                         "prob_up": float(prob_up[i]), "vol_percentile": percentile[i], "drivers": reasons[i],
-                         "kind": kind})
+                         "prob_up": float(prob_up[i]), "drivers": reasons[i], "kind": kind})
     return rows
 
 
