@@ -9,7 +9,7 @@ flowchart LR
   subgraph actions["GitHub Actions · 하루 한 번"]
     S[수집<br/>sources.py] --> F[정리와 입력<br/>features.py]
     F --> M[예측<br/>model.py]
-    N[뉴스 분류<br/>news.py]
+    N[뉴스 수집과 분류<br/>news.py]
   end
   subgraph vm["서버 · Azure VM"]
     P[(PostgreSQL)] --> A[API<br/>api.py] --> W[화면<br/>frontend/]
@@ -27,7 +27,7 @@ flowchart LR
 | `coffee/features.py` | 오류 시세를 거르고, 그날까지 알려진 값으로 입력 36개를 만든다 |
 | `coffee/model.py` | 가운데 예측(`LinearCenter`, `TreeCenter`)에 지금까지 틀린 정도를 붙인 `PriceRangeModel` |
 | `coffee/evaluate.py` | 한 해씩 미리 예측해 보기, 점수, 95% 구간, 확인 기간을 여는 기록 |
-| `coffee/news.py` | 기사 제목을 모으고 Decision 모델로 분류한다 |
+| `coffee/news.py` | Google News에서 기사 제목을 모으고 Decision 모델(SubQ Snap 1.3)로 분류한다 |
 | `coffee/pipeline.py` | 명령 셋: `migrate`(표 만들기), `daily`(하루치 갱신), `backfill`(지난 예측 채우기) |
 | `coffee/db.py`, `schema.sql` | 표와 뷰, 읽고 쓰는 SQL |
 | `coffee/api.py` | 읽기 전용 API |

@@ -58,14 +58,16 @@ export const TURNS = [
     did: '미리 정한 규칙으로 후보 다섯을 견줘 가장 단순한 것을 골랐다. 2022–2026년 성적은 그대로다(+0.02%).' },
 ]
 
+const ACTIONS = 'GitHub Actions', SERVER = 'Azure 서버'
 export const PIPELINE = [
-  { name: '수집', what: 'Yahoo, FRED, NOAA, NASA에서 12개 자료', guard: '하나가 실패해도 나머지는 저장하고 경고를 남긴다' },
-  { name: '정리', what: '오류 시세 거르기, 선물 만기가 바뀌는 날의 가짜 점프 빼기, 입력 36개 만들기', guard: '미래 자료를 바꿔도 과거의 입력이 그대로인지 테스트한다' },
-  { name: '예측', what: '한 달, 석 달, 여섯 달 뒤 가격의 분포', guard: '종가가 늦으면 저장하지 않는다. 뒤늦은 예측을 실시간으로 적지 않기 위해서다' },
-  { name: '뉴스', what: '새 기사 제목만 분류', guard: '실패해도 예측은 남는다. 하루 비용은 1센트가 안 된다' },
-  { name: '저장과 채점', what: 'PostgreSQL. 성적은 SQL 뷰가 계산한다', guard: '그날 낸 예측과 나중에 계산한 예측을 섞지 않는다. API 계정은 읽기만 한다' },
+  { name: '수집', where: ACTIONS, what: 'Yahoo, FRED, NOAA, NASA에서 가격, 환율, 엘니뇨, 날씨 등 12개 자료를 받는다', guard: '하나가 실패해도 나머지는 저장하고 경고를 남긴다' },
+  { name: '정리', where: ACTIONS, what: '오류 시세를 거르고, 선물 만기가 바뀌는 날의 가짜 점프를 빼고, 입력 36개를 만든다', guard: '미래 자료를 바꿔도 과거의 입력이 그대로인지 테스트한다' },
+  { name: '예측', where: ACTIONS, what: '한 달과 여섯 달 뒤는 선형 결합, 석 달 뒤는 CatBoost로 가격의 분포를 계산한다', guard: '종가가 늦으면 저장하지 않는다. 뒤늦은 예측을 실시간으로 적지 않기 위해서다' },
+  { name: '뉴스 분류', where: ACTIONS, what: 'Google News의 새 기사 제목을 Decision 모델(SubQ Snap 1.3)이 분류한다', guard: '실패해도 예측은 남는다. 하루 비용은 1센트가 안 된다' },
+  { name: '저장과 채점', where: SERVER, what: 'PostgreSQL에 쌓고, 결과가 나온 예측은 SQL 뷰가 실제 종가로 채점한다', guard: '그날 낸 예측과 나중에 계산한 예측을 섞지 않는다' },
+  { name: '화면과 배포', where: SERVER, what: 'FastAPI가 읽고 Vue가 그린다. 코드를 main에 병합하면 테스트를 거쳐 자동으로 배포된다', guard: 'API 계정은 읽기만 한다. 새 버전이 응답하지 않으면 이전 버전으로 되돌린다' },
 ]
-export const STACK = 'Python · pandas · CatBoost / PostgreSQL / FastAPI / Vue 3 / Docker Compose / GitHub Actions / Azure VM'
+export const STACK = 'Python(pandas, CatBoost), PostgreSQL, FastAPI, Vue 3, Docker Compose, GitHub Actions, Azure VM'
 
 export const LIMITS = [
   '뉴욕 아라비카 선물의 가격이다. 카페가 사는 원두 값에는 환율, 산지 프리미엄, 운송비, 로스터의 마진이 더 붙는다.',

@@ -32,12 +32,17 @@
 
 ```mermaid
 flowchart LR
-  A[Yahoo · FRED · NOAA<br/>NASA · Google News] --> B[수집과 정리]
-  B --> C[예측<br/>선형 결합 · CatBoost]
-  B --> D[뉴스 분류<br/>Decision 모델]
-  C --> E[(PostgreSQL)]
+  A[Yahoo · FRED<br/>NOAA · NASA] --> B
+  N[Google News] --> D
+  subgraph actions["GitHub Actions · 하루 한 번"]
+    B[수집과 정리] --> C[예측<br/>선형 결합 · CatBoost]
+    D[뉴스 분류<br/>SubQ Snap 1.3]
+  end
+  subgraph server["Azure 서버"]
+    E[(PostgreSQL<br/>저장 · 채점)] --> F[FastAPI] --> G[Vue 화면]
+  end
+  C --> E
   D --> E
-  E --> F[FastAPI] --> G[Vue 화면]
 ```
 
 수집, 예측, 뉴스 분류는 하루 한 번 GitHub Actions에서 돈다. PostgreSQL, API, 화면은 메모리 1 GiB짜리 Azure 서버에 있다. `main`에 병합하면 테스트를 거쳐 자동으로 배포되고, 응답하지 않으면 이전 버전으로 돌아간다.
