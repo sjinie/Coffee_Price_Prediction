@@ -6,7 +6,7 @@
 
 [![첫 화면: 최근 1년의 가격과 지난 예측 범위, 오늘 계산한 예산 상한](docs/images/dashboard.png)](https://coffee-price-sjinie.koreacentral.cloudapp.azure.com/)
 
-*2026-12-21 종가 기준. 석 달 뒤 가격이 1파운드에 338센트를 넘을 확률이 10%다.*
+*2026-12-21 종가 기준. 석 달 뒤 가격이 1파운드에 337센트를 넘을 확률이 10%다.*
 
 ## 요점
 

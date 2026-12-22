@@ -28,7 +28,7 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
 <template>
   <section id="news" class="block news" aria-labelledby="news-title">
     <div class="inner">
-      <h2 id="news-title" class="h2">뉴스는 가격이 움직인 뒤에 이유를 적는다</h2>
+      <h2 id="news-title" class="h2">뉴스로는 다음 가격을 알 수 없다</h2>
       <p class="prose lead">지난 1년에서 가장 크게 움직인 다섯 주와, 그 주의 중요 뉴스 가운데 같은 방향으로 영향이 가장 큰 기사다. 반대 방향의 기사도 몇 건이었는지 함께 센다. 기사가 원인이라는 뜻은 아니다.</p>
       <div class="news-grid">
         <div ref="box" class="chart-box">
