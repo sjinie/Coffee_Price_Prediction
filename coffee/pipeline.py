@@ -5,7 +5,8 @@
     python -m coffee.pipeline daily       자료를 새로 받아 최신 기준일을 예측하고 뉴스를 분류한다
     python -m coffee.pipeline daily --scheduled   매일 도는 예약 배치(GitHub Actions)
 
-종료 코드: 0 성공, 3 경고(일부 소스 실패·뉴스 실패면 예측은 저장한다. 가격이 늦으면 예측을 저장하지 않는다), 1 실패.
+종료 코드: 0 성공, 3 경고(일부 소스 실패·뉴스 실패면 예측은 저장한다. 가격이 늦거나 예약 시각 전에 손으로 돌리면
+예측을 저장하지 않는다), 1 실패.
 """
 import argparse
 import sys
@@ -108,12 +109,6 @@ def store_weather(conn, sources: dict, since) -> dict:
 def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[int, list]:
     """자료 갱신 → 최신 기준일 예측 → 뉴스 분류. scheduled는 예약 배치일 때만 True다."""
     now = now or datetime.now(timezone.utc)
-    if not scheduled:
-        # 손으로 일찍 돌리면 아직 공개되지 않은 자료 없이 그날의 예측이 남는다(2026-11-11에 실제로 있었다).
-        session, due = scheduled_time(now)
-        if now < due:
-            return EXIT_WARNING, [{"step": "warnings", "messages": [
-                f"기준일 {session:%Y-%m-%d}의 예약 시각({due:%m-%d %H:%M} UTC) 전 수동 실행이라 수집·예측을 하지 않음"]}]
     steps, warnings = [], []
     results = update_all(latest_closed_day(now))
     failed = [item["source"] for item in results if item["status"] != "ok"]
@@ -134,11 +129,16 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
     stale = data.index[origin] < expected
     if stale:
         warnings.append(f"최신 가격 {data.index[origin]:%Y-%m-%d}이 기대한 {expected:%Y-%m-%d}보다 늦어 예측을 저장하지 않음")
+    # 손으로 일찍 돌리면 그날 공개될 자료가 빠진 예측이 live로 남는다(2026-11-11에 실제로 있었다). 자료와 뉴스만 받는다.
+    session, due = scheduled_time(now)
+    early = not scheduled and now < due
+    if early:
+        warnings.append(f"기준일 {session:%Y-%m-%d}의 예약 시각({due:%m-%d %H:%M} UTC) 전 수동 실행이라 예측을 저장하지 않음")
     missing = sorted({name for model in models.values() for name in model.features if pd.isna(data[name].iloc[origin])})
     if missing:
         warnings.append(f"기준일 피처 결측 {len(missing)}개")
     # 예약 실행은 같은 기준일의 live 예측을 새 값으로 바꾼다. 기준일은 늘 최신 종가라 다음 종가를 본 뒤 고쳐지는 일은 없다.
-    written = 0 if stale else db.insert_forecasts(conn, make_forecasts(data, [origin], models, version, "live"),
+    written = 0 if stale or early else db.insert_forecasts(conn, make_forecasts(data, [origin], models, version, "live"),
                                                   replace=scheduled)
     conn.commit()
     steps.append({"step": "forecast", "origin": f"{data.index[origin]:%Y-%m-%d}", "written": written,
@@ -159,14 +159,19 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
 
 
 def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
-    """가격·기상·과거 기사와, 모델이 배우지 않은 기간의 예측을 채운다."""
+    """가격·기상·과거 기사와, 모델이 배우지 않은 기간의 예측을 채운다.
+
+    가장 최근 거래일은 비워 둔다. 여기서 backfill로 적으면 daily가 그날의 예측을 live로 남기지 못한다.
+    """
+    now = now or datetime.now(timezone.utc)
     sources = load_sources()
-    sources["prices"] = closed_prices(sources["prices"], now or datetime.now(timezone.utc))
+    sources["prices"] = closed_prices(sources["prices"], now)
     data = build_dataset(sources)
     models, version, train_end = _load_and_activate(conn)
     steps = [{"step": "prices", "upserted": store_prices(conn, sources["prices"], data)},
              store_weather(conn, sources, since=SETTINGS["collect_start"])]
-    origins = np.flatnonzero((data.index > train_end) & data["close"].notna().to_numpy())
+    latest, _ = scheduled_time(now)
+    origins = np.flatnonzero((data.index > train_end) & (data.index < latest) & data["close"].notna().to_numpy())
     inserted = db.insert_forecasts(conn, make_forecasts(data, origins, models, version, "backfill"), replace=True)
     steps.append({"step": "forecast", "origins": len(origins), "inserted": inserted})
     archive = DATA_DIR / "news" / "headlines.parquet"  # 노트북 03이 쓰는 과거 기사. 없으면 뉴스는 매일 쌓이는 것부터 보인다
