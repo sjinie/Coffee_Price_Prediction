@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# 서버의 /usr/local/sbin/coffee-deploy. GitHub Actions가 sudo로 부를 수 있는 명령은 이것 하나다.
+#   docker save coffee-api:<커밋> coffee-web:<커밋> | gzip | ssh coffee-vm sudo coffee-deploy <커밋>
+# 이미지를 받고, DB를 백업하고, 스키마를 적용한 뒤 api와 web을 바꾼다. 화면이나 API가 응답하지 않으면 이전 이미지로 되돌린다.
+# 스키마는 되돌리지 않는다. 데이터까지 되돌려야 하면 백업을 복원한다(docs/architecture.md).
+set -euo pipefail
+umask 077
+cd /srv/coffee
+
+new=${1:-}
+[[ $new =~ ^[0-9a-f]{40}$ ]] || { echo '사용법: coffee-deploy <커밋 SHA 40자리>' >&2; exit 2; }
+setting() { sed -n "s/^$1=//p" .env; }
+old=$(setting COFFEE_SOURCE_SHA) db=$(setting COFFEE_DB_NAME) domain=$(setting COFFEE_DOMAIN)
+export COFFEE_SOURCE_SHA=$new   # compose는 .env보다 이 값을 먼저 쓴다
+
+responds() {
+  local path
+  for path in / /api/prices /api/weather /api/forecasts/latest '/api/forecasts/history?horizon=20' /api/scores /api/news /api/models /api/status; do
+    curl -fsS -o /dev/null --max-time 20 --retry 5 --retry-all-errors --resolve "$domain:443:127.0.0.1" "https://$domain$path" \
+      || { echo "응답 없음: $path" >&2; return 1; }
+  done
+}
+
+docker load --quiet
+docker image inspect "coffee-api:$new" "coffee-web:$new" > /dev/null
+docker compose up -d --wait postgres
+
+backup=backups/$(date -u +%Y%m%dT%H%M%SZ).dump
+docker compose exec -T postgres pg_dump -U postgres -Fc "$db" > "$backup.part"
+mv "$backup.part" "$backup"
+find backups -maxdepth 1 -name '*.dump' | sort -r | tail -n +8 | xargs -r rm --   # 최근 7개만 남긴다
+
+docker run --rm --network none "coffee-api:$new" cat coffee/schema.sql \
+  | docker compose exec -T postgres psql -U coffee_pipeline -d "$db" -v ON_ERROR_STOP=1 --single-transaction --quiet
+
+if ! { docker compose up -d --wait --wait-timeout 120 && responds; }; then
+  docker compose logs --tail 50 api web >&2
+  if [[ -n $old ]]; then
+    COFFEE_SOURCE_SHA=$old docker compose up -d --wait --wait-timeout 120
+    echo "새 버전이 응답하지 않아 ${old}로 되돌렸다" >&2
+  fi
+  exit 1
+fi
+sed -i "s/^COFFEE_SOURCE_SHA=.*/COFFEE_SOURCE_SHA=$new/" .env
+echo "배포했다: $new (이전 ${old:-없음}, 백업 $backup)"
+
+# 바로 앞 버전만 남기고 오래된 이미지를 지운다.
+docker image ls --format '{{.Repository}}:{{.Tag}}' --filter 'reference=coffee-*' \
+  | grep -v -e ":$new\$" -e ":${old:-$new}\$" | xargs -r docker image rm > /dev/null || true

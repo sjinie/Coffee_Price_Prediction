@@ -1,21 +1,24 @@
 name: Daily pipeline
 
-# 06:17 UTC는 서머타임과 관계없이 뉴욕 자정 이후다(이전 운영과 같은 시각).
-# 주말에는 새 종가가 없어 예측 0건으로 끝나고 소스·뉴스만 갱신한다.
-# 예약 실행은 늦게 시작할 수 있다(이전 운영에서 5–8시간). 빨리 봐야 하면 수동 실행한다.
-# 수동 실행은 기준일의 예약 시각(종가 다음 날 06:17 UTC)이 지난 뒤에만 수집·예측하고, 그 전에는 건너뛴다.
-# 예약 실행은 같은 기준일에 이미 있는 live 예측을 새 값으로 바꾼다.
+# 뉴욕 자정이 지난 06:17 UTC에 예약했지만 GitHub의 예약 실행은 몇 시간씩 늦게 시작한다. 빨리 봐야 하면 수동으로 돌린다.
+# 주말과 휴장일에는 새 종가가 없어 예측 없이 자료와 뉴스만 갱신한다.
 # cron을 바꾸면 configs/settings.yaml의 daily_schedule_utc도 같이 바꾼다(tests/test_pipeline.py가 확인).
 on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+    inputs:
+      command:
+        description: "daily는 하루치 갱신. backfill은 새 모델을 배포한 뒤 2022년부터의 예측을 채운다"
+        type: choice
+        options: [daily, backfill]
+        default: daily
 
 permissions:
   contents: read
 
 concurrency:
-  group: coffee-daily-pipeline
+  group: production   # 배포(ci.yml)와 동시에 돌지 않는다
   cancel-in-progress: false
 
 jobs:
@@ -32,17 +35,36 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-pipeline.txt
       - run: python -m pip install -r requirements-pipeline.txt
-      - name: Run pipeline through SSH tunnel
+      - name: 서버 접속 준비
+        run: bash deploy/ssh-setup.sh
         env:
           COFFEE_HOST: ${{ vars.COFFEE_HOST }}
-          COFFEE_SSH_USER: ${{ vars.COFFEE_SSH_USER || 'coffee-actions' }}
-          COFFEE_STATE_DIR: ${{ vars.COFFEE_V2_STATE_DIR || '/srv/coffee/v2' }}
           COFFEE_SSH_KEY: ${{ secrets.COFFEE_SSH_KEY }}
           COFFEE_KNOWN_HOSTS: ${{ secrets.COFFEE_KNOWN_HOSTS }}
+      - name: 지금까지 모은 자료 받기
+        id: pull
+        run: mkdir -p data && rsync -a coffee-vm:/srv/coffee/v2/sources data/
+      - name: 수집하고 예측해 DB에 저장하기
+        env:
+          COMMAND: ${{ inputs.command || 'daily' }}
+          SCHEDULED: ${{ github.event_name == 'schedule' && '--scheduled' || '' }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
-          # 이전 버전의 COFFEE_DB_NAME(coffee_price)과 섞이지 않게 새 변수 이름을 쓴다.
-          PGDATABASE: ${{ vars.COFFEE_V2_DB_NAME || 'coffee_v2' }}
-          PGUSER: ${{ vars.COFFEE_DB_USER || 'coffee_pipeline' }}
+          DATABASE_URL: postgresql://   # 접속 정보는 아래 PG* 변수에서 읽는다
+          PGHOST: 127.0.0.1
+          PGPORT: "15432"
+          PGDATABASE: coffee_v2
+          PGUSER: coffee_pipeline
           PGPASSWORD: ${{ secrets.COFFEE_PIPELINE_DB_PASSWORD }}
-        run: bash deploy/run-daily.sh
+        run: |
+          ssh -fN -o ExitOnForwardFailure=yes -L 127.0.0.1:15432:127.0.0.1:15432 coffee-vm
+          code=0
+          python -m coffee.pipeline "$COMMAND" $SCHEDULED || code=$?
+          if [ "$code" = 3 ]; then
+            echo '::warning title=일부 단계 실패::예측에 필요하지 않은 단계가 실패했거나 저장할 새 종가가 없다. 위 로그와 pipeline_runs.message를 확인한다.'
+            code=0
+          fi
+          exit "$code"
+      - name: 새로 모은 자료 돌려놓기
+        if: always() && steps.pull.outcome == 'success'
+        run: rsync -a --delay-updates data/sources/ coffee-vm:/srv/coffee/v2/sources/
