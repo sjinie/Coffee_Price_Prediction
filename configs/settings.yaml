@@ -55,4 +55,4 @@ news:
 # 수동 실행은 기준일의 이 시각이 지난 뒤에만 수집·예측한다.
 daily_schedule_utc: "06:17"
 
-model_version: "2026-12-22"  # 서비스가 읽는 model_artifacts/<버전> (노트북 04에서 저장)
+model_version: "2026-12-22b"  # 서비스가 읽는 model_artifacts/<버전> (노트북 04에서 저장)

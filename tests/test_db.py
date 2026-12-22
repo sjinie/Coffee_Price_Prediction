@@ -29,7 +29,7 @@ def forecast(origin, horizon, kind="backfill", version="v1", prob=0.6, low=280.0
     return {"model_version": version, "origin_date": origin, "horizon": horizon,
             "target_date": target or origin + timedelta(days=1), "origin_close": 300.0, "predicted_price": np.float64(303.0),
             "price_low": low, "price_high": high, "quantiles": [280.0, 303.0, 320.0], "prob_up": np.float64(prob),
-            "vol_percentile": np.nan, "drivers": {"엘니뇨": -1.2}, "kind": kind}
+            "drivers": {"엘니뇨": -1.2}, "kind": kind}
 
 
 def news(title, when, pressure="up", important=True, market=0.9):
@@ -64,7 +64,7 @@ def test_only_one_model_is_active_and_a_forecast_is_written_once(conn):
     assert db.insert_forecasts(conn, [forecast(date(2026, 9, 30), h) for h in (20, 60, 120)]) == 3
     assert db.insert_forecasts(conn, [forecast(date(2026, 9, 30), 60, kind="live", prob=0.1)]) == 0
     stored = conn.execute("SELECT * FROM forecasts WHERE horizon = 60").fetchone()
-    assert stored["prob_up"] == 0.6 and stored["vol_percentile"] is None
+    assert stored["prob_up"] == 0.6
     assert stored["quantiles"] == [280.0, 303.0, 320.0] and stored["drivers"] == {"엘니뇨": -1.2}
 
 
@@ -89,7 +89,7 @@ def test_previous_schema_is_upgraded_in_place(conn):
     """운영 중인 이전 구조(구매 신호가 있는 테이블)에 그대로 적용해도 예측이 남아 있어야 한다."""
     conn.execute("DROP VIEW forecast_outcomes")
     conn.execute("ALTER TABLE forecasts DROP COLUMN quantiles, DROP COLUMN drivers, ADD COLUMN predicted_return float8, "
-                 "ADD COLUMN predicted_vol float8, ADD COLUMN signal text NOT NULL")
+                 "ADD COLUMN predicted_vol float8, ADD COLUMN vol_percentile float8, ADD COLUMN signal text NOT NULL")
     db.activate_model(conn, "v0", "2021-12-31", MODEL)
     conn.execute("INSERT INTO forecasts (model_version, origin_date, horizon, target_date, origin_close, price_low, price_high, "
                  "prob_up, signal, kind) VALUES ('v0', '2026-01-02', 20, '2026-02-02', 300, 280, 320, 0.4, 'wait', 'live')")
@@ -97,7 +97,9 @@ def test_previous_schema_is_upgraded_in_place(conn):
     db.migrate(conn)
     db.activate_model(conn, "v1", "2021-12-31", MODEL)
     assert db.insert_forecasts(conn, [forecast(date(2026, 1, 2), 20)]) == 1
-    assert conn.execute("SELECT count(*) AS n FROM forecasts").fetchone()["n"] == 2
+    old, new = conn.execute("SELECT * FROM forecasts ORDER BY model_version").fetchall()
+    assert (old["model_version"], old["prob_up"], old["quantiles"]) == ("v0", 0.4, None)
+    assert not {"signal", "predicted_return", "predicted_vol", "vol_percentile"} & set(new)
 
 
 def test_scheduled_run_replaces_a_live_forecast_but_not_a_backfill(conn):

@@ -43,7 +43,6 @@ CREATE TABLE IF NOT EXISTS forecasts (
     price_high      double precision,              -- 80% 범위의 위 끝(90%). 화면의 예산 상한
     quantiles       double precision[],            -- 5%, 10%, …, 95% 지점의 가격 19개
     prob_up         double precision NOT NULL CHECK (prob_up BETWEEN 0 AND 1),
-    vol_percentile  double precision CHECK (vol_percentile BETWEEN 0 AND 1),  -- 예측한 폭이 최근 3년에서 몇 번째인가
     drivers         jsonb,                         -- 요인 묶음별로 가운데를 몇 % 움직였나
     kind            text NOT NULL CHECK (kind IN ('live', 'backfill')),
     created_at      timestamptz NOT NULL DEFAULT now(),
@@ -51,15 +50,17 @@ CREATE TABLE IF NOT EXISTS forecasts (
     CHECK (target_date > origin_date),
     CHECK (price_low IS NULL OR price_low <= price_high)
 );
--- 이전 스키마에서 올릴 때만 바뀐다. 구매 신호는 근거가 부족해 없앴다(docs/decisions.md).
+-- 이전 스키마에서 올릴 때만 바뀐다. 구매 신호와 위험 수준은 근거가 부족해 없앴다(docs/decisions.md).
 ALTER TABLE forecasts
     DROP COLUMN IF EXISTS signal,
     DROP COLUMN IF EXISTS predicted_return,
     DROP COLUMN IF EXISTS predicted_vol,
+    DROP COLUMN IF EXISTS vol_percentile,
     ADD COLUMN IF NOT EXISTS quantiles double precision[],
     ADD COLUMN IF NOT EXISTS drivers jsonb;
 
--- 결과가 나온 예측의 채점표. 화면의 성적과 README의 숫자는 모두 여기서 나온다.
+-- 결과가 나온 예측의 채점표. 화면과 README의 서비스 성적은 여기서 나온다. 화면에 보이는 종가로 채점하므로,
+-- 월물 교체의 점프를 뺀 가격으로 모델을 비교한 노트북의 숫자와는 조금 다르다.
 CREATE OR REPLACE VIEW forecast_outcomes AS
 SELECT f.model_version, f.kind, f.horizon, f.origin_date, f.target_date, f.origin_close,
        f.predicted_price, f.price_low, f.price_high, f.prob_up,

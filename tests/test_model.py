@@ -5,7 +5,7 @@ import pytest
 from coffee.config import ARTIFACTS_DIR, HORIZONS, SETTINGS
 from coffee.evaluate import GRID
 from coffee.features import CLIMATE, SIGNS
-from coffee.model import LinearCenter, PriceRangeModel, load_models, past_years, save_models, shrink_weight
+from coffee.model import LinearCenter, NoChange, PriceRangeModel, load_models, past_years, save_models, shrink_weight
 
 LAST_YEAR = pd.Timestamp("2015-12-31")
 
@@ -24,9 +24,23 @@ def test_changing_the_future_does_not_change_the_fitted_model(trained):
     changed = data.copy()
     unknown = changed["target_date_20"] > LAST_YEAR
     changed.loc[unknown, "y_20"] = 9.9
-    again = PriceRangeModel(20, LinearCenter(), first_shape_year=2014).fit(changed, LAST_YEAR)
+    again = PriceRangeModel(20, LinearCenter(), first_error_year=2014).fit(changed, LAST_YEAR)
     rows = np.arange(len(data) - 50, len(data))
     np.testing.assert_array_equal(again.quantiles(changed, rows), models[20].quantiles(data, rows))
+
+
+def test_past_errors_come_from_years_the_center_had_not_seen(trained):
+    class OnlyLater(NoChange):
+        """배운 결과가 나온 날보다 뒤의 기준일만 예측하는지 확인한다."""
+        def fit(self, data, rows, y, target_date):
+            self.last_known = target_date.max()
+            return self
+
+        def predict(self, data, rows):
+            assert (data.index[rows] > self.last_known).all()
+            return super().predict(data, rows)
+
+    PriceRangeModel(20, OnlyLater(), first_error_year=2012).fit(trained[0], LAST_YEAR)
 
 
 @pytest.mark.parametrize("horizon", HORIZONS)
@@ -80,8 +94,10 @@ def test_saved_models_are_checked_by_hash(trained, tmp_path):
         load_models(tmp_path)
 
 
-def test_served_model_never_saw_the_check_period():
+def test_served_files_match_their_metadata():
     models, metadata = load_models(ARTIFACTS_DIR / SETTINGS["model_version"])
     assert sorted(models) == list(HORIZONS) and metadata["train_end"] == "2021-12-31"
     for h, model in models.items():
-        assert model.features == metadata["horizons"][str(h)]["features"]
+        described = metadata["horizons"][str(h)]
+        assert model.features == described["features"]
+        assert (model.train_rows_, len(model.errors_)) == (described["train_rows"], described["error_rows"])
