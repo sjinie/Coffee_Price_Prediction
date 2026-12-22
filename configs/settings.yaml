@@ -44,19 +44,14 @@ weather:
 news:
   queries:
     - "coffee (price OR harvest OR crop OR supply OR drought OR frost OR export)"
-    - "(Brazil OR Colombia) (agriculture OR farming OR drought OR rainfall OR fertilizer OR coffee)"
-  articles_per_day: 2
+    - "arabica coffee (frost OR drought OR crop OR exports OR stocks)"
+    - "coffee (tariff OR Conab OR Cecafe OR USDA)"
+  model: "subquadratic/subq-snap-1.3"   # Vercel AI Gateway의 Decision 모델. 버전을 고정한다 (비교: 노트북 03)
+  prompt_version: "pressure-v1"         # 질문 문구(coffee/news.py QUESTIONS)를 바꾸면 함께 올린다
+  max_articles_per_run: 100             # 건당 약 0.0000075달러라 하루 최대 약 0.001달러
 
 # 일일 배치의 예약 시각(UTC). .github/workflows/daily.yml의 cron과 같아야 한다(테스트가 확인).
 # 수동 실행은 기준일의 이 시각이 지난 뒤에만 수집·예측한다.
 daily_schedule_utc: "06:17"
 
 model_version: "2026-12-22"  # 서비스가 읽는 model_artifacts/<버전> (노트북 04에서 저장)
-
-jev:
-  endpoint: "https://ai-gateway.vercel.sh/typesafe/v1/systemone"
-  model: "typesafe-ai/jev"
-  prompt_version: "arabica-kc-futures-v2"   # 기존 분석을 재사용하려면 바꾸지 않는다
-  max_articles_per_run: 20      # 한 번 실행에 분류할 기사 수 (배치 요청 1회)
-  budget_usd: 1.0
-  reserve_usd: 0.01             # 한 번 실행에 미리 잡아 두는 비용. 남은 예산이 이보다 작으면 분류하지 않는다 (실측 10건 0.000144 USD)

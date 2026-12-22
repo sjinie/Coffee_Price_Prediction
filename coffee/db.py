@@ -13,9 +13,8 @@ from psycopg.types.json import Jsonb
 SCHEMA = Path(__file__).with_name("schema.sql")
 FORECAST_COLUMNS = ["model_version", "origin_date", "horizon", "target_date", "origin_close", "predicted_price",
                     "price_low", "price_high", "quantiles", "prob_up", "vol_percentile", "drivers", "kind"]
-NEWS_COLUMNS = ["content_hash", "url", "title", "source", "event_at", "analyzed_at", "available_at", "label",
-                "p_bullish", "p_bearish", "p_neutral", "p_uncertain", "relevance", "confidence", "model",
-                "prompt_version", "cost_usd"]
+NEWS_COLUMNS = ["title_hash", "title", "url", "source", "published_at", "analyzed_at", "pressure", "p_up", "p_down", "p_none",
+                "p_market", "p_new_fact", "impact", "important", "model", "prompt_version", "cost_usd"]
 WEATHER_COLUMNS = ["region", "date", "precip", "t_mean", "t_min", "t_max"]
 PRICE_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
 
@@ -105,17 +104,12 @@ def insert_forecasts(conn, rows: list[dict], replace: bool = False) -> int:
 
 
 def insert_news(conn, rows: list[dict]) -> int:
-    return _insert(conn, "news_articles", NEWS_COLUMNS, rows)
+    return _insert(conn, "news", NEWS_COLUMNS, rows)
 
 
-def news_state(conn, since: date) -> tuple[set, dict, float]:
-    """(분석한 기사 해시, since 이후 뉴욕 날짜별 분석한 기사 수, 누적 비용)."""
-    hashes = {row["content_hash"] for row in conn.execute("SELECT content_hash FROM news_articles")}
-    counts = {row["day"]: row["n"] for row in conn.execute(
-        "SELECT (event_at AT TIME ZONE 'America/New_York')::date AS day, count(*) AS n FROM news_articles "
-        "WHERE event_at >= %s GROUP BY day", (since,))}
-    spent = conn.execute("SELECT coalesce(sum(cost_usd), 0) AS spent FROM news_articles").fetchone()["spent"]
-    return hashes, counts, float(spent)
+def known_news(conn, since: date) -> set[str]:
+    """since 이후에 나온 기사 가운데 이미 분류한 제목의 해시."""
+    return {row["title_hash"] for row in conn.execute("SELECT title_hash FROM news WHERE published_at >= %s", (since,))}
 
 
 def start_run(conn, command: str) -> int:
@@ -195,15 +189,12 @@ def read_scores(conn) -> list[dict]:
 
 
 def read_news(conn, since: date) -> dict:
-    # 화면은 기사가 나온 뉴욕 날짜로 묶는다(참고 정보). 모델 입력 시점 규칙(available_at)은 news.daily_news가 따른다.
+    """최근의 시장 기사와, 전체 기간의 하루 압력."""
     articles = conn.execute(
-        "SELECT title, url, source, event_at, (event_at AT TIME ZONE 'America/New_York')::date AS day, label, "
-        "p_bullish, p_bearish, relevance FROM news_articles WHERE event_at >= %s ORDER BY event_at DESC",
+        "SELECT title, url, source, published_at, (published_at AT TIME ZONE 'America/New_York')::date AS day, pressure, "
+        "p_up, p_down, impact, important FROM news WHERE published_at >= %s AND p_market >= 0.5 ORDER BY published_at DESC",
         (since,)).fetchall()
-    daily = conn.execute(
-        "SELECT (event_at AT TIME ZONE 'America/New_York')::date AS day, "
-        "tanh(sum((p_bullish - p_bearish) * relevance)) AS score, count(*) AS articles "
-        "FROM news_articles WHERE event_at >= %s GROUP BY day ORDER BY day", (since,)).fetchall()
+    daily = conn.execute("SELECT * FROM news_daily WHERE day >= %s AND market_articles > 0 ORDER BY day", (since,)).fetchall()
     return {"articles": articles, "daily": daily}
 
 

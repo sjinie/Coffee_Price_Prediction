@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="COFFEE_TEST_DATABASE_URL이 없
 @pytest.fixture
 def conn():
     with db.connect(URL) as conn:
-        conn.execute("DROP TABLE IF EXISTS forecasts, models, prices, weather, news_articles, pipeline_runs CASCADE")
+        conn.execute("DROP TABLE IF EXISTS forecasts, models, prices, weather, news, pipeline_runs CASCADE")
         conn.commit()
         db.migrate(conn)
         db.migrate(conn)  # 두 번 적용해도 같다
@@ -32,12 +32,12 @@ def forecast(origin, horizon, kind="backfill", version="v1", prob=0.6, low=280.0
             "vol_percentile": np.nan, "drivers": {"엘니뇨": -1.2}, "kind": kind}
 
 
-def news(title, when, cost=0.0):
+def news(title, when, pressure="up", important=True, market=0.9):
     at = pd.Timestamp(when, tz="UTC")
-    return {"content_hash": title, "url": f"https://x/{title}", "title": title, "source": "google_news_rss",
-            "event_at": at, "analyzed_at": at, "available_at": at, "label": "bullish", "p_bullish": 0.7,
-            "p_bearish": 0.1, "p_neutral": 0.1, "p_uncertain": 0.1, "relevance": 0.8, "confidence": 0.9,
-            "model": "typesafe-ai/jev", "prompt_version": "arabica-kc-futures-v2", "cost_usd": cost}
+    p = {"p_up": 0.1, "p_down": 0.1, "p_none": 0.1, f"p_{pressure}": 0.8}
+    return {"title_hash": title, "title": title, "url": f"https://x/{title}", "source": "x", "published_at": at, "analyzed_at": at,
+            "pressure": pressure, **p, "p_market": market, "p_new_fact": 0.9, "impact": 1.5, "important": np.bool_(important),
+            "model": "m", "prompt_version": "v", "cost_usd": 0.00001}
 
 
 def test_prices_upsert_replaces_values_and_stores_nan_as_null(conn):
@@ -123,13 +123,16 @@ def test_backfill_replace_updates_backfill_without_overwriting_live(conn):
     assert stored == {date(2026, 9, 29): ("backfill", 0.2), date(2026, 9, 30): ("live", 0.6)}
 
 
-def test_news_state_reports_known_articles_covered_days_and_spending(conn):
-    db.insert_news(conn, [news("a", "2026-09-29 15:00", 0.0003), news("b", "2026-09-29 16:00"),
-                          news("c", "2026-09-30 15:00")])
-    assert db.insert_news(conn, [news("a", "2026-09-29 15:00")]) == 0
-    hashes, counts, spent = db.news_state(conn, date(2026, 9, 28))
-    assert hashes == {"a", "b", "c"} and spent == pytest.approx(0.0003)
-    assert counts == {date(2026, 9, 29): 2, date(2026, 9, 30): 1}
+def test_daily_pressure_averages_only_important_news_by_new_york_day(conn):
+    rows = [news("a", "2026-09-29 15:00"), news("b", "2026-09-30 02:00", "down"),   # 뉴욕은 아직 9/29
+            news("c", "2026-09-29 16:00", "down", important=False), news("d", "2026-09-29 17:00", market=0.1, important=False),
+            news("e", "2026-09-30 15:00", "none", important=False)]
+    assert db.insert_news(conn, rows) == 5
+    assert db.insert_news(conn, rows[:1]) == 0  # 같은 제목은 한 번만
+    assert db.known_news(conn, date(2026, 9, 30)) == {"b", "e"}
+    first, second = db.read_news(conn, date(2026, 9, 1))["daily"]
+    assert (first["day"], first["market_articles"], first["important_articles"]) == (date(2026, 9, 29), 3, 2)
+    assert first["pressure"] == pytest.approx(0) and second["pressure"] is None
 
 
 def test_api_reads_active_model_rows(conn, monkeypatch):
@@ -161,7 +164,7 @@ def test_api_reads_active_model_rows(conn, monkeypatch):
     assert client.get("/api/prices", params={"days": 5}).json()[-1]["close"] == 300.0
     # start를 주면 days와 관계없이 그날부터 읽는다(전체 보기가 시간이 지나도 2005년부터 시작하도록)
     assert [row["close"] for row in client.get("/api/prices", params={"days": 1, "start": "2026-09-01"}).json()] == [310.0, 300.0]
-    assert client.get("/api/news").json()["daily"][0]["articles"] == 1
+    assert client.get("/api/news").json()["daily"][0]["important_articles"] == 1
     assert client.get("/api/models").json()["model_version"] == "v1"
     assert client.get("/api/status").json()["runs"][0]["status"] == "success"
 

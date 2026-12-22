@@ -71,27 +71,35 @@ FROM forecasts f
 JOIN prices p ON p.date = f.target_date
 WHERE f.price_low IS NOT NULL;
 
--- Jev로 분류한 뉴스. 분포 모델의 희소 입력(news_score)을 만든다(노트북 07). 기사가 없는 날은 0이다.
-CREATE TABLE IF NOT EXISTS news_articles (
-    content_hash   text PRIMARY KEY,               -- sha256(제목 + "\n" + 요약)
-    url            text NOT NULL,
+-- Decision 모델이 분류한 커피 기사 제목. 이전 모델의 분류는 news_articles에 그대로 두고 쓰지 않는다.
+CREATE TABLE IF NOT EXISTS news (
+    title_hash     text PRIMARY KEY,               -- 소문자로 바꾼 제목의 sha256
     title          text NOT NULL,
-    source         text NOT NULL,
-    event_at       timestamptz NOT NULL,           -- 발행 시각
+    url            text,
+    source         text,
+    published_at   timestamptz NOT NULL,
     analyzed_at    timestamptz NOT NULL,
-    available_at   timestamptz NOT NULL,           -- 이 시각 이후에만 쓸 수 있다
-    label          text NOT NULL CHECK (label IN ('bullish', 'bearish', 'neutral', 'uncertain')),
-    p_bullish      double precision NOT NULL,
-    p_bearish      double precision NOT NULL,
-    p_neutral      double precision NOT NULL,
-    p_uncertain    double precision NOT NULL,
-    relevance      double precision NOT NULL,
-    confidence     double precision NOT NULL,
+    pressure       text NOT NULL CHECK (pressure IN ('up', 'down', 'none')),   -- 확률이 가장 큰 방향
+    p_up           double precision NOT NULL,
+    p_down         double precision NOT NULL,
+    p_none         double precision NOT NULL,
+    p_market       double precision NOT NULL,      -- 원자재 시장 기사일 확률
+    p_new_fact     double precision NOT NULL,      -- 새로운 사실을 담았을 확률
+    impact         double precision NOT NULL,      -- 0 없음, 1 작음, 2 큼의 기댓값
+    important      boolean NOT NULL,               -- 시장 기사, 새 사실, 방향 있음, 영향 1 이상
     model          text NOT NULL,
     prompt_version text NOT NULL,
-    cost_usd       double precision NOT NULL DEFAULT 0  -- 새 파이프라인이 쓴 요청 비용(보관 분석은 0)
+    cost_usd       double precision NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS news_articles_event_at ON news_articles (event_at);
+CREATE INDEX IF NOT EXISTS news_published_at ON news (published_at);
+
+-- 하루의 뉴스 압력(뉴욕 날짜). 중요 뉴스가 없는 날의 압력은 비어 있다.
+CREATE OR REPLACE VIEW news_daily AS
+SELECT (published_at AT TIME ZONE 'America/New_York')::date AS day,
+       count(*) FILTER (WHERE p_market >= 0.5) AS market_articles,
+       count(*) FILTER (WHERE important) AS important_articles,
+       avg(p_up - p_down) FILTER (WHERE important) AS pressure
+FROM news GROUP BY day;
 
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     run_id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
