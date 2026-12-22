@@ -52,6 +52,7 @@ test('연간 시계: 주간 수익률은 앞 종가가 있을 때만 더하고, 
   assert.ok(Math.abs(grid[0][0] - Math.log(1.1)) < 1e-12)   // 1월 1~7일
   assert.equal(grid[0][1], null)                            // 앞 거래일(1/3) 종가가 결측이면 계산하지 않는다
   assert.equal(grid[0][2], null)
+  assert.equal(lib.weeklyReturnGrid([prices[0], { ...prices[1], roll_day: true }], [2024])[0][0], null)  // 만기가 바뀐 날은 더하지 않는다
 
   const weather = { years: [2024], days: [[7, ...Array(50).fill(7), 9]], precip: [[14, ...Array(50).fill(null), 18]] }
   const rain = lib.weeklyRainGrid(weather, [2023, 2024])
@@ -127,5 +128,8 @@ test('크게 움직인 주에는 그 기간에 나온 같은 방향의 중요 �
   const moves = lib.biggestMoves(prices, news, 2)
   assert.deepEqual(moves.map(move => [move.side, move.article?.title ?? null]), [['up', '10up1.9'], ['down', null]])
   assert.ok(moves[1].index - moves[0].index >= 10)
+  assert.deepEqual([moves[0].same, moves[0].opposite], [2, 1])
+  const rolled = prices.map((row, i) => ({ ...row, roll_day: i === 10 }))
+  assert.deepEqual(lib.biggestMoves(rolled, news, 1).map(move => move.side), ['down'])  // 선물 만기가 바뀐 날이 낀 기간은 뺀다
   assert.deepEqual(lib.biggestMoves(prices.slice(0, 3), news), [])
 })

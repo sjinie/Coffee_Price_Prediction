@@ -13,12 +13,13 @@ const years = computed(() => {
 const clocks = computed(() => {
   if (!props.prices || !props.weather) return null
   const rain = weeklyRainGrid(props.weather, years.value), cold = weeklyAnomalyGrid(props.weather, years.value, 't_min')
-  const price = weeklyReturnGrid(props.prices, years.value), frost = extremeWeek(cold, years.value, true)
+  const price = weeklyReturnGrid(props.prices, years.value), july = cold[years.value.indexOf(2021)].map((value, week) => (week >= 25 && week <= 30 ? value : null))
+  const frost = extremeWeek([july], [2021], true)
   const alike = grid => (isNumber(seasonality(grid)) ? seasonality(grid).toFixed(2) : '-')
   return [
-    { kind: 'rain', grid: rain, name: '브라질 산지의 비', big: alike(rain), ramp: ['적음', '많음'], unit: '해마다 닮은 정도', text: '비는 해마다 같은 철에 온다. 그래서 "이맘때치고 얼마나 적은가"를 피처로 쓴다.' },
-    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: frost ? `${frost.year}년, 평년보다 가장 추웠던 주` : '', text: '파란 칸이 서리와 한파다. 2021년 7월의 서리 뒤 원두 값이 한 달도 안 돼 29% 올랐다.' },
-    { kind: 'return', grid: price, name: '커피 선물의 주간 등락', big: alike(price), ramp: ['하락', '상승'], unit: '해마다 닮은 정도', text: '가격에는 철이 없다. "가을엔 싸다" 같은 규칙은 이 자료에서 찾지 못했다.' },
+    { kind: 'rain', grid: rain, name: '브라질 산지의 비', big: alike(rain), ramp: ['적음', '많음'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '비는 해마다 같은 철에 온다. 그래서 "이맘때치고 얼마나 적은가"를 모델에 넣는다.' },
+    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: '2021년 7월의 가장 추웠던 주', text: '파란 칸이 평년보다 추웠던 주다. 2021년 7월의 서리 뒤 원두 값이 한 달도 안 돼 29% 올랐다.' },
+    { kind: 'return', grid: price, name: '커피 선물의 주간 등락', big: alike(price), ramp: ['하락', '상승'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '가격에는 철이 없다. "가을엔 싸다" 같은 규칙은 이 자료에서 찾지 못했다.' },
   ]
 })
 </script>

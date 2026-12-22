@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { bandPath, extent, formatNumber, formatPercent, isNumber, linePath, linearScale, nearestIndex, ticks, toTime } from '../lib.js'
 import { useSize } from '../useWidth.js'
 
-// 실제 종가 위에 그때그때 낸 예측(목표일 기준)과 오늘의 예측을 겹친다. 첫 화면과 '하루치 예측' 구역이 함께 쓴다.
+// 실제 종가 위에 지난 예측(목표일 기준)과 오늘의 예측을 겹친다. 첫 화면과 '하루치 예측' 구역이 함께 쓴다.
 const props = defineProps({
   prices: { type: Array, required: true }, history: { type: Array, required: true },
   forecast: { type: Object, default: null },
@@ -122,8 +122,8 @@ watch(() => props.forecast, () => { hover.value = null })
         <span class="tip-title">{{ hover.date }}</span>
         <span>종가 <b>{{ formatNumber(hover.close) }}¢</b></span>
         <template v-if="hover.past">
-          <span>{{ hover.past.origin_date }}에 낸 범위 {{ formatNumber(hover.past.price_low, 0) }}–{{ formatNumber(hover.past.price_high, 0) }}¢</span>
-          <small>{{ hover.close > hover.past.price_high ? '상한을 넘음' : hover.close < hover.past.price_low ? '범위보다 쌈' : '범위 안' }}, {{ hover.past.kind === 'live' ? '실시간 예측' : '나중에 계산한 예측' }}</small>
+          <span>{{ hover.past.origin_date }}까지의 자료로 계산한 범위 {{ formatNumber(hover.past.price_low, 0) }}–{{ formatNumber(hover.past.price_high, 0) }}¢</span>
+          <small>{{ hover.close > hover.past.price_high ? '상한을 넘음' : hover.close < hover.past.price_low ? '범위보다 쌈' : '범위 안' }}, {{ hover.past.kind === 'live' ? '그날 낸 예측' : '나중에 계산' }}</small>
         </template>
       </template>
     </div>

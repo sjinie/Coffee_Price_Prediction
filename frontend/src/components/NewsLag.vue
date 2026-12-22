@@ -21,11 +21,11 @@ const peakX = computed(() => cx(props.lag.k.indexOf(peak.value.k)))
 
 <template>
   <div ref="box" class="chart-box">
-    <svg :width="width" :height="H" role="img" aria-label="뉴스 압력과 앞뒤 날짜 수익률의 상관. 뉴스가 나온 날 0.17로 가장 크고, 다음 날부터는 우연과 구별되지 않는다.">
+    <svg :width="width" :height="H" role="img" :aria-label="`뉴스 압력과 앞뒤 날짜 수익률의 상관. 뉴스가 나온 날 ${peak.r.toFixed(2)}로 가장 크고, 다음 날부터는 우연과 구별되지 않는다.`">
       <rect class="band-zero" :x="M.left" :width="width - M.left - M.right" :y="y(lag.band)" :height="y(-lag.band) - y(lag.band)" />
       <g class="grid"><line v-for="v in [-0.1, 0, 0.1]" :key="v" :x1="M.left" :x2="width - M.right" :y1="y(v)" :y2="y(v)" /></g>
       <g class="axis-label"><text v-for="v in [-0.1, 0, 0.1]" :key="`t${v}`" :x="M.left - 8" :y="y(v) + 4" text-anchor="end">{{ v.toFixed(1) }}</text></g>
-      <path v-for="b in bars" :key="b.k" :class="['bar', b.side]" :d="b.d" tabindex="0"><title>k = {{ b.k > 0 ? '+' : '' }}{{ b.k }}, 상관 {{ b.r.toFixed(3) }}</title></path>
+      <path v-for="b in bars" :key="b.k" :class="['bar', b.side]" :d="b.d"><title>k = {{ b.k > 0 ? '+' : '' }}{{ b.k }}, 상관 {{ b.r.toFixed(3) }}</title></path>
       <text class="direct-label strong" :x="peakX" :y="y(peak.r) - 8" text-anchor="middle">{{ peak.r.toFixed(2) }}</text>
       <g class="axis-label">
         <text v-for="(k, i) in lag.k" v-show="[-10, -5, 0, 5, 10].includes(k)" :key="`k${k}`" :x="cx(i)" :y="H - M.bottom + 16" text-anchor="middle">{{ k === 0 ? '당일' : k > 0 ? `+${k}` : k }}</text>

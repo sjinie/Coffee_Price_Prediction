@@ -70,8 +70,8 @@ onBeforeUnmount(() => { observer?.disconnect(); sizeObserver?.disconnect() })
               <p>{{ item.text }}</p>
               <ul v-if="item.legend" class="keys" aria-label="차트 읽는 법">
                 <li><i class="key line" />실제 종가</li>
-                <li><i class="key pred" />그때 낸 가운데 가격</li>
-                <li><i class="key band" />그때의 80% 범위</li>
+                <li><i class="key pred" />그날 계산한 가운데 가격</li>
+                <li><i class="key band" />그날 계산한 80% 범위</li>
               </ul>
             </div>
           </li>

@@ -21,7 +21,7 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
       </ol>
       <dl class="facts-list facts-row">
         <div><dt>쓴 도구</dt><dd>{{ STACK }}</dd></div>
-        <div><dt>지금 서비스 중인 모델</dt><dd>{{ model?.model_version ?? '-' }}, 2006–{{ model?.train_end?.slice(0, 4) ?? '-' }}년의 자료로 학습</dd></div>
+        <div><dt>지금 서비스 중인 모델</dt><dd>{{ model ? `${model.model_version}, 2006–${model.train_end.slice(0, 4)}년의 자료로 학습` : '-' }}</dd></div>
         <div><dt>최신 가격</dt><dd>{{ status?.latest_price_date ?? '-' }}</dd></div>
       </dl>
       <template v-if="status?.runs?.length">

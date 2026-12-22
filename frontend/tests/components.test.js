@@ -33,6 +33,7 @@ test('예산 도구: 예산이 바뀌면 지평마다 모자랄 확률을 다시
   const BudgetTool = await load('BudgetTool')
   const Moved = { ...BudgetTool, setup(p, context) { const state = BudgetTool.setup(p, context); state.budget.value = 325; return state } }
   assert.match(await renderToString(createSSRApp(Moved, { forecasts, horizon: 60 })), /한 달 뒤 10%/)   // 상한으로 잡으면 10%
+  assert.match(html, /aria-valuetext="308센트. 모자랄 확률 한 달 뒤 27%/)      // 슬라이더를 옮기면 확률까지 읽어 준다
   assert.match(html, /석 달 뒤 가격의 가운데를 지금보다 1\.8% 높게 본다/)
   assert.ok(html.indexOf('엘니뇨') < html.indexOf('브라질 비·가뭄'))  // 크게 옮긴 요인부터
   assert.doesNotMatch(html, /<dt>최근 가격/)                          // 옮기지 않은 요인은 적지 않는다
@@ -66,7 +67,30 @@ test('성적: 나중에 계산한 예측만 그리고, 실시간 예측은 따�
   assert.match(html, /전체 72%, 상한 초과 9%/)
   assert.doesNotMatch(html, /99%/)
   assert.match(html, /실시간 예측이 2건 쌓였고, 그중 1건의 결과가 나왔다/)
-  assert.match(await render('TrustSection', { scores: [], history: {} }), /성적을 불러오지 못했습니다/)
+  const table = { horizon: 60, kind: 'backfill', price_low: 250, price_high: 325 }
+  const rows = [['2026-01-05', 280], ['2026-01-30', 330], ['2026-02-27', 240], ['2026-03-02', null]]
+    .map(([origin_date, actual_close]) => ({ ...table, origin_date, target_date: '2026-06-01', actual_close }))
+  const monthly = await render('TrustSection', { scores, history: { 20: [], 60: rows, 120: [] } })
+  assert.doesNotMatch(monthly, /2026-01-05|2026-03-02/)     // 달마다 결과가 나온 마지막 예측만
+  assert.match(monthly, /2026-01-30[\s\S]*?상한을 넘음/)
+  assert.match(monthly, /2026-02-27[\s\S]*?범위보다 쌈/)
+})
+
+test('성적: 받지 못한 것과 아직 없는 것을 다르게 말한다', async () => {
+  const none = await render('TrustSection', { scores: [], history: { 20: [], 60: [], 120: [] } })
+  assert.match(none, /아직 채점한 예측이 없다/)
+  assert.match(none, /다음 거래일부터 쌓인다/)
+  const failed = await render('TrustSection', { scores: null, history: { 20: null, 60: [], 120: [] } })
+  assert.match(failed, /성적을 불러오지 못했습니다/)
+  assert.match(failed, /실시간 예측을 불러오지 못했습니다/)
+})
+
+test('뉴스: 실패하면 불러오는 중이라고 하지 않고 다시 시도를 준다', async () => {
+  const week = Array.from({ length: 12 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, '0')}`, close: 280 + 5 * i }))
+  assert.match(await render('NewsSection', { prices: week, news: null }), /기사를 불러오는 중입니다/)
+  const failed = await render('NewsSection', { prices: week, news: null, failed: true })
+  assert.doesNotMatch(failed, /불러오는 중/)
+  assert.match(failed, /다시 시도<\/button>/)
 })
 
 test('연간 시계: 실패하면 불러오는 중이라고 하지 않고 다시 시도를 준다', async () => {

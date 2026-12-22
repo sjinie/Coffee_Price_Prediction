@@ -223,7 +223,7 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .moves li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding-block: 12px; border-top: 1px solid var(--grid); }
 .headline { font-size: 15px; line-height: 1.5; color: var(--ink-2); }
 .news-why { margin-top: clamp(56px, 7vw, 88px); }
-.news details { margin-top: 32px; } .news summary { color: var(--ink-2); }
+.news details, .trust details { margin-top: 32px; } .news summary, .trust summary { color: var(--ink-2); }
 .articles { margin-top: 12px; }
 .articles li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 16px; padding-block: 12px; border-top: 1px solid var(--grid); font-size: 15px; }
 .label { font-size: 13px; color: var(--ink-2); }

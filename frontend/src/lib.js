@@ -122,13 +122,13 @@ export const safeUrl = url => (/^https?:\/\//i.test(url || '') ? url : null)
 // ---------- 연간 시계 (1월 1일 기준 52주, 기후 API와 같은 주) ----------
 
 // 연도 × 52주 칸마다 일간 로그수익률의 합. 앞 거래일 종가가 없으면 그날 수익률은 계산하지 않는다(결측을 채우지 않는다).
-// 결측 행을 먼저 지우면 결측을 건너뛴 여러 날의 변화가 하루 수익률로 들어가므로 지우지 않는다.
+// 선물 만기가 바뀐 날(roll_day)의 변화는 두 계약의 가격 차이라 더하지 않는다. 결측 행을 먼저 지우면 결측을 건너뛴 여러 날의 변화가 하루 수익률로 들어가므로 지우지 않는다.
 export function weeklyReturnGrid(prices, years) {
   const grid = years.map(() => Array(52).fill(null))
   const rowOf = new Map(years.map((year, i) => [year, i]))
   const sorted = [...prices].sort((a, b) => a.date.localeCompare(b.date))
   for (let i = 1; i < sorted.length; i += 1) {
-    if (!isNumber(sorted[i].close) || !isNumber(sorted[i - 1].close)) continue
+    if (!isNumber(sorted[i].close) || !isNumber(sorted[i - 1].close) || sorted[i].roll_day) continue
     const row = rowOf.get(Number(sorted[i].date.slice(0, 4)))
     if (row === undefined) continue
     const week = weekIndex(sorted[i].date)
@@ -256,11 +256,12 @@ export const toKg = centsPerPound => (centsPerPound / 100) * 2.20462  // 센트/
 
 // ---------- 크게 움직인 주와 그때의 뉴스 ----------
 
-// 5거래일 변화가 가장 컸던 때를 겹치지 않게 count개 고르고, 그 기간에 나온 같은 방향의 중요 기사 하나를 붙인다.
-// 같은 방향의 기사가 없으면 비워 둔다. 끼워 맞추지 않는다.
+// 5거래일 변화가 가장 컸던 때를 겹치지 않게 count개 고르고, 그 기간에 나온 같은 방향의 중요 기사 하나와 방향별 기사 수를 붙인다.
+// 선물 만기가 바뀐 날이 낀 기간은 실제 움직임이 아닌 차이가 섞여 뺀다. 같은 방향의 기사가 없으면 비워 둔다.
 export function biggestMoves(prices, articles, count = 5) {
   const rows = prices.filter(row => isNumber(row.close))
   const moves = rows.slice(5).map((row, i) => ({ index: i + 5, from: rows[i], to: row, change: row.close / rows[i].close - 1 }))
+    .filter(move => !rows.slice(move.index - 4, move.index + 1).some(row => row.roll_day))
     .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
   const picked = []
   for (const move of moves) {
@@ -269,7 +270,8 @@ export function biggestMoves(prices, articles, count = 5) {
   }
   return picked.sort((a, b) => a.index - b.index).map(move => {
     const side = move.change > 0 ? 'up' : 'down'
-    const near = articles.filter(a => a.important && a.pressure === side && a.day > move.from.date && a.day <= move.to.date)
-    return { ...move, side, article: near.sort((a, b) => b.impact - a.impact)[0] ?? null }
+    const near = articles.filter(a => a.important && a.day > move.from.date && a.day <= move.to.date)
+    const same = near.filter(a => a.pressure === side)
+    return { ...move, side, same: same.length, opposite: near.length - same.length, article: same.sort((a, b) => b.impact - a.impact)[0] ?? null }
   })
 }

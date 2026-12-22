@@ -2,13 +2,15 @@
 -- 여러 번 실행해도 결과가 같다. API는 SELECT 권한만 있는 계정으로 접속한다.
 
 CREATE TABLE IF NOT EXISTS prices (
-    date   date PRIMARY KEY,
-    open   double precision,
-    high   double precision,
-    low    double precision,
-    close  double precision NOT NULL,
-    volume double precision
+    date     date PRIMARY KEY,
+    open     double precision,
+    high     double precision,
+    low      double precision,
+    close    double precision NOT NULL,
+    volume   double precision,
+    roll_day boolean NOT NULL DEFAULT false        -- 다음 만기의 선물로 바뀐 날. 이날의 변화에는 두 계약의 가격 차이가 섞인다
 );
+ALTER TABLE prices ADD COLUMN IF NOT EXISTS roll_day boolean NOT NULL DEFAULT false;
 
 -- 산지 일별 기상(NASA POWER). 화면 전용이며 모델 피처는 계속 Parquet와 관측일 + 4일 규칙으로 만든다.
 CREATE TABLE IF NOT EXISTS weather (

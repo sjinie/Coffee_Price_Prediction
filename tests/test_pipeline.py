@@ -78,6 +78,11 @@ def test_update_news_asks_only_about_new_coffee_titles(monkeypatch):
     assert [article["title"] for article in asked] == [titles[1], titles[0]]  # 최신부터, 이미 분류한 제목과 커피가 아닌 제목은 빼고
     assert (step["new"], step["classified"], len(stored)) == (2, 1, 1)
 
+    asked.clear()
+    monkeypatch.setitem(pipeline.SETTINGS["news"], "max_articles_per_run", 1)
+    update_news(FakeConn(), now)
+    assert [article["title"] for article in asked] == [titles[1]]  # 한 번에 분류하는 수를 넘기지 않는다
+
 
 @pytest.fixture
 def daily_stubs(monkeypatch, tmp_path, sources, trained):
@@ -166,6 +171,12 @@ def test_daily_stores_the_forecast_even_when_news_fails(monkeypatch, daily_stubs
     assert conn.rollbacks == int(news_fails)
 
 
+def test_daily_warns_about_articles_left_unclassified(monkeypatch, daily_stubs):
+    monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "new": 3, "classified": 1})
+    code, steps = pipeline.daily(FakeConn(), datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc))
+    assert code == EXIT_WARNING and "뉴스 2건" in steps[-1]["messages"][0]
+
+
 def test_main_records_a_short_failure_message_and_exits_1(monkeypatch):
     finished = {}
     monkeypatch.setattr(pipeline, "load_dotenv", lambda *args: None)
@@ -190,3 +201,21 @@ def test_backfill_fills_only_the_period_the_model_never_saw(monkeypatch, daily_s
     code, steps = pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
     assert code == EXIT_OK and {row["kind"] for row in daily_stubs} == {"backfill"}
     assert min(row["origin_date"] for row in daily_stubs).isoformat() == "2016-01-04"
+
+
+def test_stored_prices_mark_the_days_the_contract_changed(monkeypatch, daily_stubs):
+    stored = []
+    monkeypatch.setattr(db, "upsert_prices", lambda conn, prices: stored.append(prices) or len(prices))
+    pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
+    prices = stored[0].set_index("date")
+    assert prices.loc["2015", "roll_day"].sum() == 5  # 3·5·7·9·12월물. 날짜 규칙은 test_prices.py가 확인한다
+
+
+def test_backfill_loads_only_market_news_from_the_archive(monkeypatch, daily_stubs):
+    stored = []
+    monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows) or len(rows))
+    (pipeline.DATA_DIR / "news").mkdir()
+    pd.DataFrame({"title": ["Frost hits coffee", "Best coffee shops"], "p_market": [0.9, 0.1]}).to_parquet(
+        pipeline.DATA_DIR / "news" / "headlines.parquet")
+    pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
+    assert [row["title"] for row in stored] == ["Frost hits coffee"]
