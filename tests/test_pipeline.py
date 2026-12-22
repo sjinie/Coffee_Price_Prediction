@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from coffee import db, jev, pipeline
+from coffee import db, news, pipeline
 from coffee.config import HORIZONS
 from coffee.evaluate import GRID
 from coffee.features import DRIVERS
@@ -72,47 +72,30 @@ class FakeConn:
         return False
 
 
-@pytest.fixture
-def news_stubs(monkeypatch):
+def test_update_news_asks_only_about_new_coffee_titles(monkeypatch):
     now = datetime(2026, 10, 3, 12, 0, tzinfo=timezone.utc)
-    articles = [{"title": f"Coffee prices rise on frost {i}", "summary": "", "url": f"https://x/{i}",
-                 "source": "google_news_rss", "event_at": pd.Timestamp("2026-09-28 15:00", tz="UTC") + pd.Timedelta(days=i // 2),
-                 "content_hash": jev.content_hash(f"Coffee prices rise on frost {i}")} for i in range(10)]
-    calls = {"classified": []}
-    monkeypatch.setattr(jev, "fetch_google_news", lambda query, start, end: articles)
-    monkeypatch.setattr(jev, "classify", lambda chosen: calls["classified"].append(chosen) or
-                        [{**item, "cost": 0.001} for item in chosen])
-    monkeypatch.setattr(db, "insert_news", lambda conn, rows: len(rows))
-    monkeypatch.setitem(pipeline.SETTINGS["jev"], "max_articles_per_run", 3)
-    return now, calls
-
-
-def test_update_news_caps_articles_per_run(monkeypatch, news_stubs):
-    now, calls = news_stubs
-    monkeypatch.setattr(db, "news_state", lambda conn, since: (set(), {}, 0.0))
+    titles = ["Frost hits Brazil coffee", "Drought cuts coffee crop", "Coffee exports fall", "Corn harvest begins"]
+    found = [{"title_hash": news.title_hash(t), "title": t, "url": "https://x", "source": "x",
+              "published_at": pd.Timestamp(f"2026-10-0{i + 1}", tz="UTC")} for i, t in enumerate(titles[:2] + titles[3:])]
+    found.append({**found[0], "title": titles[2], "title_hash": news.title_hash(titles[2])})
+    asked, stored = [], []
+    monkeypatch.setattr(news, "fetch_google_news", lambda query, start, end: found)
+    monkeypatch.setattr(news, "classify", lambda articles: asked.extend(articles) or [
+        {**article, "important": True, "cost_usd": 0.00001} for article in articles[:1]])
+    monkeypatch.setattr(db, "known_news", lambda conn, since: {news.title_hash(titles[2])})
+    monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows))
     step = update_news(FakeConn(), now)
-    assert step["selected"] == 3 and step["classified"] == 3 and len(calls["classified"][0]) == 3
+    assert [article["title"] for article in asked] == [titles[1], titles[0]]  # 최신부터, 이미 분류한 제목과 커피가 아닌 제목은 빼고
+    assert (step["new"], step["classified"], len(stored)) == (2, 1, 1)
 
-
-@pytest.mark.parametrize("left", [0.0, 0.0001])  # 상한에 닿았을 때와, 상한 바로 아래(0.9999 USD)일 때
-def test_update_news_reserves_the_cost_before_calling_jev(monkeypatch, news_stubs, left):
-    now, calls = news_stubs
-    budget = pipeline.SETTINGS["jev"]["budget_usd"]
-    monkeypatch.setattr(db, "news_state", lambda conn, since: (set(), {}, budget - left))
-    step = update_news(FakeConn(), now)
-    assert "warning" in step and calls["classified"] == []
-
-
-def test_update_news_warns_when_a_request_costs_more_than_the_reserve(monkeypatch, news_stubs):
-    now, calls = news_stubs  # 기사당 0.001 USD, 한 번에 3건 → 0.003 USD
-    monkeypatch.setattr(db, "news_state", lambda conn, since: (set(), {}, 0.0))
-    monkeypatch.setitem(pipeline.SETTINGS["jev"], "reserve_usd", 0.002)
-    step = update_news(FakeConn(), now)
-    assert step["classified"] == 3 and "warning" in step
+    asked.clear()
+    monkeypatch.setitem(pipeline.SETTINGS["news"], "max_articles_per_run", 1)
+    update_news(FakeConn(), now)
+    assert [article["title"] for article in asked] == [titles[1]]  # 한 번에 분류하는 수를 넘기지 않는다
 
 
 @pytest.fixture
-def daily_stubs(monkeypatch, sources, trained):
+def daily_stubs(monkeypatch, tmp_path, sources, trained):
     """daily를 외부 수집·DB 없이 돌린다. 저장하려던 예측 행을 돌려준다."""
     saved = []
     monkeypatch.setattr(pipeline, "update_all", lambda end: [{"source": "prices", "status": "ok"}])
@@ -122,7 +105,8 @@ def daily_stubs(monkeypatch, sources, trained):
     monkeypatch.setattr(db, "upsert_weather", lambda conn, region, frame: len(frame))
     monkeypatch.setattr(db, "activate_model", lambda *args: None)
     monkeypatch.setattr(db, "insert_forecasts", lambda conn, rows, replace=False: saved.extend(rows) or len(rows))
-    monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "selected": 0})
+    monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "new": 0, "classified": 0})
+    monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path)
     return saved
 
 
@@ -185,16 +169,22 @@ def test_schedule_setting_matches_the_workflow_cron_and_main_passes_the_flag(mon
 def test_daily_stores_the_forecast_even_when_news_fails(monkeypatch, daily_stubs, news_fails, expected):
     saved = daily_stubs
 
-    def news(conn, now):
+    def update(conn, now):
         if news_fails:
             raise RuntimeError("뉴스 서버 장애")
-        return {"step": "news", "selected": 0}
-    monkeypatch.setattr(pipeline, "update_news", news)
+        return {"step": "news", "new": 0, "classified": 0}
+    monkeypatch.setattr(pipeline, "update_news", update)
     conn = FakeConn()
     code, steps = pipeline.daily(conn, datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc))  # 합성 자료 마지막 마감과 예약 시각 뒤
     assert code == expected
     assert [row["horizon"] for row in saved] == list(HORIZONS) and {row["kind"] for row in saved} == {"live"}
     assert conn.rollbacks == int(news_fails)
+
+
+def test_daily_warns_about_articles_left_unclassified(monkeypatch, daily_stubs):
+    monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "new": 3, "classified": 1})
+    code, steps = pipeline.daily(FakeConn(), datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc))
+    assert code == EXIT_WARNING and "뉴스 2건" in steps[-1]["messages"][0]
 
 
 def test_main_records_a_short_failure_message_and_exits_1(monkeypatch):
@@ -221,3 +211,13 @@ def test_backfill_fills_only_the_period_the_model_never_saw(monkeypatch, daily_s
     code, steps = pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
     assert code == EXIT_OK and {row["kind"] for row in daily_stubs} == {"backfill"}
     assert min(row["origin_date"] for row in daily_stubs).isoformat() == "2016-01-04"
+
+
+def test_backfill_loads_only_market_news_from_the_archive(monkeypatch, daily_stubs):
+    stored = []
+    monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows) or len(rows))
+    (pipeline.DATA_DIR / "news").mkdir()
+    pd.DataFrame({"title": ["Frost hits coffee", "Best coffee shops"], "p_market": [0.9, 0.1]}).to_parquet(
+        pipeline.DATA_DIR / "news" / "headlines.parquet")
+    pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
+    assert [row["title"] for row in stored] == ["Frost hits coffee"]

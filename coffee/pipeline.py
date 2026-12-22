@@ -1,7 +1,7 @@
 """수집 → 예측 → DB 적재.
 
     python -m coffee.pipeline migrate     테이블을 만들거나 새 구조로 올린다
-    python -m coffee.pipeline backfill    가격·기상 전체를 적재하고, 모델이 배우지 않은 기간(2022년~)의 예측을 채운다
+    python -m coffee.pipeline backfill    가격·기상·과거 기사를 적재하고, 모델이 배우지 않은 기간(2022년~)의 예측을 채운다
     python -m coffee.pipeline daily       자료를 새로 받아 최신 기준일을 예측하고 뉴스를 분류한다
     python -m coffee.pipeline daily --scheduled   매일 도는 예약 배치(GitHub Actions)
 
@@ -10,13 +10,14 @@
 import argparse
 import sys
 from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 
-from . import db, jev
-from .config import ARTIFACTS_DIR, HORIZONS, REGION_IDS, ROOT, SETTINGS
+from . import db, news
+from .config import ARTIFACTS_DIR, DATA_DIR, HORIZONS, REGION_IDS, ROOT, SETTINGS
 from .evaluate import GRID
 from .features import DRIVERS, build_dataset
 from .model import load_models
@@ -85,32 +86,19 @@ def _load_and_activate(conn) -> tuple[dict, str, str]:
 
 
 def update_news(conn, now: datetime) -> dict:
-    """최근 며칠의 기사를 모아 새 기사만 Jev로 분류한다.
-
-    요청 비용은 응답을 받아야 알 수 있으므로, 실행마다 reserve_usd를 미리 잡아 두고 남은 예산이 그보다
-    작으면 분류하지 않는다. 실제 비용이 예약을 넘으면 경고한다(예약값을 늘려야 상한이 지켜진다).
-    """
-    settings = SETTINGS["jev"]
-    today = now.astimezone(jev.NY).date()
+    """최근 며칠의 커피 기사 가운데 새 제목만 분류한다."""
+    today = now.astimezone(ZoneInfo("America/New_York")).date()
     since = today - timedelta(days=NEWS_LOOKBACK_DAYS)
-    known, per_day_counts, spent = db.news_state(conn, since)
-    articles = [item for query in SETTINGS["news"]["queries"]
-                for item in jev.fetch_google_news(query, since, today + timedelta(days=1))]
-    chosen = jev.select_daily(articles, today, known, per_day_counts)[: settings["max_articles_per_run"]]
-    step = {"step": "news", "collected": len(articles), "selected": len(chosen), "spent_usd": round(spent, 6)}
-    if not chosen:
-        return step
-    remaining, reserve = settings["budget_usd"] - spent, settings["reserve_usd"]
-    if remaining < reserve:
-        return {**step, "warning": f"남은 예산 {remaining:.4f} USD가 실행당 예약 {reserve} USD보다 작아 분류하지 않음"}
-    results = jev.classify(chosen)
-    inserted = db.insert_news(conn, [{**item, "cost_usd": item["cost"]} for item in results])
+    found = {article["title_hash"]: article for query in SETTINGS["news"]["queries"]
+             for article in news.fetch_google_news(query, since, today + timedelta(days=1)) if news.is_coffee(article["title"])}
+    known = db.known_news(conn, since - timedelta(days=1))
+    new = sorted((article for key, article in found.items() if key not in known),
+                 key=lambda article: article["published_at"], reverse=True)[: SETTINGS["news"]["max_articles_per_run"]]
+    labelled = news.classify(new)
+    db.insert_news(conn, labelled)
     conn.commit()
-    cost = sum(item["cost"] for item in results)
-    step = {**step, "classified": inserted, "cost_usd": cost}
-    if cost > reserve:
-        step["warning"] = f"이번 분류 비용 {cost:.4f} USD가 예약 {reserve} USD를 넘음(reserve_usd를 늘려야 함)"
-    return step
+    return {"step": "news", "found": len(found), "new": len(new), "classified": len(labelled),
+            "important": sum(row["important"] for row in labelled), "cost_usd": round(sum(row["cost_usd"] for row in labelled), 6)}
 
 
 def store_weather(conn, sources: dict, since) -> dict:
@@ -162,21 +150,21 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
                   "missing_features": missing})
 
     try:
-        news = update_news(conn, now)
-        if "warning" in news:
-            warnings.append(news["warning"])
+        news_step = update_news(conn, now)
+        if news_step["classified"] < news_step["new"]:
+            warnings.append(f"뉴스 {news_step['new'] - news_step['classified']}건은 분류하지 못해 다음 실행에서 다시 시도")
     except Exception as exc:  # 뉴스는 예측에 쓰지 않으므로 실패해도 예측은 남긴다
         conn.rollback()
-        news = {"step": "news", "error": f"{type(exc).__name__}: {exc}"}
+        news_step = {"step": "news", "error": f"{type(exc).__name__}: {exc}"}
         warnings.append("뉴스 수집·분류 실패")
-    steps.append(news)
+    steps.append(news_step)
     if warnings:
         steps.append({"step": "warnings", "messages": warnings})
     return (EXIT_WARNING if warnings else EXIT_OK), steps
 
 
 def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
-    """가격·기상 전체와, 모델이 배우지 않은 기간의 예측을 채운다."""
+    """가격·기상·과거 기사와, 모델이 배우지 않은 기간의 예측을 채운다."""
     sources = load_sources()
     sources["prices"] = closed_prices(sources["prices"], now or datetime.now(timezone.utc))
     data = build_dataset(sources)
@@ -186,6 +174,10 @@ def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
     origins = np.flatnonzero((data.index > train_end) & data["close"].notna().to_numpy())
     inserted = db.insert_forecasts(conn, make_forecasts(data, origins, models, version, "backfill"), replace=True)
     steps.append({"step": "forecast", "origins": len(origins), "inserted": inserted})
+    archive = DATA_DIR / "news" / "headlines.parquet"  # 노트북 03이 쓰는 과거 기사. 없으면 뉴스는 매일 쌓이는 것부터 보인다
+    if archive.exists():
+        rows = pd.read_parquet(archive).query("p_market >= 0.5").to_dict("records")
+        steps.append({"step": "news_archive", "articles": len(rows), "inserted": db.insert_news(conn, rows)})
     conn.commit()
     return EXIT_OK, steps
 
