@@ -1,8 +1,8 @@
 // 화면 계산 함수. 컴포넌트에서 분리해 node --test로 검사한다.
 
 export const HORIZONS = [20, 60, 120]
-export const SIGNAL_LABELS = { buy: '매수 추천', wait: '미루기', hold: '보류' }
-export const NEWS_LABELS = { bullish: '상승 압력', bearish: '하락 압력', neutral: '중립', uncertain: '불확실' }
+export const HORIZON_NAMES = { 20: '한 달 뒤', 60: '석 달 뒤', 120: '여섯 달 뒤' }
+export const PRESSURE_LABELS = { up: '오를 압력', down: '내릴 압력', none: '방향 없음' }
 
 export const isNumber = value => typeof value === 'number' && Number.isFinite(value)
 
@@ -20,10 +20,6 @@ export const formatSigned = (value, digits = 1) => {
   return Number(text) === 0 ? text : `${value < 0 ? '−' : '+'}${text}`
 }
 
-// 로그수익률을 '+2.1%' 같은 가격 변화율로 바꾼다.
-export const formatReturn = (logReturn, digits = 1) =>
-  (isNumber(logReturn) ? `${formatSigned(Math.expm1(logReturn) * 100, digits)}%` : '-')
-
 export function formatTime(value) {
   if (!value) return '-'
   return new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' })
@@ -37,14 +33,6 @@ export function weekIndex(date) {
   const time = toTime(date)
   const year = new Date(time).getUTCFullYear()
   return Math.min(51, Math.floor((time - Date.UTC(year, 0, 1)) / (7 * 86400000)))
-}
-
-export function weeklyLast(prices) {
-  const weeks = new Map()
-  for (const row of [...prices].sort((a, b) => a.date.localeCompare(b.date))) {
-    weeks.set(`${row.date.slice(0, 4)}-${weekIndex(row.date)}`, row)
-  }
-  return [...weeks.values()]
 }
 
 export function linearScale([d0, d1], [r0, r1]) {
@@ -91,11 +79,6 @@ export function linePath(points) {
     .join(' ')
 }
 
-// 선분이 없는 관측도 보이게 할 점·범위. 결측이나 live/backfill 경계의 한 점을 찾는다.
-export function isolatedItems(items) {
-  return items.filter((item, i) => item && !items[i - 1] && !items[i + 1])
-}
-
 // 위쪽 선을 따라가고 아래쪽 선을 거꾸로 돌아오는 닫힌 영역(예측 범위 띠).
 // null(범위가 없는 날)에서 끊어 조각마다 따로 닫는다. 없는 범위를 이어 그리지 않기 위해서다.
 export function bandPath(upper, lower) {
@@ -135,47 +118,6 @@ export function nearestIndex(values, target) {
 
 // 기사 링크는 외부 자료다. http(s)가 아니면(javascript: 등) 링크로 만들지 않는다.
 export const safeUrl = url => (/^https?:\/\//i.test(url || '') ? url : null)
-
-// 지평마다 다른 모델을 쓸 수 있다. 지평 항목의 algorithm이 묶음(direction·volatility)의 것보다 우선한다.
-// 그 지평의 모델이 없으면(5일 변동성처럼) null.
-export function modelFor(metadata, kind, horizon) {
-  const bundle = metadata?.[kind]
-  const item = bundle?.horizons?.[horizon]
-  return item ? item.algorithm ?? bundle.algorithm ?? null : null
-}
-
-export function riskLevel(percentile) {
-  if (!isNumber(percentile)) return '-'
-  return percentile < 1 / 3 ? '낮음' : percentile > 2 / 3 ? '높음' : '보통'
-}
-
-// 목표일 종가가 확인된 예측만 채점한다.
-export function trackRecord(rows) {
-  const done = rows.filter(row => isNumber(row.actual_close))
-  const signals = done.filter(row => row.signal !== 'hold')
-  const correct = signals.filter(row =>
-    row.signal === 'buy' ? row.actual_close > row.origin_close : row.actual_close < row.origin_close)
-  const ranged = done.filter(row => isNumber(row.price_low))
-  const inside = ranged.filter(row => row.price_low <= row.actual_close && row.actual_close <= row.price_high)
-  // 수익률 예측: 예측 가격이 기준 종가보다 실제와 같은 쪽에 있었는지, 그리고 현재가 유지보다 가격 오차가 작았는지
-  const priced = done.filter(row => isNumber(row.predicted_price))
-  const moved = priced.filter(row => row.actual_close !== row.origin_close)
-  const sameSide = moved.filter(row => (row.predicted_price > row.origin_close) === (row.actual_close > row.origin_close))
-  const share = (part, whole) => (whole.length ? part.length / whole.length : null)
-  const mean = values => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null)
-  return {
-    evaluated: done.length,
-    pending: rows.length - done.length,
-    signalRate: share(signals, done),
-    signalHit: share(correct, signals),
-    // 신호 적중률의 기준선: 신호를 낸 그날들에 늘 '구매'라고 했을 때의 적중률(그날들의 상승 비율)
-    signalUpRate: share(signals.filter(row => row.actual_close > row.origin_close), signals),
-    rangeHit: share(inside, ranged),
-    returnHit: share(sameSide, moved),
-    maeModel: mean(priced.map(row => Math.abs(row.predicted_price - row.actual_close))),
-    maeNaive: mean(priced.map(row => Math.abs(row.origin_close - row.actual_close))),
-  }
-}
 
 // ---------- 연간 시계 (1월 1일 기준 52주, 기후 API와 같은 주) ----------
 
@@ -272,10 +214,62 @@ export function arcPath(r0, r1, a0, a1) {
   return `M${point(r1, a0)} A${r1},${r1} 0 ${large} 1 ${point(r1, a1)} L${point(r0, a1)} A${r0},${r0} 0 ${large} 0 ${point(r0, a0)} Z`
 }
 
-// 동결 이후 매일 저장한 예측(live)과 나중에 소급 계산한 예측(backfill)은 섞지 않고 따로 채점한다.
-export function trackRecordByKind(rows) {
-  return {
-    live: trackRecord(rows.filter(row => row.kind === 'live')),
-    backfill: trackRecord(rows.filter(row => row.kind === 'backfill')),
+// ---------- 예산 (예측 분포의 5%, 10%, …, 95% 지점 가격 19개로 계산한다) ----------
+
+// 실제 가격이 budget보다 비쌀 확률. 지점 사이는 직선으로 잇고, 양 끝 밖은 5%·95%로만 말한다(그 밖은 모른다).
+export function probAbove(quantiles, budget) {
+  if (!quantiles?.length || !isNumber(budget)) return null
+  if (budget <= quantiles[0]) return 0.95
+  if (budget >= quantiles.at(-1)) return 0.05
+  const i = quantiles.findIndex(value => value > budget)
+  const inside = (budget - quantiles[i - 1]) / (quantiles[i] - quantiles[i - 1])
+  return 0.95 - 0.05 * (i - 1 + inside)
+}
+
+// 끝 지점 밖이면 '5% 미만'처럼 말한다.
+export function probText(quantiles, budget) {
+  const p = probAbove(quantiles, budget)
+  if (p === null) return '-'
+  if (budget < quantiles[0]) return '95% 초과'
+  if (budget > quantiles.at(-1)) return '5% 미만'
+  return formatPercent(p)
+}
+
+// 분포를 점 20개로 나눈다. 점 하나가 5%의 가능성이다. 양 끝 점(2.5%, 97.5%)은 끝 간격의 절반만큼 바깥에 둔다.
+export function quantileDots(quantiles) {
+  const middle = quantiles.slice(1).map((value, i) => (value + quantiles[i]) / 2)
+  return [quantiles[0] - (quantiles[1] - quantiles[0]) / 2, ...middle, quantiles.at(-1) + (quantiles.at(-1) - quantiles.at(-2)) / 2]
+}
+
+// 겹치는 점은 위로 쌓는다. 돌려주는 값은 점마다 {x, level}이다.
+export function stackDots(xs, size) {
+  const count = new Map()
+  return xs.map(x => {
+    const column = Math.round(x / size)
+    const level = count.get(column) ?? 0
+    count.set(column, level + 1)
+    return { x: column * size, level }
+  })
+}
+
+export const toKg = centsPerPound => (centsPerPound / 100) * 2.20462  // 센트/파운드 → 달러/kg
+
+// ---------- 크게 움직인 주와 그때의 뉴스 ----------
+
+// 5거래일 변화가 가장 컸던 때를 겹치지 않게 count개 고르고, 그 기간에 나온 같은 방향의 중요 기사 하나를 붙인다.
+// 같은 방향의 기사가 없으면 비워 둔다. 끼워 맞추지 않는다.
+export function biggestMoves(prices, articles, count = 5) {
+  const rows = prices.filter(row => isNumber(row.close))
+  const moves = rows.slice(5).map((row, i) => ({ index: i + 5, from: rows[i], to: row, change: row.close / rows[i].close - 1 }))
+    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
+  const picked = []
+  for (const move of moves) {
+    if (picked.length === count) break
+    if (picked.every(other => Math.abs(other.index - move.index) >= 10)) picked.push(move)
   }
+  return picked.sort((a, b) => a.index - b.index).map(move => {
+    const side = move.change > 0 ? 'up' : 'down'
+    const near = articles.filter(a => a.important && a.pressure === side && a.day > move.from.date && a.day <= move.to.date)
+    return { ...move, side, article: near.sort((a, b) => b.impact - a.impact)[0] ?? null }
+  })
 }

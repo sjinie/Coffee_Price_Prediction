@@ -1,0 +1,39 @@
+<script setup>
+import { PIPELINE, STACK } from '../content.js'
+import { formatTime } from '../lib.js'
+
+defineProps({ model: { type: Object, default: null }, status: { type: Object, default: null } })
+const STATUS = { success: '성공', warning: '경고', failed: '실패', running: '실행 중' }
+</script>
+
+<template>
+  <section id="pipeline" class="block pipeline" aria-labelledby="pipeline-title">
+    <div class="inner">
+      <h2 id="pipeline-title" class="h2">매일 스스로 돌고, 실패하면 기록이 남는다</h2>
+      <p class="prose lead">매일 06:17(UTC)에 GitHub Actions가 자료를 모아 예측하고 서버의 PostgreSQL에 쓴다. 이 화면은 읽기 전용 API로 그 값을 읽는다.</p>
+      <ol class="stages">
+        <li v-for="(stage, i) in PIPELINE" :key="stage.name">
+          <p class="step-no">{{ i + 1 }}</p>
+          <h3 class="h4">{{ stage.name }}</h3>
+          <p>{{ stage.what }}</p>
+          <p class="guard">{{ stage.guard }}</p>
+        </li>
+      </ol>
+      <dl class="facts-list facts-row">
+        <div><dt>쓴 도구</dt><dd>{{ STACK }}</dd></div>
+        <div><dt>지금 서비스 중인 모델</dt><dd>{{ model?.model_version ?? '-' }}, 2006–{{ model?.train_end?.slice(0, 4) ?? '-' }}년의 자료로 학습</dd></div>
+        <div><dt>최신 가격</dt><dd>{{ status?.latest_price_date ?? '-' }}</dd></div>
+      </dl>
+      <template v-if="status?.runs?.length">
+        <h3 class="h4 runs-title">최근 실행</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>시작 (한국 시각)</th><th>작업</th><th>결과</th><th>메모</th></tr></thead>
+          <tbody><tr v-for="run in status.runs.slice(0, 7)" :key="run.run_id">
+            <td>{{ formatTime(run.started_at) }}</td><td>{{ run.command }}</td>
+            <td><span :class="['run', run.status]">{{ STATUS[run.status] ?? run.status }}</span></td><td class="muted">{{ run.message ?? '' }}</td>
+          </tr></tbody>
+        </table></div>
+      </template>
+    </div>
+  </section>
+</template>

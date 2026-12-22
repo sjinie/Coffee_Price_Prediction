@@ -1,27 +1,12 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { activeStep, extent, isNumber, linePath, linearScale } from '../lib.js'
-import { RESEARCH } from '../research.js'
+import { RESEARCH, SPARKS, STEPS } from '../content.js'
 import PriceChart from './PriceChart.vue'
 
-defineProps({ prices: { type: Array, required: true }, history: { type: Object, required: true }, latest: { type: Array, required: true } })
+defineProps({ prices: { type: Array, required: true }, history: { type: Array, required: true }, forecast: { type: Object, default: null } })
 
-// 각 값을 언제부터 쓰는지는 docs/architecture.md '시점 계약'과 같아야 한다
-const SPARKS = [
-  { key: 'price', name: '커피 선물 종가', when: '당일부터 사용' },
-  { key: 'brl', name: '브라질 헤알', when: '최초 공개 다음 날부터' },
-  { key: 'rate', name: '미국 금리', when: '최초 공개 다음 날부터' },
-  { key: 'rain', name: '브라질 산지 강수', when: '관측 4일 뒤부터' },
-  { key: 'news', name: '뉴스 점수, 2022년부터', when: '분석이 끝난 뒤 첫 마감부터' },
-]
-// 스크롤하면 문장이 하나씩 쌓이고, 오른쪽(좁은 화면은 위) 차트가 단계마다 한 겹씩 바뀐다(PriceChart의 step-n).
-const STEPS = [
-  { title: '모았다', text: '2005년부터 커피 선물 종가와 환율·금리·유가, 산지 날씨를 매일 모았다. 뉴스는 2022년부터다.' },
-  { title: '알려진 날부터만 썼다', text: '어느 하루에 서면 그날 실제로 알 수 있던 값만 쓴다. 날씨는 관측 4일 뒤, 경제지표는 공개 다음 날, 뉴스는 분석이 끝난 뒤 첫 마감부터다.' },
-  { title: '예측했다', text: '그 값으로 20거래일 뒤 가격의 분포를 예측한다. 부채꼴이 80% 범위, 주황 점이 분포의 가운데다. 목표일이 지나면 흰 점, 실제 가격과 맞춰 본다.' },
-  { title: '한 장의 차트로 그렸다', text: '매일의 예측을 목표일에 맞춰 놓으면 실제 가격 옆에 한 줄로 쌓인다.', legend: true },
-  { title: '매일 갱신된다', text: '매일 장 마감(23:00 UTC) 뒤 새 자료로 다시 계산해, 오른쪽 끝에 오늘의 부채꼴을 더한다.' },
-]
+// 스크롤하면 문장이 하나씩 쌓이고, 오른쪽(좁은 화면은 위) 차트가 단계마다 한 겹씩 바뀐다(style.css의 step-n).
 function sparkPath(values = []) {
   const x = linearScale([0, Math.max(values.length - 1, 1)], [0, 200])
   const y = linearScale(extent(values, 0), [54, 2])
@@ -65,7 +50,7 @@ onBeforeUnmount(() => { observer?.disconnect(); sizeObserver?.disconnect() })
 </script>
 
 <template>
-  <section class="block how" aria-labelledby="how-title">
+  <section id="method" class="block how" aria-labelledby="how-title">
     <div class="inner">
       <h2 id="how-title" class="h2">하루치 예측은 이렇게 만들어진다</h2>
       <div class="sparks">
@@ -76,7 +61,7 @@ onBeforeUnmount(() => { observer?.disconnect(); sizeObserver?.disconnect() })
       </div>
       <div class="scrolly">
         <div ref="stage" class="stage">
-          <PriceChart mode="story" :step="step" :horizon="20" :prices="prices" :history="history" :latest="latest" />
+          <PriceChart :step="step" :prices="prices" :history="history" :forecast="forecast" />
         </div>
         <ol ref="stepList" class="steps">
           <li v-for="(item, i) in STEPS" :key="i" :data-step="i + 1" :class="{ on: step === i + 1, seen: step >= i + 1 }">
@@ -85,7 +70,7 @@ onBeforeUnmount(() => { observer?.disconnect(); sizeObserver?.disconnect() })
               <p>{{ item.text }}</p>
               <ul v-if="item.legend" class="keys" aria-label="차트 읽는 법">
                 <li><i class="key line" />실제 종가</li>
-                <li><i class="key pred" />그때 낸 분포의 가운데</li>
+                <li><i class="key pred" />그때 낸 가운데 가격</li>
                 <li><i class="key band" />그때의 80% 범위</li>
               </ul>
             </div>

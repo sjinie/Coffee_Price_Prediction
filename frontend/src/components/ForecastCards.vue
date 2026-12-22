@@ -1,26 +1,26 @@
 <script setup>
-import { SIGNAL_LABELS, formatNumber, formatPercent, formatReturn, riskLevel } from '../lib.js'
+import { onMounted, ref } from 'vue'
+import { HORIZON_NAMES, formatNumber, formatPercent, formatSigned } from '../lib.js'
 
-// 첫 화면의 지평 카드. 카드를 누르면 위 차트가 그 지평으로 바뀐다. 기준 설명은 Why 섹션에 둔다.
-defineProps({ forecasts: { type: Array, required: true }, horizon: { type: Number, required: true } })
-const emit = defineEmits(['update:horizon'])
+defineProps({ forecasts: { type: Array, required: true } })
+const selected = defineModel('horizon', { type: Number, required: true })
+const row = ref(null)
+// 좁은 화면에서는 카드가 옆으로 넘어간다. 고른 카드를 먼저 보여 준다
+onMounted(() => {
+  const card = row.value.querySelector('[aria-pressed="true"]')
+  if (card) row.value.scrollLeft = card.offsetLeft - row.value.offsetLeft
+})
+const day = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일`
 </script>
 
 <template>
-  <div class="hz-row" role="group" aria-label="전망 지평 선택">
-    <button v-for="item in forecasts" :key="item.horizon" class="hz" :aria-pressed="horizon === item.horizon"
-      @click="emit('update:horizon', item.horizon)">
-      <span class="hz-top">
-        <span class="hz-h">{{ item.horizon }}거래일 뒤</span>
-        <span class="call" :class="item.signal"><i class="glyph" aria-hidden="true" />{{ SIGNAL_LABELS[item.signal] ?? '확인 불가' }}</span>
-      </span>
-      <!-- 맞히려는 것은 가격 하나가 아니라 범위다. 그래서 80% 범위를 가장 크게, 분포의 가운데는 그 아래에 둔다 -->
-      <span class="hz-price">{{ formatNumber(item.price_low, 0) }}–{{ formatNumber(item.price_high, 0) }}<small>80% 범위</small></span>
+  <div ref="row" class="hz-row" role="group" aria-label="언제 살지 고르면 위 그래프가 바뀝니다">
+    <button v-for="item in forecasts" :key="item.horizon" type="button" class="hz" :aria-pressed="selected === item.horizon" @click="selected = item.horizon">
+      <span class="hz-top"><span class="hz-h">{{ HORIZON_NAMES[item.horizon] }}</span><span class="cap">{{ day(item.target_date) }}</span></span>
+      <span class="hz-price">{{ formatNumber(item.price_high, 0) }}¢<small>예산 상한, 지금보다 {{ formatSigned(100 * (item.price_high / item.origin_close - 1), 0) }}%</small></span>
       <span class="hz-rows">
-        <span><span>가운데 가격</span><span class="num">{{ formatNumber(item.predicted_price) }} ({{ formatReturn(item.predicted_return) }})</span></span>
-        <span><span>상승 확률</span><span class="num">{{ formatPercent(item.prob_up, 1) }}</span></span>
-        <span><span>예측 변동성(연율)</span><span class="num">{{ formatPercent(item.predicted_vol) }}</span></span>
-        <span><span>위험 수준</span><span class="risk"><span class="scale" aria-hidden="true"><i :style="{ '--p': item.vol_percentile ?? 0.5 }" /></span>{{ riskLevel(item.vol_percentile) }}</span></span>
+        <span><span>80% 범위</span><span>{{ formatNumber(item.price_low, 0) }}–{{ formatNumber(item.price_high, 0) }}¢</span></span>
+        <span><span>지금보다 비쌀 확률</span><span>{{ formatPercent(item.prob_up) }}</span></span>
       </span>
     </button>
   </div>
