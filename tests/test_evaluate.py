@@ -24,9 +24,10 @@ def test_walk_forward_predicts_each_year_with_the_past_only(trained):
     make = lambda: PriceRangeModel(20, LinearCenter(), first_error_year=2013)
     table = walk_forward(data, make, years=(2014, 2015))
     changed = data.copy()
-    changed.loc["2015-06":, "y_20"] = 9.9
+    changed.loc[changed["target_date_20"] >= "2014-01-01", "y_20"] = 9.9  # 2014년이 되기 전에는 몰랐던 결과를 모두 바꾼다
     again = walk_forward(changed, make, years=(2014, 2015))
     pd.testing.assert_frame_equal(table.loc["2014"].drop(columns=["y", "crps"]), again.loc["2014"].drop(columns=["y", "crps"]))
+    assert not table.loc["2015"].equals(again.loc["2015"])  # 2015년의 예측은 2014년의 결과를 배웠으므로 달라진다
     assert data.loc[table.index[-1], "target_date_20"] <= pd.Timestamp("2015-12-31")  # 마지막 해를 넘는 결과는 채점하지 않는다
 
 
