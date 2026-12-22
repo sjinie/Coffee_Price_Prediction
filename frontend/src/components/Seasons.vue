@@ -1,0 +1,44 @@
+<script setup>
+import { computed } from 'vue'
+import { extremeWeek, formatSigned, isNumber, seasonality, weeklyAnomalyGrid, weeklyRainGrid, weeklyReturnGrid } from '../lib.js'
+import YearClock from './YearClock.vue'
+
+const props = defineProps({ prices: { type: Array, default: null }, weather: { type: Object, default: null }, failed: Boolean })
+const emit = defineEmits(['retry'])
+// 52주를 모두 관측한 해만 그린다(올해는 뺀다)
+const years = computed(() => {
+  const last = Number((props.prices?.at(-1)?.date ?? '2026').slice(0, 4)) - 1
+  return Array.from({ length: last - 2004 }, (_, i) => 2005 + i)
+})
+const clocks = computed(() => {
+  if (!props.prices || !props.weather) return null
+  const rain = weeklyRainGrid(props.weather, years.value), cold = weeklyAnomalyGrid(props.weather, years.value, 't_min')
+  const price = weeklyReturnGrid(props.prices, years.value), july = cold[years.value.indexOf(2021)].map((value, week) => (week >= 25 && week <= 30 ? value : null))
+  const frost = extremeWeek([july], [2021], true)
+  const alike = grid => (isNumber(seasonality(grid)) ? seasonality(grid).toFixed(2) : '-')
+  return [
+    { kind: 'rain', grid: rain, name: '브라질 산지의 비', big: alike(rain), ramp: ['적음', '많음'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '비는 해마다 같은 철에 온다. 그래서 "이맘때치고 얼마나 적은가"를 모델에 넣는다.' },
+    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: '2021년 7월의 가장 추웠던 주', text: '파란 칸이 평년보다 추웠던 주다. 2021년 7월의 서리 뒤 원두 값이 한 달도 안 돼 29% 올랐다.' },
+    { kind: 'return', grid: price, name: '커피 선물의 주간 등락', big: alike(price), ramp: ['하락', '상승'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '가격에는 철이 없다. "가을엔 싸다" 같은 규칙은 이 자료에서 찾지 못했다.' },
+  ]
+})
+</script>
+
+<template>
+  <section class="block seasons" aria-labelledby="seasons-title">
+    <div class="inner">
+      <h2 id="seasons-title" class="h2">비에는 철이 있고, 가격에는 없다</h2>
+      <p class="prose lead">고리 하나가 한 해다. 안쪽이 {{ years[0] }}년, 바깥이 {{ years.at(-1) }}년이고 12시 방향에서 1월이 시작한다.</p>
+      <div v-if="clocks" class="clocks">
+        <figure v-for="clock in clocks" :key="clock.kind" class="clock-figure">
+          <YearClock :grid="clock.grid" :years="years" :kind="clock.kind" :label="`${clock.name}, 연도와 주별`" />
+          <div class="clock-key"><span class="h4">{{ clock.name }}</span><span class="ramp"><span>{{ clock.ramp[0] }}</span><i :class="clock.kind === 'rain' ? 'ramp-rain' : 'ramp-return'" /><span>{{ clock.ramp[1] }}</span></span></div>
+          <p><span class="big">{{ clock.big }}</span> <span class="cap">{{ clock.unit }}</span></p>
+          <figcaption class="prose small">{{ clock.text }}</figcaption>
+        </figure>
+      </div>
+      <p v-else-if="failed" class="cap lead" role="status">날씨와 가격을 불러오지 못했습니다. <button class="text-button" type="button" @click="emit('retry')">다시 시도</button></p>
+      <p v-else class="cap lead" role="status">2005년부터의 날씨와 가격을 불러오는 중입니다.</p>
+    </div>
+  </section>
+</template>

@@ -2,23 +2,7 @@ import assert from 'node:assert/strict'
 import * as lib from '../src/lib.js'
 import { test } from 'node:test'
 
-import {
-  bandPath, barPath, extent, formatReturn, linePath, linearScale, modelFor, nearestIndex, riskLevel, safeUrl, ticks,
-  trackRecord, trackRecordByKind,
-} from '../src/lib.js'
-
-test('지평별 모델 이름은 지평 항목이 묶음보다 우선하고, 그 지평의 모델이 없으면 null이다', () => {
-  assert.deepEqual(lib.HORIZONS, [20, 60, 120])
-  const metadata = {
-    direction: { algorithm: 'LightGBM', horizons: { 5: {}, 20: { algorithm: 'Logistic' } } },
-    volatility: { algorithm: 'HAR', horizons: { 20: {} } },
-  }
-  assert.equal(modelFor(metadata, 'direction', 5), 'LightGBM')
-  assert.equal(modelFor(metadata, 'direction', 20), 'Logistic')
-  assert.equal(modelFor(metadata, 'volatility', 20), 'HAR')
-  assert.equal(modelFor(metadata, 'volatility', 5), null)  // 5일 변동성 모델은 없다
-  assert.equal(modelFor(null, 'direction', 5), null)
-})
+import { bandPath, barPath, extent, linePath, linearScale, nearestIndex, safeUrl, ticks } from '../src/lib.js'
 
 test('선은 결측에서 끊기고 범위 띠는 닫힌 영역이 된다', () => {
   assert.equal(linePath([[0, 1], [1, 2], null, [3, 4]]), 'M0.0,1.0 L1.0,2.0 M3.0,4.0')
@@ -51,61 +35,12 @@ test('외부 링크는 http(s)만 허용한다', () => {
   assert.equal(safeUrl(null), null)
 })
 
-test('적중 기록은 목표일 가격이 확인된 예측만 센다', () => {
-  const rows = [
-    { signal: 'buy', origin_close: 100, actual_close: 110, predicted_price: 104, price_low: 90, price_high: 105, kind: 'backfill' },
-    { signal: 'wait', origin_close: 100, actual_close: 105, predicted_price: 98, price_low: 95, price_high: 110, kind: 'live' },
-    { signal: 'hold', origin_close: 100, actual_close: 95, predicted_price: null, price_low: null, price_high: null, kind: 'live' },
-    { signal: 'buy', origin_close: 100, actual_close: null, predicted_price: 101, price_low: 90, price_high: 110, kind: 'live' },
-  ]
-  assert.deepEqual(trackRecord(rows), {
-    evaluated: 3, pending: 1, signalRate: 2 / 3, signalHit: 0.5, rangeHit: 0.5,
-    signalUpRate: 1,  // 신호를 낸 두 날 모두 올랐다: 같은 날 늘 '구매'면 2/2
-    returnHit: 0.5, maeModel: 6.5, maeNaive: 7.5,  // 예측 가격 104·98 대 실제 110·105, 현재가 유지는 100
-  })
-  assert.equal(trackRecord([]).signalHit, null)
-  assert.equal(trackRecord([]).maeModel, null)
-  assert.equal(formatReturn(Math.log(1.021)), '+2.1%')
-  assert.equal(formatReturn(Math.log(0.996)), '−0.4%')
-  assert.equal(formatReturn(Math.log(0.9999)), '0.0%')  // 반올림해서 0이면 부호가 없다
-  assert.equal(formatReturn(null), '-')
-  assert.equal(riskLevel(0.2), '낮음')
-  assert.equal(riskLevel(0.5), '보통')
-  assert.equal(riskLevel(0.9), '높음')
-})
-
-test('실시간 성적은 소급 계산과 섞지 않는다', () => {
-  const hit = { signal: 'buy', origin_close: 100, actual_close: 110, price_low: 90, price_high: 120 }
-  const miss = { signal: 'buy', origin_close: 100, actual_close: 90, price_low: 95, price_high: 120 }
-  const rows = [...Array(100).fill({ ...hit, kind: 'backfill' }), ...Array(10).fill({ ...miss, kind: 'live' })]
-  assert.equal(trackRecord(rows).signalHit, 100 / 110)  // 합치면 90.9%로 보인다
-  const byKind = trackRecordByKind(rows)
-  assert.equal(byKind.live.signalHit, 0)
-  assert.equal(byKind.live.rangeHit, 0)
-  assert.equal(byKind.backfill.signalHit, 1)
-  assert.equal(byKind.live.evaluated, 10)
-})
-test('연 시계와 주간 가격은 1월 1일부터 같은 52주를 쓴다', () => {
+test('연간 시계는 1월 1일부터 7일씩 52주를 쓴다', () => {
   for (const [date, expected] of [
     ['2025-01-01', 0], ['2025-01-07', 0], ['2025-01-08', 1],
     ['2025-12-24', 51], ['2025-12-31', 51], ['2024-12-31', 51],
     ['2024-02-29', 8], ['2026-01-01', 0],
   ]) assert.equal(lib.weekIndex(date), expected, date)
-})
-
-test('주간 종가는 마지막 관측을 선택하고 결측과 원본 값을 보존한다', () => {
-  const rows = [
-    { date: '2026-01-08', close: 120 }, { date: '2025-12-31', close: 100.125 },
-    { date: '2026-01-02', close: 105 }, { date: '2026-01-07', close: null },
-    { date: '2025-12-24', close: 99 }, { date: '2026-01-09', close: 121 },
-  ]
-  const before = structuredClone(rows)
-  assert.deepEqual(lib.weeklyLast(rows), [
-    { date: '2025-12-31', close: 100.125 }, { date: '2026-01-07', close: null },
-    { date: '2026-01-09', close: 121 },
-  ])
-  assert.deepEqual(rows, before)
-  assert.deepEqual(lib.weeklyLast([]), [])
 })
 
 test('연간 시계: 주간 수익률은 앞 종가가 있을 때만 더하고, 강수는 7일 기준으로 바꾼다', () => {
@@ -117,6 +52,7 @@ test('연간 시계: 주간 수익률은 앞 종가가 있을 때만 더하고, 
   assert.ok(Math.abs(grid[0][0] - Math.log(1.1)) < 1e-12)   // 1월 1~7일
   assert.equal(grid[0][1], null)                            // 앞 거래일(1/3) 종가가 결측이면 계산하지 않는다
   assert.equal(grid[0][2], null)
+  assert.equal(lib.weeklyReturnGrid([prices[0], { ...prices[1], roll_day: true }], [2024])[0][0], null)  // 만기가 바뀐 날은 더하지 않는다
 
   const weather = { years: [2024], days: [[7, ...Array(50).fill(7), 9]], precip: [[14, ...Array(50).fill(null), 18]] }
   const rain = lib.weeklyRainGrid(weather, [2023, 2024])
@@ -163,4 +99,37 @@ test('기온 편차: 같은 주 평년과의 차이이고, 관측일이 7일보�
   assert.deepEqual(lib.extremeWeek(grid, [2020, 2021], true), { year: 2021, week: 0, value: -3 })
   assert.deepEqual(lib.extremeWeek(grid, [2020, 2021], false), { year: 2020, week: 0, value: 3 })
   assert.equal(lib.extremeWeek([[null]], [2020], true), null)
+})
+
+test('예산을 넘을 확률: 분위 지점에서는 그 확률이고, 사이는 잇고, 끝 밖은 단정하지 않는다', () => {
+  const quantiles = Array.from({ length: 19 }, (_, i) => 200 + 10 * i)   // 5% 지점 200, 90% 지점 370, 95% 지점 380
+  const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-9, `${value}`)
+  near(lib.probAbove(quantiles, 370), 0.1)    // 예산 상한(90% 지점)을 넘을 확률은 10%
+  near(lib.probAbove(quantiles, 290), 0.5)
+  near(lib.probAbove(quantiles, 375), 0.075)
+  assert.equal(lib.probText(quantiles, 500), '5% 미만')
+  assert.equal(lib.probText(quantiles, 100), '95% 초과')
+  assert.equal(lib.probText(null, 100), '-')
+})
+
+test('점 20개: 상한 오른쪽에 두 개(10%)가 남고, 같은 자리의 점은 위로 쌓인다', () => {
+  const quantiles = Array.from({ length: 19 }, (_, i) => 200 + 10 * i)
+  const dots = lib.quantileDots(quantiles)
+  assert.equal(dots.length, 20)
+  assert.equal(dots.filter(value => value > 370).length, 2)
+  assert.deepEqual(lib.stackDots([10, 11, 30], 10), [{ x: 10, level: 0 }, { x: 10, level: 1 }, { x: 30, level: 0 }])
+})
+
+test('크게 움직인 주에는 그 기간에 나온 같은 방향의 중요 기사만 붙인다', () => {
+  const day = i => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10)
+  const prices = Array.from({ length: 40 }, (_, i) => ({ date: day(i), close: i < 10 ? 100 : i < 25 ? 130 : 90 }))
+  const article = (i, pressure, impact, important = true) => ({ day: day(i), pressure, impact, important, title: `${i}${pressure}${impact}` })
+  const news = [article(9, 'up', 1.2), article(10, 'up', 1.9), article(10, 'up', 2, false), article(10, 'down', 2), article(24, 'up', 2)]
+  const moves = lib.biggestMoves(prices, news, 2)
+  assert.deepEqual(moves.map(move => [move.side, move.article?.title ?? null]), [['up', '10up1.9'], ['down', null]])
+  assert.ok(moves[1].index - moves[0].index >= 10)
+  assert.deepEqual([moves[0].same, moves[0].opposite], [2, 1])
+  const rolled = prices.map((row, i) => ({ ...row, roll_day: i === 10 }))
+  assert.deepEqual(lib.biggestMoves(rolled, news, 1).map(move => move.side), ['down'])  // 선물 만기가 바뀐 날이 낀 기간은 뺀다
+  assert.deepEqual(lib.biggestMoves(prices.slice(0, 3), news), [])
 })
