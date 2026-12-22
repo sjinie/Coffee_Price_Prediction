@@ -176,7 +176,8 @@ def backfill(conn, now: datetime | None = None) -> tuple[int, list]:
     steps.append({"step": "forecast", "origins": len(origins), "inserted": inserted})
     archive = DATA_DIR / "news" / "headlines.parquet"  # 노트북 03이 쓰는 과거 기사. 없으면 뉴스는 매일 쌓이는 것부터 보인다
     if archive.exists():
-        rows = pd.read_parquet(archive).to_dict("records")
+        rows = [row for row in pd.read_parquet(archive).to_dict("records")   # 다른 모델의 분류로 되돌리지 않는다
+                if (row["model"], row["prompt_version"]) == (news.MODEL, news.PROMPT_VERSION)]
         steps.append({"step": "news_archive", "articles": len(rows), "inserted": db.insert_news(conn, rows)})
     conn.commit()
     return EXIT_OK, steps

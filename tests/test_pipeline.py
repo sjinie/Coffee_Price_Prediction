@@ -224,6 +224,8 @@ def test_backfill_loads_the_news_archive(monkeypatch, daily_stubs):
     stored = []
     monkeypatch.setattr(db, "insert_news", lambda conn, rows: stored.extend(rows) or len(rows))
     (pipeline.DATA_DIR / "news").mkdir()
-    pd.DataFrame({"title": ["Frost hits coffee", "Best coffee shops"]}).to_parquet(pipeline.DATA_DIR / "news" / "headlines.parquet")
+    pd.DataFrame({"title": ["Frost hits coffee", "Best coffee shops", "Coffee exports fall"], "prompt_version": news.PROMPT_VERSION,
+                  "model": [news.MODEL, news.MODEL, "old-model"]}).to_parquet(pipeline.DATA_DIR / "news" / "headlines.parquet")
     pipeline.backfill(FakeConn(), datetime(2017, 1, 5, tzinfo=timezone.utc))
-    assert len(stored) == 2  # 시장 기사가 아닌 것도 넣는다. 화면에 보일 때 거른다(db.read_news)
+    # 시장 기사가 아닌 것도 넣는다(화면에 보일 때 거른다). 다른 모델이 분류한 것은 넣지 않는다
+    assert [row["title"] for row in stored] == ["Frost hits coffee", "Best coffee shops"]

@@ -47,7 +47,7 @@ news:
     - "arabica coffee (frost OR drought OR crop OR exports OR stocks)"
     - "coffee (tariff OR Conab OR Cecafe OR USDA)"
     - '"coffee prices"'
-  model: "google/gemini-decision-2"     # Vercel AI Gateway의 Decision 모델 (비교: 노트북 03). 바꾸면 최근 기사부터 다시 분류한다
+  model: "google/gemini-decision-2"     # Vercel AI Gateway의 Decision 모델 (비교: 노트북 03). 바꾼 뒤 할 일은 docs/architecture.md
   prompt_version: "pressure-v1"         # 질문 문구(coffee/news.py QUESTIONS)를 바꾸면 함께 올린다
   max_articles_per_run: 100             # 건당 약 0.00004달러라 하루 최대 약 0.004달러
 
