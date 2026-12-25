@@ -286,3 +286,6 @@ def test_quality_checks_find_each_kind_of_damage_and_stay_silent_otherwise(conn)
     assert failed() == {"price_gap": (1, day(9)), "weather_gap": (1, day(19))}
     conn.execute("DELETE FROM weather WHERE date > %s", (day(9),))
     assert failed()["freshness"] == (1, day(9))
+    old = [day(130), day(129), day(128)]
+    conn.execute("INSERT INTO prices (date, close) VALUES (%s, 300), (%s, 3), (%s, 300)", old)   # 오래된 이상은 세지 않는다
+    assert "price_value" not in failed()

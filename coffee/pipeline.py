@@ -137,10 +137,10 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
     early = not scheduled and now < due
     if early:
         warnings.append(f"기준일 {session:%Y-%m-%d}의 예약 시각({due:%m-%d %H:%M} UTC) 전 수동 실행이라 예측을 저장하지 않음")
-    # 종가는 고치지 않는다. 기준일의 종가가 이상하면 예산 상한도 그만큼 틀리므로 저장하지 않는다.
-    odd = "price_value" in problems and problems["price_value"]["last_date"] == data.index[origin].date()
+    # 종가는 고치지 않는다. 입력이 되돌아보는 기간에 이상한 종가가 있으면 예산 상한도 틀리므로 저장하지 않는다.
+    odd = "price_value" in problems
     if odd:
-        warnings.append(f"기준일 {data.index[origin]:%Y-%m-%d}의 종가 {data['close'].iloc[origin]:.2f}이 이상해 예측을 저장하지 않음")
+        warnings.append(f"최근 종가에 이상한 값이 있어({problems['price_value']['last_date']}) 예측을 저장하지 않음")
     missing = sorted({name for model in models.values() for name in model.features if pd.isna(data[name].iloc[origin])})
     if missing:
         warnings.append(f"기준일 피처 결측 {len(missing)}개")

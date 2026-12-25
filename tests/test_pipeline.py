@@ -1,5 +1,5 @@
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -116,13 +116,13 @@ def test_daily_does_not_store_a_late_forecast_as_live(daily_stubs):
     assert any("저장하지 않음" in text for step in steps if step["step"] == "warnings" for text in step["messages"])
 
 
-@pytest.mark.parametrize("last_date, stored", [(date(2016, 12, 30), False), (date(2014, 2, 19), True)])
-def test_daily_stores_no_forecast_when_the_close_of_the_day_is_odd(monkeypatch, daily_stubs, last_date, stored):
-    # 지난 날의 이상은 알리기만 하고, 기준일의 종가가 이상하면 예산 상한도 틀리므로 저장하지 않는다.
-    monkeypatch.setattr(db, "read_quality", lambda conn: [{"name": "price_value", "rule": "종가 이상", "problems": 1, "last_date": last_date}])
+@pytest.mark.parametrize("name, stored", [("price_value", False), ("weather_gap", True)])
+def test_daily_stores_no_forecast_when_a_recent_close_is_odd(monkeypatch, daily_stubs, name, stored):
+    # 이상한 종가는 입력에 남아 예산 상한을 틀리게 만든다. 다른 검사에 걸리면 알리기만 한다.
+    monkeypatch.setattr(db, "read_quality", lambda conn: [{"name": name, "rule": "종가 이상", "problems": 1, "last_date": "2016-12-28"}])
     code, steps = pipeline.daily(FakeConn(), datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc))
     assert code == EXIT_WARNING and bool(daily_stubs) == stored
-    assert {"step": "quality", "failed": ["price_value"]} in steps and "품질 검사: 종가 이상 1건" in steps[-1]["messages"]
+    assert {"step": "quality", "failed": [name]} in steps and "품질 검사: 종가 이상 1건" in steps[-1]["messages"]
 
 
 def test_manual_daily_before_the_scheduled_time_collects_but_stores_no_forecast(monkeypatch, daily_stubs):
