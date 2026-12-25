@@ -11,7 +11,8 @@ const width = useWidth(box)
 const plot = ref(null)
 const size = useWidth(plot, 420)
 const H = 220, M = { top: 14, right: 8, bottom: 24, left: 36 }
-const panel = computed(() => (width.value < 700 ? width.value : (width.value - 2 * 32) / 3))
+// 860px는 style.css에서 .panels를 한 줄로 쌓는 너비와 같다
+const panel = computed(() => (globalThis.innerWidth <= 860 ? width.value : (width.value - 2 * 32) / 3))
 const y = linearScale([0, 1], [H - M.bottom, M.top])
 const past = computed(() => (props.scores ?? []).filter(row => row.kind === 'backfill'))
 const panels = computed(() => HORIZONS.map(h => {

@@ -88,6 +88,9 @@ test('성적: 받지 못한 것과 아직 없는 것을 다르게 말한다', as
 test('뉴스: 실패하면 불러오는 중이라고 하지 않고 다시 시도를 준다', async () => {
   const week = Array.from({ length: 12 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, '0')}`, close: 280 + 5 * i }))
   assert.match(await render('NewsSection', { prices: week, news: null }), /기사를 불러오는 중입니다/)
+  const empty = await render('NewsSection', { prices: week, news: { articles: [], daily: [] } })
+  assert.match(empty, /모은 기사가 없다/)                      // 모으지 않은 것을 "뉴스가 없었다"고 하지 않는다
+  assert.doesNotMatch(empty, /없었다\.|0건/)
   const failed = await render('NewsSection', { prices: week, news: null, failed: true })
   assert.doesNotMatch(failed, /불러오는 중/)
   assert.match(failed, /다시 시도<\/button>/)
