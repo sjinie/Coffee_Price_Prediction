@@ -24,7 +24,7 @@ export const STEPS = [
 
 export const NEWS_FACTS = [
   { term: '분류', text: `2006년부터의 커피 기사 제목 ${research.news.headlines.toLocaleString('ko-KR')}건을 "오를 압력, 내릴 압력, 없음"으로 나눴다. 정해진 선택지에 확률로 답하는 모델 10종에 같은 질문을 해서 하나를 골랐다.` },
-  { term: '거르기', text: `새 사실을 담고 가격에 줄 방향과 영향이 있는 시장 기사만 남기니 ${research.news.important.toLocaleString('ko-KR')}건이었다. 2022–2026년 같은 날 가격과의 상관은 ${research.news.same_day.all}에서 ${research.news.same_day.important}로 커졌다.` },
+  { term: '거르기', text: `새 사실이 있고 가격을 올리거나 내릴 만한 시장 기사만 남기니 ${research.news.important.toLocaleString('ko-KR')}건이었다. 2022–2026년 같은 날 가격과의 상관은 ${research.news.same_day.all}에서 ${research.news.same_day.important}로 커졌다.` },
   { term: '그래도 예측에 쓰지 않은 까닭', text: '2012–2021년 자료로 한 예측 시험 네 가지가 모두 떨어졌다. 뉴스가 가격을 움직였다기보다, 움직인 가격을 뉴스가 설명한 것일 수 있다.' },
 ]
 
@@ -40,7 +40,7 @@ export const TURNS = [
     saw: '분류 모델을 바꾸고 중요한 기사만 걸러도 다음 날 가격은 알 수 없었다. 가격이 움직인 뒤에 이유를 적은 기사가 섞여 있다고 본다.',
     did: '모델에는 넣지 않고, 크게 움직인 주에 무엇이 이유로 꼽혔는지 보여 주는 데만 쓴다.' },
   { title: '거꾸로 움직이던 계산을 뺐다', href: notebook('04_model'), link: '노트북 04',
-    saw: '요즘 많이 출렁이면 예측 범위를 넓히는 계산이 있었다. 노트북을 다시 쓰며 확인하니, 석 달과 여섯 달 뒤에는 범위를 넓힌 때에 가격이 오히려 덜 출렁였다.',
+    saw: '최근의 출렁임으로 예측 범위의 폭을 정하는 계산이 있었다. 노트북을 다시 쓰며 확인하니, 석 달과 여섯 달 뒤에는 범위를 넓게 잡은 때에 가격이 오히려 덜 출렁였다.',
     did: '고르는 규칙을 먼저 적고 후보 다섯을 견줘 가장 단순한 "늘 같은 폭"을 골랐다. 오차는 2012–2021년에 1.7% 줄었고 2022–2026년에는 그대로였다.' },
 ]
 
