@@ -52,9 +52,10 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
             <div>
               <p><b>{{ formatSigned(100 * move.change, 0) }}%</b> <span class="cap">{{ short(move.from.date) }} – {{ short(move.to.date) }}</span></p>
               <p v-if="!news" class="cap">{{ failed ? '' : '기사를 불러오는 중입니다.' }}</p>
+              <p v-else-if="!news.articles.length" class="cap">모은 기사가 없다.</p>
               <p v-else-if="move.article" class="headline"><a v-if="safeUrl(move.article.url)" :href="safeUrl(move.article.url)" target="_blank" rel="noopener noreferrer">{{ move.article.title }}</a><template v-else>{{ move.article.title }}</template></p>
               <p v-else class="cap">같은 방향의 중요 뉴스가 없었다.</p>
-              <p v-if="news" class="cap">같은 방향 {{ move.same }}건, 반대 방향 {{ move.opposite }}건</p>
+              <p v-if="news?.articles.length" class="cap">같은 방향 {{ move.same }}건, 반대 방향 {{ move.opposite }}건</p>
             </div>
           </li>
         </ol>

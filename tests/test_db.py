@@ -15,6 +15,8 @@ pytestmark = pytest.mark.skipif(not URL, reason="COFFEE_TEST_DATABASE_URL이 없
 @pytest.fixture
 def conn():
     with db.connect(URL) as conn:
+        if "test" not in conn.info.dbname:
+            pytest.fail("이 테스트는 표를 지운다. 이름에 test가 든 DB에서만 돌린다")
         conn.execute("DROP TABLE IF EXISTS forecasts, models, prices, weather, news, pipeline_runs CASCADE")
         conn.commit()
         db.migrate(conn)

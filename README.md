@@ -75,8 +75,12 @@ docker compose run --rm pipeline backfill     # 2022년부터의 예측을 채�
 ```bash
 python3.12 -m venv ~/.virtualenvs/coffee && source ~/.virtualenvs/coffee/bin/activate
 pip install -r requirements.txt
-pytest                                        # DB 테스트는 COFFEE_TEST_DATABASE_URL이 있을 때만 돈다
+pytest                                        # 아래 DB가 없으면 DB 테스트는 건너뛴다
 cd frontend && npm ci && npm test && npm run build
+
+# DB 테스트까지 돌리려면. 표를 지우고 다시 만들므로 이름에 test가 든 DB에서만 돈다
+docker run -d --rm --name coffee-test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=coffee_test -p 5433:5432 postgres:17
+COFFEE_TEST_DATABASE_URL=postgresql://postgres:test@localhost:5433/coffee_test pytest
 ```
 
 노트북은 `data/sources/`의 자료로 다시 실행할 수 있다. 04는 처음 한 번 원자재 선물 26종과 2004년 이전의 커피 가격·날씨·엘니뇨 지수를 더 받는다. 과거 뉴스(`data/news/headlines.parquet`)와 그 뉴스를 한꺼번에 모은 코드는 저장소에 없다. 노트북 03과 `python -m coffee.portfolio`는 이 파일이 있어야 돈다.
