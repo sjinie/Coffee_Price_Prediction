@@ -13,7 +13,7 @@ export const CLAIMS = [
   { q: '석 달 뒤 원두 값을 맞힐 수 있나', a: '못 맞힌다', href: notebook('02_problem'),
     why: '2012–2021년에 LightGBM은 "지금 가격 그대로"보다 오차가 7% 컸고, 가장 나은 방법도 0.6% 작은 데 그쳤다.' },
   { q: '그러면 무엇을 말할 수 있나', a: '어디까지 오를지', href: notebook('05_budget'),
-    why: '넘을 확률이 10%인 가격을 예산 상한으로 답한다. 2022–2026년에 실제 가격이 상한을 넘은 날은 한 달 뒤 11%, 석 달 뒤 9%, 여섯 달 뒤 7%였다.' },
+    why: '넘을 확률이 10%인 가격을 예산 상한으로 답한다. 2022–2026년에 실제 가격이 상한을 넘은 날은 한 달 뒤 11%, 석 달 뒤 9%, 여섯 달 뒤 7%였다. 상한은 그날 가격보다 평균 13%, 24%, 41% 높았다.' },
   { q: '날씨와 엘니뇨가 예측에 도움이 되나', a: '2012년 이후 여섯 달 뒤에는 됐다', href: notebook('04_model'),
     why: `날씨와 엘니뇨로 만든 여섯 달 모델은 배우지 않은 2022–2026년에 "지금 가격 그대로"보다 오차가 ${gain(120)} 작았다. 한 달 모델은 ${gain(20)}로 차이가 거의 없다. 2001–2005년에 대 보면 여섯 달도 차이가 없어, 늘 통하는 관계라고 보지는 않는다.` },
   { q: '트리 모델이 선형 모델보다 낫나', a: '분명한 차이가 없다', href: notebook('04_model'),
@@ -66,7 +66,7 @@ export const PIPELINE = [
   { name: '정리', where: ACTIONS, what: '오류 시세를 거르고, 선물 만기가 바뀌는 날의 가짜 점프를 빼고, 입력 36개를 만든다', guard: '미래 자료를 바꿔도 과거의 입력이 그대로인지 테스트한다' },
   { name: '예측', where: ACTIONS, what: '한 달과 여섯 달 뒤는 선형 결합, 석 달 뒤는 CatBoost로 가격의 분포를 계산한다', guard: '종가가 늦으면 저장하지 않는다. 지난 날짜의 예측이 그날 낸 것처럼 남지 않게 하기 위해서다' },
   { name: '뉴스 분류', where: ACTIONS, what: 'Google News의 새 기사 제목을 Decision 모델(SubQ Snap 1.3)이 분류한다', guard: '실패해도 예측은 남는다. 하루 비용은 1센트가 안 된다' },
-  { name: '저장과 채점', where: SERVER, what: 'PostgreSQL에 쌓고, 결과가 나온 예측은 SQL 뷰가 실제 종가로 채점한다', guard: '그날 낸 예측과 나중에 계산한 예측을 섞지 않는다' },
+  { name: '저장과 채점', where: SERVER, what: 'PostgreSQL에 쌓는다. SQL 뷰가 빠진 날과 튀는 값을 찾고, 결과가 나온 예측을 실제 종가로 채점한다', guard: '그날 낸 예측과 나중에 계산한 예측을 섞지 않는다' },
   { name: '화면과 배포', where: SERVER, what: 'FastAPI가 읽고 Vue가 그린다. 코드를 main에 병합하면 GitHub Actions가 테스트한 뒤 이 서버에 배포한다', guard: 'API 계정은 읽기만 한다. 새 버전이 응답하지 않으면 이전 버전으로 되돌린다' },
 ]
 export const STACK = 'Python(pandas, CatBoost), PostgreSQL, FastAPI, Vue 3, Docker Compose, GitHub Actions, Azure VM'

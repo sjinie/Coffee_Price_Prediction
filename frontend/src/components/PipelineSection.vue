@@ -10,7 +10,7 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
   <section id="pipeline" class="block pipeline" aria-labelledby="pipeline-title">
     <div class="inner">
       <h2 id="pipeline-title" class="h2">매일 스스로 돌고, 실패하면 기록이 남는다</h2>
-      <p class="prose lead">하루 한 번 GitHub Actions가 자료를 모아 예측하고 서버의 PostgreSQL에 쓴다. 이 화면은 읽기 전용 API로 그 값을 읽는다.</p>
+      <p class="prose lead">하루 한 번 GitHub Actions가 자료를 모아 예측하고 서버의 PostgreSQL에 쓴다. 이 화면은 읽기 전용 API로 그 값을 읽는다. 2026년 10월 5일부터 12월 24일까지 예약 실행 79번이 모두 끝까지 돌았고, 9번은 자료나 뉴스 일부가 빠져 경고를 남겼다.</p>
       <ol class="stages">
         <li v-for="(stage, i) in PIPELINE" :key="stage.name">
           <p class="step-no">{{ i + 1 }} · {{ stage.where }}</p>
