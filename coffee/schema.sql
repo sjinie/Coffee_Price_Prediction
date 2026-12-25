@@ -105,7 +105,7 @@ SELECT (published_at AT TIME ZONE 'America/New_York')::date AS day,
 FROM news GROUP BY day;
 
 -- 배치가 매일 읽는 품질 검사. 검사 하나가 한 행이고 problems가 0이면 통과다. 자료를 고치지는 않는다.
--- 최근 100일만 본다. 가격 입력이 60거래일 전까지 되돌아보므로, 그 안의 이상한 종가는 오늘의 예측도 틀리게 만든다.
+-- 최근 100일만 본다. 가격 입력은 주로 60거래일 전까지 되돌아보므로, 그 안의 이상한 종가는 오늘의 예측도 틀리게 만든다.
 -- 기준은 2005년 이후의 실제 자료로 정했다: 하루 변동은 15.3%가, 종가 사이의 간격은 5일이 가장 컸다.
 CREATE OR REPLACE VIEW data_quality AS
 WITH price AS (
