@@ -51,6 +51,7 @@ b { font-weight: 600; color: var(--ink); }
 }
 .hero > * { width: 100%; max-width: 1280px; margin-inline: auto; min-width: 0; }
 .hero-head { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 18px 48px; align-items: end; }
+.byline { margin-bottom: 14px; font-size: 14px; color: var(--ink-2); }
 .hero h1 { font-size: clamp(38px, 5.6vw, 76px); line-height: 1.05; font-weight: 600; letter-spacing: -.045em; text-wrap: balance; }
 .hero-sub { margin-top: 18px; max-width: 34em; color: var(--ink-2); font-size: clamp(16px, 1.3vw, 18px); line-height: 1.65; }
 .hero-meta { display: grid; gap: 12px; justify-items: end; text-align: right; }
