@@ -5,8 +5,8 @@
     python -m coffee.pipeline daily       자료를 새로 받아 최신 기준일을 예측하고 뉴스를 분류한다
     python -m coffee.pipeline daily --scheduled   매일 도는 예약 배치(GitHub Actions)
 
-종료 코드: 0 성공, 3 경고(일부 소스 실패·뉴스 실패면 예측은 저장한다. 가격이 늦거나 예약 시각 전에 손으로 돌리면
-예측을 저장하지 않는다), 1 실패.
+종료 코드: 0 성공, 3 경고(일부 소스 실패·뉴스 실패·품질 검사 불합격이면 예측은 저장한다. 가격이 늦거나 이상하거나,
+예약 시각 전에 손으로 돌리면 예측을 저장하지 않는다), 1 실패.
 """
 import argparse
 import sys
@@ -122,6 +122,9 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
     store_prices(conn, sources["prices"].tail(30), data)
     steps.append(store_weather(conn, sources, since=now.date() - timedelta(days=30)))
     models, version, _ = _load_and_activate(conn)
+    problems = {row["name"]: row for row in db.read_quality(conn) if row["problems"]}
+    steps.append({"step": "quality", "failed": list(problems)})
+    warnings += [f"품질 검사: {row['rule']} {row['problems']}건" for row in problems.values()]
 
     origin = len(data) - 1
     expected = trading_sessions(now.date() - timedelta(days=10), now.date() - timedelta(days=1))[-1]
@@ -134,11 +137,15 @@ def daily(conn, now: datetime | None = None, scheduled: bool = False) -> tuple[i
     early = not scheduled and now < due
     if early:
         warnings.append(f"기준일 {session:%Y-%m-%d}의 예약 시각({due:%m-%d %H:%M} UTC) 전 수동 실행이라 예측을 저장하지 않음")
+    # 종가는 고치지 않는다. 입력이 되돌아보는 기간에 이상한 종가가 있으면 예산 상한도 틀리므로 저장하지 않는다.
+    odd = "price_value" in problems
+    if odd:
+        warnings.append(f"최근 종가에 이상한 값이 있어({problems['price_value']['last_date']}) 예측을 저장하지 않음")
     missing = sorted({name for model in models.values() for name in model.features if pd.isna(data[name].iloc[origin])})
     if missing:
         warnings.append(f"기준일 피처 결측 {len(missing)}개")
     # 예약 실행은 같은 기준일의 live 예측을 새 값으로 바꾼다. 기준일은 늘 최신 종가라 다음 종가를 본 뒤 고쳐지는 일은 없다.
-    written = 0 if stale or early else db.insert_forecasts(conn, make_forecasts(data, [origin], models, version, "live"),
+    written = 0 if stale or early or odd else db.insert_forecasts(conn, make_forecasts(data, [origin], models, version, "live"),
                                                   replace=scheduled)
     conn.commit()
     steps.append({"step": "forecast", "origin": f"{data.index[origin]:%Y-%m-%d}", "written": written,

@@ -261,3 +261,31 @@ def test_weather_api_default_compact_shape_validation_start_and_empty_region(con
         assert response.json() == {"region": region, "years": [], "days": [], **{key: [] for key in WEATHER_FIELDS}}
     for invalid in ("unknown", "", "BR_SUL_MINAS", "br_sul_minas' OR 1=1 --"):
         assert client.get("/api/weather", params={"region": invalid}).status_code == 422
+
+
+def test_quality_checks_find_each_kind_of_damage_and_stay_silent_otherwise(conn):
+    today = conn.execute("SELECT current_date AS day").fetchone()["day"]
+    days = pd.date_range(end=pd.Timestamp(today), periods=30, freq="D")
+    close = np.linspace(300, 310, len(days))
+    db.upsert_prices(conn, pd.DataFrame({"date": days, "open": close, "high": close, "low": close, "close": close,
+                                         "volume": 1, "roll_day": False}))
+    db.upsert_weather(conn, "co_huila", weather_frame([f"{day:%Y-%m-%d}" for day in days], precip=1.0))
+    db.activate_model(conn, "v1", "2021-12-31", MODEL)
+    db.insert_forecasts(conn, [{**forecast(today, 20), "origin_close": 310.0}])
+
+    def failed():
+        return {row["name"]: (row["problems"], row["last_date"]) for row in db.read_quality(conn) if row["problems"]}
+
+    assert len(db.read_quality(conn)) == 5 and failed() == {}
+    day = lambda back: today - timedelta(days=back)
+    conn.execute("UPDATE prices SET close = 3.1 WHERE date = %s", (today,))            # 단위가 100배 틀린 종가
+    assert failed() == {"price_value": (1, today), "forecast_price": (1, today)}
+    conn.execute("UPDATE prices SET close = 310 WHERE date = %s", (today,))
+    conn.execute("DELETE FROM prices WHERE date BETWEEN %s AND %s", (day(15), day(10)))
+    conn.execute("UPDATE weather SET precip = NULL WHERE date = %s", (day(20),))       # 행은 있고 값만 빈 날도 빠진 날이다
+    assert failed() == {"price_gap": (1, day(9)), "weather_gap": (1, day(19))}
+    conn.execute("DELETE FROM weather WHERE date > %s", (day(9),))
+    assert failed()["freshness"] == (1, day(9))
+    old = [day(130), day(129), day(128)]
+    conn.execute("INSERT INTO prices (date, close) VALUES (%s, 300), (%s, 3), (%s, 300)", old)   # 오래된 이상은 세지 않는다
+    assert "price_value" not in failed()

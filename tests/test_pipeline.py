@@ -94,6 +94,7 @@ def daily_stubs(monkeypatch, tmp_path, sources, trained):
     monkeypatch.setattr(db, "upsert_prices", lambda conn, prices: len(prices))
     monkeypatch.setattr(db, "upsert_weather", lambda conn, region, frame: len(frame))
     monkeypatch.setattr(db, "activate_model", lambda *args: None)
+    monkeypatch.setattr(db, "read_quality", lambda conn: [{"name": "price_value", "rule": "종가 이상", "problems": 0, "last_date": None}])
     monkeypatch.setattr(db, "insert_forecasts", lambda conn, rows, replace=False: saved.extend(rows) or len(rows))
     monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "new": 0, "classified": 0})
     monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path)
@@ -113,6 +114,15 @@ def test_daily_does_not_store_a_late_forecast_as_live(daily_stubs):
     code, steps = pipeline.daily(FakeConn(), datetime(2017, 1, 20, 12, 0, tzinfo=timezone.utc))
     assert code == EXIT_WARNING and daily_stubs == []
     assert any("저장하지 않음" in text for step in steps if step["step"] == "warnings" for text in step["messages"])
+
+
+@pytest.mark.parametrize("name, stored", [("price_value", False), ("weather_gap", True)])
+def test_daily_stores_no_forecast_when_a_recent_close_is_odd(monkeypatch, daily_stubs, name, stored):
+    # 이상한 종가는 입력에 남아 예산 상한을 틀리게 만든다. 다른 검사에 걸리면 알리기만 한다.
+    monkeypatch.setattr(db, "read_quality", lambda conn: [{"name": name, "rule": "종가 이상", "problems": 1, "last_date": "2016-12-28"}])
+    code, steps = pipeline.daily(FakeConn(), datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc))
+    assert code == EXIT_WARNING and bool(daily_stubs) == stored
+    assert {"step": "quality", "failed": [name]} in steps and "품질 검사: 종가 이상 1건" in steps[-1]["messages"]
 
 
 def test_manual_daily_before_the_scheduled_time_collects_but_stores_no_forecast(monkeypatch, daily_stubs):

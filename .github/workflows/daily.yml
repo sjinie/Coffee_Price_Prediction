@@ -61,7 +61,7 @@ jobs:
           code=0
           python -m coffee.pipeline "$COMMAND" $SCHEDULED || code=$?
           if [ "$code" = 3 ]; then
-            echo '::warning title=일부 단계 실패::예측에 필요하지 않은 단계가 실패했거나 저장할 새 종가가 없다. 위 로그와 pipeline_runs.message를 확인한다.'
+            echo '::warning title=일부 단계 실패::일부 자료나 뉴스가 빠졌거나, 품질 검사에 걸렸거나, 저장할 새 종가가 없다. 위 로그와 pipeline_runs.message를 확인한다.'
             code=0
           fi
           exit "$code"
