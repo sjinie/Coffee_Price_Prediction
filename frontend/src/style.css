@@ -248,7 +248,7 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .stages .h4 { color: var(--ink); }
 .guard { margin-top: 6px; font-size: 14px; color: var(--muted); }
 .runs-title { margin: 40px 0 8px; }
-.checks td { white-space: normal; } .checks th, .checks td:last-child { white-space: nowrap; }
+.checks td { white-space: normal; } .checks th, .checks td:first-child, .checks td:last-child { white-space: nowrap; }
 .run.failed { color: var(--down); font-weight: 600; } .run.warning { color: var(--model); }
 
 /* 마무리 */

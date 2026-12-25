@@ -24,14 +24,14 @@ export const STEPS = [
 
 export const NEWS_FACTS = [
   { term: '분류', text: `2006년부터의 커피 기사 제목 ${research.news.headlines.toLocaleString('ko-KR')}건을 "오를 압력, 내릴 압력, 없음"으로 나눴다. 정해진 선택지에 확률로 답하는 모델 10종에 같은 질문을 해서 하나를 골랐다.` },
-  { term: '거르기', text: `새 사실을 담은 시장 기사만 남기니 ${research.news.important.toLocaleString('ko-KR')}건이었다. 2022–2026년 같은 날 가격과의 상관은 ${research.news.same_day.all}에서 ${research.news.same_day.important}로 커졌다.` },
+  { term: '거르기', text: `새 사실을 담고 가격에 줄 방향과 영향이 있는 시장 기사만 남기니 ${research.news.important.toLocaleString('ko-KR')}건이었다. 2022–2026년 같은 날 가격과의 상관은 ${research.news.same_day.all}에서 ${research.news.same_day.important}로 커졌다.` },
   { term: '그래도 예측에 쓰지 않은 까닭', text: '2012–2021년 자료로 한 예측 시험 네 가지가 모두 떨어졌다. 뉴스가 가격을 움직였다기보다, 움직인 가격을 뉴스가 설명한 것일 수 있다.' },
 ]
 
 // 무엇을 보고 무엇을 정했나
 export const TURNS = [
   { title: '가격 하나를 맞히는 일을 그만뒀다', href: notebook('02_problem'), link: '노트북 02',
-    saw: '석 달 뒤 가격에서 LightGBM은 "지금 가격 그대로"보다 오차가 7% 컸고, 가장 나은 방법도 0.6% 작은 데 그쳤다. LSTM, ARIMA, 미리 학습된 시계열 모델(Chronos)도 분명히 이기지 못했다.',
+    saw: '2012–2021년의 석 달 뒤 가격에서 머신러닝 모델(LightGBM)은 "지금 가격 그대로"라고 답하는 것보다 오차가 7% 컸고, 가장 나은 방법도 0.6% 작은 데 그쳤다. LSTM, ARIMA, 미리 학습된 시계열 모델(Chronos)도 분명히 이기지 못했다.',
     did: '질문을 "얼마가 될까"에서 "얼마까지 오를 수 있나"로 바꿨다. 카페가 예산을 정하는 데는 뒤쪽이 필요하다.' },
   { title: '"사라, 기다려라"를 없앴다', href: decision('10-사라-기다려라를-없앴다'), link: '결정 기록 10',
     saw: '구매 신호의 적중률은 늘 사라고 할 때보다 3–8%p 높았다. 그런데 이미 여러 번 들여다본 기간의 성적이고, 석 달짜리 독립된 표본은 20개뿐이다.',
@@ -48,7 +48,7 @@ const ACTIONS = 'GitHub Actions', SERVER = 'Azure 서버'
 export const PIPELINE = [
   { name: '수집', where: ACTIONS, what: 'Yahoo, FRED, NOAA, NASA에서 가격, 환율, 엘니뇨, 날씨 등 12개 자료를 받는다', guard: '하나가 실패해도 나머지는 저장하고 경고를 남긴다' },
   { name: '정리', where: ACTIONS, what: '오류 시세를 거르고, 선물 만기가 바뀌는 날의 가짜 점프를 빼고, 입력 36개를 만든다', guard: '미래 자료를 바꿔도 과거의 입력이 그대로인지 테스트한다' },
-  { name: '예측', where: ACTIONS, what: '한 달과 여섯 달 뒤는 선형 결합, 석 달 뒤는 CatBoost로 가격의 분포를 계산한다', guard: '종가가 늦으면 저장하지 않는다. 지난 날짜의 예측이 그날 낸 것처럼 남지 않게 하기 위해서다' },
+  { name: '예측', where: ACTIONS, what: '한 달과 여섯 달 뒤는 선형 결합, 석 달 뒤는 CatBoost로 가운데를 예측하고, 지금까지 틀린 정도를 붙여 가격의 분포를 만든다', guard: '종가가 늦으면 저장하지 않는다. 지난 날짜의 예측이 그날 낸 것처럼 남지 않게 하기 위해서다' },
   { name: '뉴스 분류', where: ACTIONS, what: 'Google News의 새 기사 제목을 Decision 모델(SubQ Snap 1.3)이 분류한다', guard: '실패해도 예측은 남는다. 하루 비용은 1센트가 안 된다' },
   { name: '저장과 채점', where: SERVER, what: 'PostgreSQL에 쌓는다. SQL 뷰가 빠진 날과 튀는 값을 찾고, 결과가 나온 예측을 실제 종가로 채점한다', guard: '그날 낸 예측과 나중에 계산한 예측을 섞지 않는다' },
   { name: '화면과 배포', where: SERVER, what: 'FastAPI가 읽고 Vue가 그린다. 코드를 main에 병합하면 GitHub Actions가 테스트한 뒤 이 서버에 배포한다', guard: 'API 계정은 읽기만 한다. 새 버전이 응답하지 않으면 이전 버전으로 되돌린다' },
@@ -57,9 +57,9 @@ export const STACK = 'Python(pandas, CatBoost), PostgreSQL, FastAPI, Vue 3, Dock
 
 // 증상, 원인, 고친 것. 날짜와 횟수는 Actions 실행 로그와 커밋에서 셌다
 export const FIXES = [
-  { what: '예약 실행이 여섯 번 연속 실패로 끝났다 (9월 28일–10월 3일)', why: '한 번은 서버 접속 시간 초과였고, 다섯 번은 뉴스 단계 하나가 막혀 전체가 실패로 끝났다',
-    fix: '예측에 꼭 필요한 오류만 실패로, 나머지는 경고로 나눴다. 그 뒤 경고가 난 9번에도 예측은 모두 저장됐다' },
-  { what: 'FRED 자료만 가끔 한꺼번에 받지 못했다', why: '실패한 5번은 모두 미국 중부가 아직 전날인 시각에 돌았다. FRED에 없는 "오늘"을 물은 것으로 본다',
+  { what: '예약 실행이 여섯 번 연속 실패로 끝났다 (9월 28일–10월 3일)', why: '한 번은 서버 접속 시간 초과였다. 다섯 번은 뉴스 사이트 한 곳이 접속을 막아(403) 전체가 실패로 끝난 것으로 본다',
+    fix: '예측에 꼭 필요한 오류만 실패로, 나머지는 경고로 나눴다. 그 뒤 예약 실행에서 경고가 난 9번에도 예측은 모두 저장됐다' },
+  { what: '환율, 유가, 운임(FRED)만 가끔 한꺼번에 받지 못했다', why: '실패한 5번은 모두 미국 중부가 아직 전날인 시각에 돌았다. FRED에 없는 "오늘"을 물은 것으로 본다',
     fix: '오늘이 아니라 장이 마감된 마지막 날까지만 요청한다' },
   { what: '일찍 손으로 돌린 실행의 예측을 고칠 수 없었다 (11월 11일)', why: '한 번 저장한 그날의 예측은 바꾸지 못하게 해 두었다',
     fix: '예약 실행만 그날의 예측을 다시 쓸 수 있고, 예약 시각 전에 손으로 돌리면 예측을 저장하지 않는다' },
