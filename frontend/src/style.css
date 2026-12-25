@@ -50,7 +50,7 @@ b { font-weight: 600; color: var(--ink); }
   padding: clamp(28px, 6vh, 72px) max(16px, 4vw) clamp(20px, 3.4vh, 40px);
 }
 .hero > * { width: 100%; max-width: 1280px; margin-inline: auto; min-width: 0; }
-.hero-head { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 18px 48px; align-items: end; }
+.hero-head { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px 48px; align-items: end; }
 .byline { margin-bottom: 14px; font-size: 14px; color: var(--ink-2); }
 .hero h1 { font-size: clamp(38px, 5.6vw, 76px); line-height: 1.05; font-weight: 600; letter-spacing: -.045em; text-wrap: balance; }
 .hero-sub { margin-top: 18px; max-width: 34em; color: var(--ink-2); font-size: clamp(16px, 1.3vw, 18px); line-height: 1.65; }
@@ -175,14 +175,6 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .driver-bar i { position: absolute; top: 0; height: 100%; }
 .driver-bar .up { left: 50%; background: var(--up); } .driver-bar .down { right: 50%; background: var(--down); }
 
-/* 한눈에 */
-.claims { margin-top: clamp(36px, 4vw, 56px); border-top: 3px solid var(--ink); }
-.claims li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3.4fr) minmax(0, 7fr); gap: 4px 36px; align-items: baseline; padding-block: 18px; border-bottom: 1px solid var(--grid); }
-.claim { font-size: 16px; font-weight: 400; color: var(--ink-2); line-height: 1.5; }
-.claim-answer { font-size: clamp(19px, 1.8vw, 23px); font-weight: 600; letter-spacing: -.02em; line-height: 1.35; }
-.claim-why { font-size: 15px; color: var(--ink-2); }
-.claim-why a { color: var(--muted); font-size: 13px; white-space: nowrap; }
-
 /* 하루치 예측 */
 .sparks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 32px 28px; margin-top: clamp(36px, 4vw, 56px); }
 .spark svg { width: 100%; height: 52px; }
@@ -224,7 +216,7 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .moves li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding-block: 12px; border-top: 1px solid var(--grid); }
 .headline { font-size: 15px; line-height: 1.5; color: var(--ink-2); }
 .news-why { margin-top: clamp(56px, 7vw, 88px); }
-.news details, .trust details { margin-top: 32px; } .news summary, .trust summary { color: var(--ink-2); }
+.news details, .trust details, .pipeline details { margin-top: 32px; } .news summary, .trust summary, .pipeline summary { color: var(--ink-2); }
 .articles { margin-top: 12px; }
 .articles li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 16px; padding-block: 12px; border-top: 1px solid var(--grid); font-size: 15px; }
 .label { font-size: 13px; color: var(--ink-2); }
@@ -242,6 +234,9 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .turn-list li { display: grid; grid-template-columns: 24px minmax(0, 5fr) minmax(0, 8fr); gap: 8px 32px; align-items: baseline; padding-block: 24px; border-bottom: 1px solid var(--grid); }
 .turn-list div { display: grid; gap: 8px; color: var(--ink-2); }
 .turn-list .did { color: var(--ink); }
+.turn-list .did a { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fixes { margin-top: 0; border-top-width: 1px; font-size: 15px; }
+.fixes li { padding-block: 16px; }
 .spike { margin-top: clamp(56px, 7vw, 88px); }
 .spike-text { display: grid; gap: 16px; }
 
@@ -253,6 +248,7 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .stages .h4 { color: var(--ink); }
 .guard { margin-top: 6px; font-size: 14px; color: var(--muted); }
 .runs-title { margin: 40px 0 8px; }
+.checks td { white-space: normal; } .checks th, .checks td:last-child { white-space: nowrap; }
 .run.failed { color: var(--down); font-weight: 600; } .run.warning { color: var(--model); }
 
 /* 마무리 */
@@ -272,7 +268,7 @@ td { white-space: nowrap; } td:last-child { white-space: normal; }
 .legal { margin-top: 44px; }
 
 @media (max-width: 860px) {
-  .hero-head, .budget-grid, .claims li, .scrolly, .clocks, .news-grid, .pair, .panels, .facts-row { grid-template-columns: minmax(0, 1fr); }
+  .hero-head, .budget-grid, .scrolly, .clocks, .news-grid, .pair, .panels, .facts-row { grid-template-columns: minmax(0, 1fr); }
   .hero-meta { justify-items: start; text-align: left; }
   .hero-meta nav { gap: 18px; }
   .hero .keys { justify-content: flex-start; }

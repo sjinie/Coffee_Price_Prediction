@@ -1,5 +1,5 @@
 <script setup>
-import { PIPELINE, STACK } from '../content.js'
+import { FIXES, PIPELINE, STACK } from '../content.js'
 import { formatTime } from '../lib.js'
 
 defineProps({ model: { type: Object, default: null }, status: { type: Object, default: null } })
@@ -24,9 +24,17 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
         <div><dt>지금 서비스 중인 모델</dt><dd>{{ model ? `${model.model_version}, 2006–${model.train_end.slice(0, 4)}년의 자료로 학습` : '-' }}</dd></div>
         <div><dt>최신 가격</dt><dd>{{ status?.latest_price_date ?? '-' }}</dd></div>
       </dl>
+      <h3 class="h4 runs-title">운영하며 고친 것</h3>
+      <ol class="turn-list fixes">
+        <li v-for="(item, i) in FIXES" :key="item.what">
+          <p class="step-no">{{ i + 1 }}</p>
+          <h4 class="h4">{{ item.what }}</h4>
+          <div><p>{{ item.why }}</p><p class="did">{{ item.fix }}</p></div>
+        </li>
+      </ol>
       <template v-if="status?.quality?.length">
         <h3 class="h4 runs-title">매일 하는 품질 검사 (최근 100일)</h3>
-        <div class="table-wrap"><table>
+        <div class="table-wrap"><table class="checks">
           <thead><tr><th>종류</th><th>찾는 것</th><th>결과</th></tr></thead>
           <tbody><tr v-for="check in status.quality" :key="check.name">
             <td>{{ check.kind }}</td><td>{{ check.rule }}</td>
@@ -34,16 +42,16 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
           </tr></tbody>
         </table></div>
       </template>
-      <template v-if="status?.runs?.length">
-        <h3 class="h4 runs-title">최근 실행</h3>
+      <details v-if="status?.runs?.length">
+        <summary>최근 실행 {{ status.runs.length }}번</summary>
         <div class="table-wrap"><table>
           <thead><tr><th>시작 (한국 시각)</th><th>작업</th><th>결과</th><th>메모</th></tr></thead>
-          <tbody><tr v-for="run in status.runs.slice(0, 7)" :key="run.run_id">
+          <tbody><tr v-for="run in status.runs" :key="run.run_id">
             <td>{{ formatTime(run.started_at) }}</td><td>{{ run.command }}</td>
             <td><span :class="['run', run.status]">{{ STATUS[run.status] ?? run.status }}</span></td><td class="muted">{{ run.message ?? '' }}</td>
           </tr></tbody>
         </table></div>
-      </template>
+      </details>
     </div>
   </section>
 </template>

@@ -1,6 +1,5 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import AtAGlance from './components/AtAGlance.vue'
 import BudgetTool from './components/BudgetTool.vue'
 import ForecastCards from './components/ForecastCards.vue'
 import HowItWorks from './components/HowItWorks.vue'
@@ -49,7 +48,7 @@ onMounted(load)
 </script>
 
 <template>
-  <a class="skip-link" href="#summary">요약으로 바로 가기</a>
+  <a class="skip-link" href="#main">본문으로 바로 가기</a>
   <header class="hero">
     <div class="hero-head">
       <div>
@@ -58,10 +57,10 @@ onMounted(load)
         <p class="hero-sub">커피 선물 가격이 한 달, 석 달, 여섯 달 뒤 어디까지 오를 수 있는지 매일 계산한다. 그보다 비싸질 확률이 10%인 가격이 <b>예산 상한</b>이다.</p>
       </div>
       <div class="hero-meta">
-        <nav aria-label="구역"><a href="#summary">요약</a><a href="#method">방법</a><a href="#results">성적</a><a href="#pipeline">파이프라인</a><a href="https://github.com/sjinie/Coffee_Price_Prediction" target="_blank" rel="noopener noreferrer">코드</a></nav>
+        <nav aria-label="구역"><a href="#decisions">판단</a><a href="#results">성적</a><a href="#method">방법</a><a href="#pipeline">파이프라인</a><a href="https://github.com/sjinie/Coffee_Price_Prediction" target="_blank" rel="noopener noreferrer">코드</a></nav>
         <p v-if="forecast" class="asof">{{ forecast.origin_date }} 종가 {{ forecast.origin_close.toFixed(1) }}¢ 기준</p>
         <ul class="keys" aria-label="범례">
-          <li><i class="key line" />실제 종가</li><li><i class="key band" />지난 예측의 80% 범위</li><li><i class="key pred" />그 가운데</li><li><i class="key fan" />오늘의 예측</li>
+          <li><i class="key line" />실제 종가</li><li><i class="key band" />지난 예측 범위(80%)</li><li><i class="key pred" />지난 예측 가운데</li><li><i class="key fan" />오늘의 예측</li>
         </ul>
       </div>
     </div>
@@ -70,20 +69,19 @@ onMounted(load)
       <PriceChart v-else-if="data" :prices="data.prices" :history="data.history[horizon] ?? []" :forecast="forecast" />
     </div>
     <div class="hero-foot">
-      <ForecastCards v-if="data?.latest.length" v-model:horizon="horizon" :forecasts="data.latest" />
+      <ForecastCards v-if="data?.latest.length" v-model:horizon="horizon" :forecasts="data.latest" :scores="data.scores" />
       <p v-if="failed" class="cap" role="status">일부 자료를 불러오지 못했습니다. 받은 자료만 보여 줍니다. <button class="text-button" type="button" @click="load">다시 시도</button></p>
     </div>
   </header>
 
-  <main v-if="data">
+  <main v-if="data" id="main">
     <BudgetTool v-if="data.latest.length" v-model:horizon="horizon" :forecasts="data.latest" />
-    <AtAGlance />
+    <TurnsSection />
+    <TrustSection :scores="data.scores" :history="data.history" />
     <HowItWorks :prices="data.prices" :history="data.history[20] ?? []" :forecast="data.latest.find(row => row.horizon === 20)" />
+    <PipelineSection :model="data.model" :status="data.status" />
     <Seasons :prices="later.prices" :weather="later.weather" :failed="laterFailed" @retry="loadLater" />
     <NewsSection v-if="data.prices.length" :prices="data.prices" :news="later.news" :failed="laterFailed" @retry="loadLater" />
-    <TrustSection :scores="data.scores" :history="data.history" />
-    <TurnsSection />
-    <PipelineSection :model="data.model" :status="data.status" />
     <section class="block closing" aria-labelledby="limits-title">
       <div class="inner pair">
         <div>

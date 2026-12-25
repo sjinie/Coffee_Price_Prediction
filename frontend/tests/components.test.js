@@ -40,8 +40,11 @@ test('예산 도구: 예산이 바뀌면 지평마다 모자랄 확률을 다시
 })
 
 test('첫 화면 카드의 큰 숫자는 예산 상한이다', async () => {
-  const html = await render('ForecastCards', { forecasts, horizon: 20 })
+  const scores = [{ kind: 'live', horizon: 20, year: null, over_cap: 0.99 }, { kind: 'backfill', horizon: 20, year: 2024, over_cap: 0.33 }, { kind: 'backfill', horizon: 20, year: null, over_cap: 0.11 }]
+  const html = await render('ForecastCards', { forecasts, horizon: 20, scores })
   assert.match(html, /325¢<small>예산 상한, 지금보다 \+16%/)
+  assert.match(html, /상한을 넘은 날<\/span><span>11%/)
+  assert.doesNotMatch(await render('ForecastCards', { forecasts, horizon: 20 }), /상한을 넘은 날/)   // 성적을 못 받으면 비워 둔다
   assert.equal([...html.matchAll(/aria-pressed="true"/g)].length, 1)
 })
 
@@ -66,7 +69,8 @@ test('성적: 나중에 계산한 예측만 그리고, 그날그날 낸 예측�
   const html = await render('TrustSection', { scores, history })
   assert.match(html, /전체 72%, 상한 초과 9%/)
   assert.doesNotMatch(html, /99%/)
-  assert.match(html, /그날그날 낸 예측이 2건 쌓였고, 그중 1건의 결과가 나왔다/)
+  assert.match(html, /실제로는 9%였다/)
+  assert.match(html, /그날그날 낸 예측이 2건 쌓였다. 그중 1건의 결과가 나왔다/)
   const table = { horizon: 60, kind: 'backfill', price_low: 250, price_high: 325 }
   const rows = [['2026-01-05', 280], ['2026-01-30', 330], ['2026-02-27', 240], ['2026-03-02', null]]
     .map(([origin_date, actual_close]) => ({ ...table, origin_date, target_date: '2026-06-01', actual_close }))
@@ -104,9 +108,8 @@ test('연간 시계: 실패하면 불러오는 중이라고 하지 않고 다시
 })
 
 test('자료 없이도 그려지는 구역', async () => {
-  assert.equal([...(await render('AtAGlance', {})).matchAll(/class="claim"/g)].length, 7)
   assert.match(await render('NewsSection', { prices, news: null }), /class="chart-box"/)
-  assert.match(await render('PipelineSection', { model: null, status: null }), /저장과 채점/)
+  assert.match(await render('PipelineSection', { model: null, status: null }), /저장과 채점[\s\S]*운영하며 고친 것/)
   const check = (name, problems) => ({ name, kind: '유효성', rule: `${name} 검사`, problems, last_date: problems ? '2026-12-21' : null })
   const checked = await render('PipelineSection', { model: null, status: { runs: [], quality: [check('a', 0), check('b', 2)] } })
   assert.match(checked, /a 검사[\s\S]*없음[\s\S]*b 검사[\s\S]*2건 \(2026-12-21\)/)
