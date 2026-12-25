@@ -51,6 +51,24 @@ def test_macro_uses_alfred_release_and_assumes_lag_before_first_vintage(monkeypa
     assert not frame.loc["2014-03-20", "release_assumed"]
 
 
+def test_macro_survives_new_year_before_the_first_release(monkeypatch):
+    """FRED는 요청한 기간에 공개가 한 번도 없으면 400을 준다. 새해 첫 며칠이 그렇다."""
+    monkeypatch.setenv("FRED_API_KEY", "secret-key")
+    released = "2025-12-29"
+
+    def fake_get(url, params=None, **kwargs):
+        if url.endswith("vintagedates"):
+            return Fake({"vintage_dates": ["2014-03-18"]})
+        if not params["realtime_start"] <= released <= params["realtime_end"]:
+            raise sources.SourceError("HTTP 400")
+        found = params["observation_start"] <= "2025-12-26" <= params["observation_end"]
+        return Fake({"observations": [{"date": "2025-12-26", "realtime_start": released, "value": "5.5"}] if found else []})
+
+    monkeypatch.setattr(sources, "_get", fake_get)
+    frame = sources.fetch_macro("DEXBZUS", 7, date(2025, 12, 20), date(2026, 1, 2))
+    assert frame["value"].tolist() == [5.5]
+
+
 def test_request_error_keeps_only_status(monkeypatch):
     class Forbidden:
         status_code = 403

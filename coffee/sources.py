@@ -91,7 +91,7 @@ def fetch_macro(series_id: str, assumed_lag_days: int, start: date, end: date) -
             continue
         late = _observations({"series_id": series_id, "output_type": 4,
                               "observation_start": first.isoformat(), "observation_end": last.isoformat(),
-                              "realtime_start": first.isoformat(),
+                              "realtime_start": (first - timedelta(days=120)).isoformat(),  # 공개가 한 번도 없는 기간이면 FRED가 400을 준다(새해 첫 며칠). 운임은 76일을 거른 적이 있다
                               "realtime_end": min(end, date(year + 1, 6, 30)).isoformat()})
         parts.append(late.assign(release_assumed=False))
     frame = pd.concat(parts, ignore_index=True).rename(columns={"realtime_start": "release_date"})
