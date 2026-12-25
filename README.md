@@ -76,7 +76,7 @@ docker compose run --rm pipeline backfill     # 2022년부터의 예측을 채�
 python3.12 -m venv ~/.virtualenvs/coffee && source ~/.virtualenvs/coffee/bin/activate
 pip install -r requirements.txt
 pytest                                        # 아래 DB가 없으면 DB 테스트는 건너뛴다
-cd frontend && npm ci && npm test && npm run build
+(cd frontend && npm ci && npm test && npm run build)
 
 # DB 테스트까지 돌리려면. 표를 지우고 다시 만들므로 이름에 test가 든 DB에서만 돈다
 docker run -d --rm --name coffee-test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=coffee_test -p 5433:5432 postgres:17
