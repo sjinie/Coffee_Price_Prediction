@@ -29,7 +29,7 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
   <section id="news" class="block news" aria-labelledby="news-title">
     <div class="inner">
       <h2 id="news-title" class="h2">뉴스로는 다음 가격을 알 수 없다</h2>
-      <p class="prose lead">지난 1년 중 가장 크게 움직인 다섯 주와, 그 주의 중요 뉴스 가운데 같은 방향으로 영향이 가장 큰 기사다. 반대 방향의 기사 건수도 함께 집계한다. 기사가 원인이라는 뜻은 아니다.</p>
+      <p class="prose lead">그래서 예측 대신 설명에 쓴다. 지난 1년 중 가장 크게 움직인 다섯 주에 어떤 기사가 이유로 꼽혔는지 보여 준다. 기사가 원인이라는 뜻은 아니다.</p>
       <div class="news-grid">
         <div ref="box" class="chart-box">
           <svg :width="width" :height="H" role="img" aria-label="지난 1년의 커피 선물 종가와 가장 크게 움직인 다섯 주">
