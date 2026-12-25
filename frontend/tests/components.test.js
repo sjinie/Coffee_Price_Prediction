@@ -101,7 +101,7 @@ test('연간 시계: 실패하면 불러오는 중이라고 하지 않고 다시
 })
 
 test('자료 없이도 그려지는 구역', async () => {
-  assert.equal([...(await render('AtAGlance', {})).matchAll(/class="claim"/g)].length, 6)
+  assert.equal([...(await render('AtAGlance', {})).matchAll(/class="claim"/g)].length, 7)
   assert.match(await render('NewsSection', { prices, news: null }), /class="chart-box"/)
   assert.match(await render('PipelineSection', { model: null, status: null }), /저장과 채점/)
   assert.match(await render('TurnsSection', {}), /11일을 바꿨다/)
