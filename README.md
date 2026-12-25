@@ -13,11 +13,11 @@
 | 단계 | 한 일 | 볼 곳 |
 |---|---|---|
 | 문제 정의 | 가격 하나는 맞힐 수 없다는 것을 확인하고, 카페의 질문을 "얼마까지 오를 수 있나"로 바꿨다 | [노트북 02](notebooks/02_problem.ipynb) |
-| 수집과 정리<br/>Python | 공개 자료 12개를 매일 받아 입력 36개를 만든다. 공개가 늦는 값은 공개된 뒤부터만 쓰고, 오류 시세와 선물 만기가 바뀌는 날의 가짜 점프를 거른다 | [수집](coffee/sources.py), [입력](coffee/features.py) |
+| 수집과 정리<br/>Python | Yahoo, FRED, NOAA, NASA에서 자료 12개를 매일 받아 입력 36개를 만든다. 공개가 늦는 값은 공개된 뒤부터만 쓰고, 오류 시세와 선물 만기가 바뀌는 날의 가짜 점프를 거른다 | [수집](coffee/sources.py), [입력](coffee/features.py), [만기 보정](coffee/prices.py) |
 | 저장과 검사<br/>SQL | 표 6개와 뷰 3개를 설계했다. 윈도우 함수로 빠진 날과 튀는 값을 찾고, 지난 예측을 실제 종가와 조인해 채점한다 | [스키마와 뷰](coffee/schema.sql), [조회](coffee/db.py) |
-| 모델 비교 | 통계, 트리, 딥러닝 모델을 "지금 가격 그대로"와 견줬다. 배울 것이 많은 모델은 이기지 못해 한 달과 여섯 달은 선형 결합, 석 달은 CatBoost를 쓴다 | [노트북 04](notebooks/04_model.ipynb), [결정 기록](docs/decisions.md) |
-| 매일의 운영<br/>GitHub Actions | 2026년 10월 5일부터 12월 24일까지 예약 실행 79번이 모두 끝까지 돌았다. 9번은 자료나 뉴스 일부가 빠져 경고를 남겼다 | [실행 기록](https://github.com/sjinie/Coffee_Price_Prediction/actions/workflows/daily.yml), [워크플로](.github/workflows/daily.yml) |
-| 전달<br/>FastAPI, Vue | 카페 운영자가 자기 예산을 넣으면 모자랄 확률이 나온다. 테스트를 통과한 코드만 자동으로 배포된다 | [화면](https://coffee-price-sjinie.koreacentral.cloudapp.azure.com/) |
+| 모델 비교 | 통계, 트리, 딥러닝 모델을 "지금 가격 그대로"와 견줬지만 복잡한 모델은 분명히 이기지 못했다. 한 달과 여섯 달은 단순한 선형 결합을 쓰고, 석 달은 선형과 차이가 분명하지 않아 먼저 쓰던 CatBoost를 그대로 뒀다 | [노트북 04](notebooks/04_model.ipynb), [시험한 모델들](docs/decisions.md#시험하고-쓰지-않은-것) |
+| 매일의 운영<br/>GitHub Actions | 2026년 10월 5일부터 12월 24일까지 81일 동안 예약 실행이 79번 돌았고 모두 끝까지 마쳤다. 9번은 자료나 뉴스 일부가 빠져 경고를 남겼다 | [실행 기록](https://github.com/sjinie/Coffee_Price_Prediction/actions/workflows/daily.yml), [워크플로](.github/workflows/daily.yml) |
+| 전달<br/>FastAPI, Vue | 카페 운영자가 자기 예산을 넣으면 모자랄 확률이 나온다. 테스트를 통과한 코드만 자동으로 배포된다 | [화면](https://coffee-price-sjinie.koreacentral.cloudapp.azure.com/), [테스트와 배포](.github/workflows/ci.yml) |
 
 ## 분석에서 얻은 답
 
@@ -80,7 +80,7 @@ docker compose run --rm pipeline daily        # 2005년부터의 자료를 받�
 docker compose run --rm pipeline backfill     # 2022년부터의 예측을 채운다
 ```
 
-`http://localhost:8080`에서 화면이 열린다. 이미지를 만든 뒤로는 1분쯤이면 끝난다. `daily`를 뉴욕 거래일 다음 날 오전 8시–오후 3시 17분(한국 시각)에 돌리면 그날의 자료가 아직 다 나오지 않아, 예측을 저장하지 않고 경고를 남긴다. 그래도 `backfill`까지 돌리면 화면이 채워진다.
+`http://localhost:8080`에서 화면이 열린다. 이미지를 만든 뒤 화면이 채워지기까지 맥에서 1분쯤 걸렸다. `daily`를 뉴욕 거래일 다음 날 오전 8시–오후 3시 17분(한국 시각)에 돌리면 그날의 자료가 아직 다 나오지 않아, 예측을 저장하지 않고 경고를 남긴다. 그래도 `backfill`까지 돌리면 화면이 채워진다.
 
 <details>
 <summary>테스트와 노트북</summary>

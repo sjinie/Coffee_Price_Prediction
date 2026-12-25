@@ -101,7 +101,7 @@ onMounted(load)
   <footer class="block cta">
     <div class="inner">
       <p class="name">홍석진</p>
-      <p class="intro">MJU, Data Science. 이 프로젝트의 문제 정의부터 기술적 결정까지 맡았다.</p>
+      <p class="intro">MJU, Data Science</p>
       <div class="links">
         <a href="https://github.com/sjinie/Coffee_Price_Prediction" target="_blank" rel="noopener noreferrer"><small>이 프로젝트의 코드</small>Coffee_Price_Prediction</a>
         <a href="https://github.com/sjinie" target="_blank" rel="noopener noreferrer"><small>GitHub</small>github.com/sjinie</a>
