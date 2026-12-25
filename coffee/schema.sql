@@ -104,6 +104,35 @@ SELECT (published_at AT TIME ZONE 'America/New_York')::date AS day,
        avg(p_up - p_down) FILTER (WHERE important) AS pressure
 FROM news GROUP BY day;
 
+-- 배치가 매일 읽는 품질 검사. 검사 하나가 한 행이고 problems가 0이면 통과다. 자료를 고치지는 않는다.
+-- 기준은 2005년 이후의 실제 자료로 정했다: 하루 변동은 15.3%가, 종가 사이의 간격은 5일이 가장 컸다.
+CREATE OR REPLACE VIEW data_quality AS
+WITH price AS (
+    SELECT date, close, date - lag(date) OVER w AS gap, abs(close / nullif(lag(close) OVER w, 0) - 1) AS move
+    FROM prices WINDOW w AS (ORDER BY date)
+), sky AS (
+    SELECT region, date, date - lag(date) OVER (PARTITION BY region ORDER BY date) AS gap
+    FROM weather WHERE precip IS NOT NULL AND t_min IS NOT NULL AND t_max IS NOT NULL
+), latest AS (                                      -- 자료마다 마지막 날과, 며칠까지 늦어도 되는지
+    SELECT max(date) AS date, 5 AS allowed FROM prices
+    UNION ALL
+    SELECT max(date), 8 FROM sky GROUP BY region    -- 8일이 넘으면 모델도 그 날씨를 쓰지 않는다
+)
+SELECT 1 AS no, 'price_value' AS name, '유효성' AS kind, '종가가 0 이하이거나 하루에 25% 넘게 움직인 날' AS rule,
+       count(*) AS problems, max(date) AS last_date
+FROM price WHERE close <= 0 OR move > 0.25
+UNION ALL
+SELECT 2, 'price_gap', '완전성', '종가가 5일 넘게 비어 있는 곳', count(*), max(date) FROM price WHERE gap > 5
+UNION ALL
+SELECT 3, 'weather_gap', '완전성', '산지 여섯 곳의 날씨가 하루라도 빠진 곳', count(*), max(date) FROM sky WHERE gap > 1
+UNION ALL
+SELECT 4, 'freshness', '최신성', '종가는 5일, 날씨는 8일 넘게 새 값이 없는 자료', count(*), min(date)
+FROM latest WHERE current_date - date > allowed
+UNION ALL
+SELECT 5, 'forecast_price', '정합성', '예측에 적힌 기준일 종가가 가격 표와 다른 예측', count(*), max(f.origin_date)
+FROM forecasts f JOIN models m USING (model_version) JOIN prices p ON p.date = f.origin_date
+WHERE m.is_active AND abs(f.origin_close - p.close) > 0.01;
+
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     run_id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     command     text NOT NULL,

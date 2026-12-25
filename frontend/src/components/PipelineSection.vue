@@ -24,6 +24,16 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
         <div><dt>지금 서비스 중인 모델</dt><dd>{{ model ? `${model.model_version}, 2006–${model.train_end.slice(0, 4)}년의 자료로 학습` : '-' }}</dd></div>
         <div><dt>최신 가격</dt><dd>{{ status?.latest_price_date ?? '-' }}</dd></div>
       </dl>
+      <template v-if="status?.quality?.length">
+        <h3 class="h4 runs-title">매일 하는 품질 검사</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>종류</th><th>찾는 것</th><th>결과</th></tr></thead>
+          <tbody><tr v-for="check in status.quality" :key="check.name">
+            <td>{{ check.kind }}</td><td>{{ check.rule }}</td>
+            <td><span :class="['run', check.problems ? 'warning' : 'success']">{{ check.problems ? `${check.problems}건 (${check.last_date})` : '없음' }}</span></td>
+          </tr></tbody>
+        </table></div>
+      </template>
       <template v-if="status?.runs?.length">
         <h3 class="h4 runs-title">최근 실행</h3>
         <div class="table-wrap"><table>

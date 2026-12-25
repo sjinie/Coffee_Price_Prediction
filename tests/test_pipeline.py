@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -94,6 +94,7 @@ def daily_stubs(monkeypatch, tmp_path, sources, trained):
     monkeypatch.setattr(db, "upsert_prices", lambda conn, prices: len(prices))
     monkeypatch.setattr(db, "upsert_weather", lambda conn, region, frame: len(frame))
     monkeypatch.setattr(db, "activate_model", lambda *args: None)
+    monkeypatch.setattr(db, "read_quality", lambda conn: [{"name": "price_value", "rule": "종가 이상", "problems": 0, "last_date": None}])
     monkeypatch.setattr(db, "insert_forecasts", lambda conn, rows, replace=False: saved.extend(rows) or len(rows))
     monkeypatch.setattr(pipeline, "update_news", lambda conn, now: {"step": "news", "new": 0, "classified": 0})
     monkeypatch.setattr(pipeline, "DATA_DIR", tmp_path)
@@ -113,6 +114,15 @@ def test_daily_does_not_store_a_late_forecast_as_live(daily_stubs):
     code, steps = pipeline.daily(FakeConn(), datetime(2017, 1, 20, 12, 0, tzinfo=timezone.utc))
     assert code == EXIT_WARNING and daily_stubs == []
     assert any("저장하지 않음" in text for step in steps if step["step"] == "warnings" for text in step["messages"])
+
+
+@pytest.mark.parametrize("last_date, stored", [(date(2016, 12, 30), False), (date(2014, 2, 19), True)])
+def test_daily_stores_no_forecast_when_the_close_of_the_day_is_odd(monkeypatch, daily_stubs, last_date, stored):
+    # 지난 날의 이상은 알리기만 하고, 기준일의 종가가 이상하면 예산 상한도 틀리므로 저장하지 않는다.
+    monkeypatch.setattr(db, "read_quality", lambda conn: [{"name": "price_value", "rule": "종가 이상", "problems": 1, "last_date": last_date}])
+    code, steps = pipeline.daily(FakeConn(), datetime(2016, 12, 31, 12, 0, tzinfo=timezone.utc))
+    assert code == EXIT_WARNING and bool(daily_stubs) == stored
+    assert {"step": "quality", "failed": ["price_value"]} in steps and "품질 검사: 종가 이상 1건" in steps[-1]["messages"]
 
 
 def test_manual_daily_before_the_scheduled_time_collects_but_stores_no_forecast(monkeypatch, daily_stubs):

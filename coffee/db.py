@@ -197,8 +197,13 @@ def read_active_model(conn) -> dict | None:
     return conn.execute("SELECT model_version, train_end, metadata, created_at FROM models WHERE is_active").fetchone()
 
 
+def read_quality(conn) -> list[dict]:
+    """품질 검사 결과. 검사 하나가 한 행이다(schema.sql의 data_quality)."""
+    return conn.execute("SELECT name, kind, rule, problems, last_date FROM data_quality ORDER BY no").fetchall()
+
+
 def read_status(conn, limit: int = 10) -> dict:
     runs = conn.execute("SELECT run_id, command, started_at, finished_at, status, message FROM pipeline_runs "
                         "ORDER BY run_id DESC LIMIT %s", (limit,)).fetchall()
     latest = conn.execute("SELECT max(date) AS price_date FROM prices").fetchone()["price_date"]
-    return {"latest_price_date": latest, "runs": runs}
+    return {"latest_price_date": latest, "runs": runs, "quality": read_quality(conn)}
