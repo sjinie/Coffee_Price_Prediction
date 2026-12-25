@@ -52,7 +52,7 @@ onMounted(load)
   <header class="hero">
     <div class="hero-head">
       <div>
-        <p class="byline">홍석진 · 수집부터 화면까지 만든 1인 데이터 분석 프로젝트</p>
+        <p class="byline">홍석진 · Python과 SQL로 수집부터 화면까지 만든 1인 데이터 분석 프로젝트</p>
         <h1>원두 예산, 얼마로&nbsp;잡을까</h1>
         <p class="hero-sub">커피 선물 가격이 한 달, 석 달, 여섯 달 뒤 어디까지 오를 수 있는지 매일 계산한다. 그보다 비싸질 확률이 10%인 가격이 <b>예산 상한</b>이다.</p>
       </div>
