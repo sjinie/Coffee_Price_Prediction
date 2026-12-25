@@ -62,7 +62,7 @@ ALTER TABLE forecasts
     ADD COLUMN IF NOT EXISTS drivers jsonb;
 
 -- 결과가 나온 예측의 채점표. 화면과 README의 서비스 성적은 여기서 나온다. 화면에 보이는 종가로 채점하므로,
--- 월물 교체의 점프를 뺀 가격으로 모델을 비교한 노트북의 숫자와는 조금 다르다.
+-- 월물 교체의 점프를 뺀 가격으로 모델을 비교한 노트북의 숫자와는 다르다(차이는 docs/decisions.md 7).
 CREATE OR REPLACE VIEW forecast_outcomes AS
 SELECT f.model_version, f.kind, f.horizon, f.origin_date, f.target_date, f.origin_close,
        f.predicted_price, f.price_low, f.price_high, f.prob_up,
