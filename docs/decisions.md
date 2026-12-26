@@ -13,8 +13,9 @@
 
 ## 2. 한 달, 석 달, 여섯 달 뒤만 본다
 
-- **확인한 것.** 처음에는 5일 뒤 가격도 예측했다. 그런데 선물 가격은 구매 가격에 몇 달에 걸쳐 반영된다. 생두 수입가격에 반영되는 데는 통상 2–3개월이 걸리고([농림축산식품부, 2023년 1월](https://www.mafra.go.kr/home/5109/subview.do?enc=Zm5jdDF8QEB8JTJGYmJzJTJGaG9tZSUyRjc5MiUyRjU2NTAzNyUyRmFydGNsVmlldy5kbyUzRmJic0NsU2VxJTNEJTI2cmdzRW5kZGVTdHIlM0QlMjZiYnNPcGVuV3JkU2VxJTNEJTI2cGFzc3dvcmQlM0QlMjZzcmNoQ29sdW1uJTNEJTI2cGFnZSUzRDElMjZyZ3NCZ25kZVN0ciUzRCUyNnJvdyUzRDEwJTI2aXNWaWV3TWluZSUzRGZhbHNlJTI2c3JjaFdyZCUzRCUyNg%3D%3D)), 국내 커피값에는 4–6개월 뒤에 반영된다고 한다([머니투데이, 2024년 12월](https://www.mt.co.kr/living/2024/12/02/2024120121321727834)). 한 생두 무역회사는 시세가 높을 때 3–6개월 앞서 사기를 권한다([Perfect Daily Grind, 2024년 4월](https://perfectdailygrind.com/2024/04/how-roasters-can-plan-coffee-menus-when-prices-rise/)). 5일 뒤 가격은 구매에 쓸 데가 없다.
-- **결정.** 20·60·120거래일만 남겼다. 위의 기간은 결정한 뒤 공개된 자료를 찾아 맞춰 본 것이다.
+- **확인한 것.** 처음에는 5일 뒤 가격도 예측했다. 원두를 사고 재고를 쌓는 계획에 쓰기에는 너무 짧고 하루하루의 잡음이 컸다.
+- **결정.** 20·60·120거래일만 남겼다.
+- **나중에 맞춰 본 자료.** 한 생두 무역회사는 로스터에게 시세가 높을 때 자금이 되면 3–6개월 앞서 사기를 권한다([Perfect Daily Grind, 2024년 4월](https://perfectdailygrind.com/2024/04/how-roasters-can-plan-coffee-menus-when-prices-rise/)). 선물 가격이 생두 수입가격에 반영되는 데는 통상 2–3개월이 걸린다([농림축산식품부 보도자료, 2023년 1월](https://www.mafra.go.kr/home/5109/subview.do?enc=Zm5jdDF8QEB8JTJGYmJzJTJGaG9tZSUyRjc5MiUyRjU2NTAzNyUyRmFydGNsVmlldy5kbyUzRmJic0NsU2VxJTNEJTI2cmdzRW5kZGVTdHIlM0QlMjZiYnNPcGVuV3JkU2VxJTNEJTI2cGFzc3dvcmQlM0QlMjZzcmNoQ29sdW1uJTNEJTI2cGFnZSUzRDElMjZyZ3NCZ25kZVN0ciUzRCUyNnJvdyUzRDEwJTI2aXNWaWV3TWluZSUzRGZhbHNlJTI2c3JjaFdyZCUzRCUyNg%3D%3D)). 그래서 석 달 뒤의 선물 가격이 곧 그날의 원두 값은 아니다.
 
 ## 3. 데이터마다 "언제 알려졌나"를 지킨다
 
