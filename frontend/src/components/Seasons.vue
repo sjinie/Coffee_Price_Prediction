@@ -40,7 +40,7 @@ const clocks = computed(() => {
       </div>
       <p v-else-if="failed" class="cap lead" role="status">날씨와 가격을 불러오지 못했습니다. <button class="text-button" type="button" @click="emit('retry')">다시 시도</button></p>
       <p v-else class="cap lead" role="status">2005년부터의 날씨와 가격을 불러오는 중입니다.</p>
-      <p class="prose lead">날씨와 엘니뇨는 여섯 달 뒤 예측에 도움이 됐다. 학습에 쓰지 않은 2022–2026년에 "지금 가격 그대로"보다 오차가 {{ Math.abs(RESEARCH.gain[120]).toFixed(1) }}% 작았다. 한 달 뒤 예측은 {{ Math.abs(RESEARCH.gain[20]).toFixed(1) }}%로 거의 차이가 없고, 2001–2005년에는 여섯 달 뒤 예측의 이득도 없어 항상 통하는 관계로 보지는 않는다. <a :href="notebook('04_model')" target="_blank" rel="noopener noreferrer">노트북 04</a></p>
+      <p class="prose lead">날씨와 엘니뇨는 여섯 달 뒤 예측에 도움이 됐다. 학습에 쓰지 않은 2022–2026년에 "지금 가격 그대로"보다 오차가 {{ Math.abs(RESEARCH.gain[120]).toFixed(1) }}% 작았다. 한 달 뒤 예측은 차이가 {{ Math.abs(RESEARCH.gain[20]).toFixed(1) }}%로 작고, 2001–2005년에는 여섯 달 뒤 예측의 이득도 없어 항상 통하는 관계로 보지는 않는다. <a :href="notebook('04_model')" target="_blank" rel="noopener noreferrer">노트북 04</a></p>
     </div>
   </section>
 </template>
