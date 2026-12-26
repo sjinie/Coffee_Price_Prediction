@@ -128,13 +128,16 @@ def test_backfill_replace_updates_backfill_without_overwriting_live(conn):
     assert stored == {date(2026, 9, 29): ("backfill", 0.2), date(2026, 9, 30): ("live", 0.6)}
 
 
-def test_daily_pressure_averages_only_important_news_by_new_york_day(conn):
+@pytest.mark.parametrize("session_zone", ["UTC", "Asia/Seoul"])
+def test_daily_pressure_averages_only_important_news_by_new_york_day(conn, session_zone):
+    conn.execute(f"SET TIME ZONE '{session_zone}'")
     rows = [news("a", "2026-09-29 15:00"), news("b", "2026-09-30 02:00", "down"),   # 뉴욕은 아직 9/29
             news("c", "2026-09-29 16:00", "down", important=False), news("d", "2026-09-29 17:00", market=0.1, important=False),
             news("e", "2026-09-30 15:00", "none", important=False)]
     assert db.insert_news(conn, rows) == 5
     assert db.insert_news(conn, rows[:1]) == 0  # 같은 제목은 한 번만
     assert db.known_news(conn, date(2026, 9, 30)) == {"b", "e"}
+    assert {row["title"] for row in db.read_news(conn, date(2026, 9, 30))["articles"]} == {"b", "e"}
     stored = db.read_news(conn, date(2026, 9, 1))
     assert {row["title"] for row in stored["articles"]} == {"a", "b", "c", "e"}  # 원자재 시장 기사가 아닌 d는 화면에 보내지 않는다
     first, second = stored["daily"]

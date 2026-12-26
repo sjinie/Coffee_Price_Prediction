@@ -17,6 +17,7 @@ NEWS_COLUMNS = ["title_hash", "title", "url", "source", "published_at", "analyze
                 "p_market", "p_new_fact", "impact", "important", "model", "prompt_version", "cost_usd"]
 WEATHER_COLUMNS = ["region", "date", "precip", "t_mean", "t_min", "t_max"]
 PRICE_COLUMNS = ["date", "open", "high", "low", "close", "volume", "roll_day"]
+UTC_MIDNIGHT = "(%s::timestamp AT TIME ZONE 'UTC')"  # 날짜만 넘기면 DB 세션의 시간대에 따라 경계가 달라진다
 
 
 def connect(url: str | None = None) -> psycopg.Connection:
@@ -103,8 +104,9 @@ def insert_news(conn, rows: list[dict]) -> int:
 
 
 def known_news(conn, since: date) -> set[str]:
-    """since 이후에 나온 기사 가운데 이미 분류한 제목의 해시."""
-    return {row["title_hash"] for row in conn.execute("SELECT title_hash FROM news WHERE published_at >= %s", (since,))}
+    """since(UTC) 이후에 나온 기사 가운데 이미 분류한 제목의 해시."""
+    return {row["title_hash"] for row in conn.execute(
+        f"SELECT title_hash FROM news WHERE published_at >= {UTC_MIDNIGHT}", (since,))}
 
 
 def start_run(conn, command: str) -> int:
@@ -187,7 +189,7 @@ def read_news(conn, since: date) -> dict:
     """최근의 시장 기사와, 전체 기간의 하루 압력."""
     articles = conn.execute(
         "SELECT title, url, source, published_at, (published_at AT TIME ZONE 'America/New_York')::date AS day, pressure, "
-        "p_up, p_down, impact, important FROM news WHERE published_at >= %s AND p_market >= 0.5 ORDER BY published_at DESC",
+        f"p_up, p_down, impact, important FROM news WHERE published_at >= {UTC_MIDNIGHT} AND p_market >= 0.5 ORDER BY published_at DESC",
         (since,)).fetchall()
     daily = conn.execute("SELECT * FROM news_daily WHERE day >= %s AND market_articles > 0 ORDER BY day", (since,)).fetchall()
     return {"articles": articles, "daily": daily}
