@@ -100,7 +100,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
         <dl class="facts-list">
           <div><dt>확률은 얼마나 맞았나</dt><dd>한 달 뒤 확률은 실제와 5%p 안에서 맞았다. 석 달과 여섯 달 뒤는 위험을 최대 7%p 낮게 예측했다. 가격이 내린 날이 많던 2012–2021년에는 반대로 최대 11%p 높게 예측했다.</dd></div>
           <div><dt>범위가 가장 많이 빗나간 해</dt><dd>2025년이다. 실제 가격의 80%가 들어와야 할 범위에 57–60%만 들어왔다.</dd></div>
-          <div><dt>앞으로의 검증</dt><dd v-if="!live">그날 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 그날 낸 예측이 {{ live.all }}건 누적됐다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 그날그날 내는 예측은 다음 거래일부터 누적된다.</dd></div>
+          <div><dt>앞으로의 검증</dt><dd v-if="!live">그날 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 날마다 그날 낸 예측이 {{ live.all }}건 누적됐다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 그날그날 내는 예측은 다음 거래일부터 누적된다.</dd></div>
         </dl>
       </div>
     </div>
