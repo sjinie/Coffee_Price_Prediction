@@ -60,7 +60,7 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
             </svg>
           </div>
           <input id="budget" v-model.number="budget" class="slider" type="range" :min="domain[0]" :max="domain[1]" step="1" :aria-valuetext="`${budget}센트. 모자랄 확률 ${riskText}`" />
-          <p class="cap">점 하나가 5%의 가능성이다. 노란 점은 그때 가격이 내 예산을 넘는 경우이고, 오른쪽 숫자가 모자랄 확률이다. 실제 원두 값에는 환율, 산지 프리미엄, 운송비, 로스터의 마진이 더 붙는다.</p>
+          <p class="cap">점 하나가 5%의 가능성이다. 노란 점은 목표일의 가격이 내 예산을 넘는 경우이고, 오른쪽 숫자가 모자랄 확률이다. 실제 원두 값에는 환율, 산지 프리미엄, 운송비, 로스터의 마진이 더 붙는다.</p>
         </div>
         <div class="drivers">
           <div class="seg" role="group" aria-label="언제의 예측을 볼지">
@@ -71,11 +71,11 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
             <div class="seg" role="group" aria-labelledby="risk-title">
               <button v-for="pick in picks" :key="pick.risk" type="button" :aria-pressed="budget === pick.budget" @click="budget = pick.budget">{{ formatPercent(pick.risk) }}면 {{ pick.budget }}¢</button>
             </div>
-            <p class="cap">첫 화면의 상한은 모자랄 확률이 10%인 가격이다. 10%는 비용 데이터로 구한 값이 아니라 만든 사람이 정한 값이다. 1달러가 모자랄 때의 손해를 1달러가 남을 때의 9배로 본 셈이다. 가끔 모자라도 괜찮은 가게라면 20%로 잡아 돈을 덜 묶어 둘 수 있다.</p>
+            <p class="cap">첫 화면의 상한은 모자랄 확률이 10%인 가격이다. 10%는 비용 데이터로 구한 값이 아니라 만든 사람이 정한 값으로, 1달러가 모자랄 때의 손해를 1달러가 남을 때의 9배로 본 셈이다. 가끔 모자라도 괜찮은 가게라면 20%로 잡아 돈을 덜 묶어 둘 수 있다.</p>
           </div>
-          <p class="h3">{{ HORIZON_NAMES[current.horizon] }} 가격의 가운데를 지금{{ Math.abs(shift) < 0.05 ? '과 같게' : `보다 ${Math.abs(shift).toFixed(1)}% ${shift > 0 ? '높게' : '낮게'}` }} 본다.</p>
+          <p class="h3">{{ HORIZON_NAMES[current.horizon] }} 가격의 중앙값을 지금{{ Math.abs(shift) < 0.05 ? '과 같게' : `보다 ${Math.abs(shift).toFixed(1)}% ${shift > 0 ? '높게' : '낮게'}` }} 예측한다.</p>
           <template v-if="drivers.length">
-            <p class="cap">무엇이 옮겼나 (%). 왼쪽은 내리는 쪽, 오른쪽은 올리는 쪽</p>
+            <p class="cap">중앙값을 조정한 요인 (%). 왼쪽은 내리는 쪽, 오른쪽은 올리는 쪽</p>
             <dl class="driver-list">
               <div v-for="item in drivers" :key="item.name">
                 <dt>{{ item.name }}</dt>
@@ -84,8 +84,8 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
               </div>
             </dl>
           </template>
-          <p v-else-if="isNumber(shift)" class="cap">가운데를 뚜렷하게 옮긴 요인이 없다.</p>
-          <p class="cap">가운데는 참고용이다. 예산을 정할 때는 모자랄 확률을 본다.</p>
+          <p v-else-if="isNumber(shift)" class="cap">중앙값을 뚜렷하게 조정한 요인이 없다.</p>
+          <p class="cap">중앙값은 참고용이다. 예산을 정할 때는 모자랄 확률을 본다.</p>
         </div>
       </div>
     </div>

@@ -63,13 +63,13 @@ onMounted(async () => {
         <p class="byline">홍석진 · 수집부터 화면까지 혼자 만든 데이터 분석 프로젝트 · Python, SQL, Vue</p>
         <h1>원두 예산, 얼마로&nbsp;잡을까</h1>
         <p class="hero-sub">원두 값의 바탕인 커피 선물 가격이 한 달, 석 달, 여섯 달 뒤 어디까지 오를 수 있는지 매일 계산한다. 그보다 비싸질 확률이 10%인 가격이 <b>예산 상한</b>이다.</p>
-        <p class="hero-find">2022–2026년에 최근 1년만 보고 잡은 여섯 달 뒤 예산은 네 번에 한 번({{ formatPercent(recent[120].over) }}) 모자랐다. 모델 없이 2006–2021년 기록만 써도 모자란 날은 {{ formatPercent(fixed[120].over) }}로 줄었다. 평균 여유는 {{ formatPercent(fixed[120].margin) }}로 같았다.</p>
+        <p class="hero-find">2022–2026년에 최근 1년만 보고 잡은 여섯 달 뒤 예산은 네 번에 한 번({{ formatPercent(recent[120].over) }}) 모자랐다. 모델 없이 2006–2021년 기록만 써도 모자란 날은 {{ formatPercent(fixed[120].over) }}로 줄었고 평균 여유는 {{ formatPercent(fixed[120].margin) }}로 같았다.</p>
       </div>
       <div class="hero-meta">
-        <nav aria-label="구역"><a href="#compare">비교</a><a href="#decisions">판단</a><a href="#results">성적</a><a href="#method">방법</a><a href="#pipeline">파이프라인</a><a href="#news">뉴스</a><a href="https://github.com/sjinie/Coffee_Price_Prediction" target="_blank" rel="noopener noreferrer">코드</a></nav>
+        <nav aria-label="구역"><a href="#compare">비교</a><a href="#decisions">의사결정</a><a href="#results">검증</a><a href="#method">방법</a><a href="#pipeline">파이프라인</a><a href="#news">뉴스</a><a href="https://github.com/sjinie/Coffee_Price_Prediction" target="_blank" rel="noopener noreferrer">코드</a></nav>
         <p v-if="forecast" class="asof">{{ forecast.origin_date }} 종가 {{ forecast.origin_close.toFixed(1) }}¢ 기준</p>
         <ul class="keys" aria-label="범례">
-          <li><i class="key line" />실제 종가</li><li><i class="key band" />지난 예측 범위(80%)</li><li><i class="key pred" />지난 예측 가운데</li><li><i class="key fan" />오늘의 예측</li>
+          <li><i class="key line" />실제 종가</li><li><i class="key band" />지난 예측 범위(80%)</li><li><i class="key pred" />지난 예측 중앙값</li><li><i class="key fan" />오늘의 예측</li>
         </ul>
       </div>
     </div>
@@ -79,7 +79,7 @@ onMounted(async () => {
     </div>
     <div class="hero-foot">
       <ForecastCards v-if="data?.latest.length" v-model:horizon="horizon" :forecasts="data.latest" :scores="data.scores" />
-      <p v-if="failed" class="cap" role="status">일부 자료를 불러오지 못했습니다. 받은 자료만 보여 줍니다. <button class="text-button" type="button" @click="load">다시 시도</button></p>
+      <p v-if="failed" class="cap" role="status">일부 데이터를 불러오지 못했습니다. 받은 데이터만 보여 줍니다. <button class="text-button" type="button" @click="load">다시 시도</button></p>
     </div>
   </header>
 
@@ -95,11 +95,11 @@ onMounted(async () => {
     <section class="block closing" aria-labelledby="limits-title">
       <div class="inner pair">
         <div>
-          <h2 id="limits-title" class="h2 smaller">아직 못 하는 것</h2>
+          <h2 id="limits-title" class="h2 smaller">한계</h2>
           <ul class="dash-list"><li v-for="item in LIMITS" :key="item">{{ item }}</li></ul>
         </div>
         <div>
-          <h2 class="h2 smaller">물어볼 만한 것</h2>
+          <h2 class="h2 smaller">예상 질문</h2>
           <div class="qa-list"><details v-for="item in QA" :key="item.q"><summary>{{ item.q }}</summary><p>{{ item.a }}</p></details></div>
         </div>
       </div>

@@ -129,7 +129,7 @@ UNION ALL
 SELECT 3, 'weather_gap', '완전성', '산지 날씨가 하루라도 빠진 곳', count(*), max(date)
 FROM sky WHERE gap > 1 AND date > current_date - 100
 UNION ALL
-SELECT 4, 'freshness', '최신성', '종가는 7일, 날씨는 8일 넘게 새 값이 없는 자료', count(*), min(date)
+SELECT 4, 'freshness', '최신성', '종가는 7일, 날씨는 8일 넘게 새 값이 없는 데이터', count(*), min(date)
 FROM latest WHERE current_date - date > allowed
 UNION ALL
 SELECT 5, 'forecast_price', '정합성', '예측에 적힌 기준일 종가가 가격 표와 다른 예측', count(*), max(f.origin_date)
