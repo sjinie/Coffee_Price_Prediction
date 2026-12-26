@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import BudgetTool from './components/BudgetTool.vue'
 import ForecastCards from './components/ForecastCards.vue'
 import HowItWorks from './components/HowItWorks.vue'
@@ -44,7 +44,12 @@ async function loadLater() {
   const get = (key, path) => getJson(path).then(value => { later.value = { ...later.value, [key]: value } }).catch(() => { laterFailed.value = true })
   await Promise.all([get('prices', '/api/prices?start=2005-01-01'), get('weather', '/api/weather?region=br_sul_minas'), get('news', '/api/news?days=365')])
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  await nextTick()
+  // 구역은 자료를 받은 뒤에 생긴다. 주소에 #results 같은 구역이 있으면 그때 옮겨 간다
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'instant' })
+})
 </script>
 
 <template>
