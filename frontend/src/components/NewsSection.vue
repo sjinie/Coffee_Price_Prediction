@@ -29,7 +29,7 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
   <section id="news" class="block news" aria-labelledby="news-title">
     <div class="inner">
       <h2 id="news-title" class="h2">뉴스로는 다음 가격을 알 수 없다</h2>
-      <p class="prose lead">그래서 예측 대신 설명에 쓴다. 지난 1년 중 가격이 가장 크게 움직인 다섯 주에 어떤 기사가 이유로 꼽혔는지 보여 준다. 기사가 원인이라는 뜻은 아니다.</p>
+      <p class="prose lead">예측 시험 네 가지 중 하나도 통과하지 못해 예측 대신 설명에 쓴다. 지난 1년 중 가격이 가장 크게 움직인 다섯 주에 어떤 기사가 이유로 꼽혔는지 보여 준다. 기사가 원인이라는 뜻은 아니다.</p>
       <div class="news-grid">
         <div ref="box" class="chart-box">
           <svg :width="width" :height="H" role="img" aria-label="지난 1년의 커피 선물 종가와 가장 크게 움직인 다섯 주">
@@ -61,14 +61,17 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
         </ol>
       </div>
       <p v-if="failed && !news" class="cap" role="status">뉴스를 불러오지 못했습니다. <button class="text-button" type="button" @click="emit('retry')">다시 시도</button></p>
-      <div class="pair news-why">
-        <figure>
-          <h3 class="h4">다음 날부터는 우연과 구별되지 않는다</h3>
-          <NewsLag :lag="RESEARCH.news.lag" />
-          <figcaption class="cap">2022–2026년 중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관. 옅은 띠 안이 우연과 구별되지 않는 범위다.</figcaption>
-        </figure>
-        <dl class="facts-list"><div v-for="item in NEWS_FACTS" :key="item.term"><dt>{{ item.term }}</dt><dd>{{ item.text }}</dd></div></dl>
-      </div>
+      <details>
+        <summary>뉴스를 어떻게 분류하고 시험했나</summary>
+        <div class="pair news-why">
+          <figure>
+            <h3 class="h4">다음 날부터는 우연과 구별되지 않는다</h3>
+            <NewsLag :lag="RESEARCH.news.lag" />
+            <figcaption class="cap">2022–2026년 중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관. 옅은 띠 안이 우연과 구별되지 않는 범위다.</figcaption>
+          </figure>
+          <dl class="facts-list"><div v-for="item in NEWS_FACTS" :key="item.term"><dt>{{ item.term }}</dt><dd>{{ item.text }}</dd></div></dl>
+        </div>
+      </details>
       <details v-if="latest.length">
         <summary>최근의 중요 뉴스 {{ latest.length }}건</summary>
         <ul class="articles">

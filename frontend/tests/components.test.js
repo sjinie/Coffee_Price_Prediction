@@ -125,6 +125,7 @@ test('데이터 없이도 그려지는 구역', async () => {
   assert.match(await render('PipelineSection', { model: null, status: null }), /저장과 채점[\s\S]*운영하며 고친 것/)
   const check = (name, problems) => ({ name, kind: '유효성', rule: `${name} 검사`, problems, last_date: problems ? '2026-12-21' : null })
   const checked = await render('PipelineSection', { model: null, status: { runs: [], quality: [check('a', 0), check('b', 2)] } })
+  assert.match(checked, /품질 검사 2개 \(최근 100일, 1개에서 문제를 찾음\)/)
   assert.match(checked, /a 검사[\s\S]*없음[\s\S]*b 검사[\s\S]*2건 \(2026-12-21\)/)
   assert.match(await render('TurnsSection', {}), /11일을 바꿨다/)
   assert.match(await render('HowItWorks', { prices, history: [], forecast: forecasts[0] }), /예측 시점에 알려진 값만 쓴다/)
