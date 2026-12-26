@@ -39,6 +39,19 @@ test('예산 도구: 예산이 바뀌면 지평마다 모자랄 확률을 다시
   assert.doesNotMatch(html, /<dt>최근 가격/)                          // 옮기지 않은 요인은 적지 않는다
 })
 
+test('예산 도구: 모자랄 확률마다 그 상한을 버튼에 적는다', async () => {
+  const html = await render('BudgetTool', { forecasts, horizon: 60 })
+  assert.match(html, /20%면 315¢[\s\S]*10%면 325¢[\s\S]*5%면 330¢/)
+})
+
+test('세 방법 비교: 여섯 달 뒤의 비율과 여유를 방법마다 적는다', async () => {
+  const html = await render('BudgetRules', {})
+  for (const [name, over, margin] of [['최근 1년에 오른 만큼', '26%', '37%'], ['늘 같은 여유', '11%', '37%'], ['이 프로젝트의 모델', '7%', '41%']]) {
+    const sixMonths = html.split('<tr').find(row => row.includes(name)).split('<td').at(-1)
+    assert.ok(sixMonths.includes(`>${over}<`) && sixMonths.includes(`여유 ${margin}<`), name)
+  }
+})
+
 test('첫 화면 카드의 큰 숫자는 예산 상한이다', async () => {
   const scores = [{ kind: 'live', horizon: 20, year: null, over_cap: 0.99 }, { kind: 'backfill', horizon: 20, year: 2024, over_cap: 0.33 }, { kind: 'backfill', horizon: 20, year: null, over_cap: 0.11 }]
   const html = await render('ForecastCards', { forecasts, horizon: 20, scores })

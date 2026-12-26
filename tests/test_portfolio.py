@@ -1,7 +1,7 @@
 import json
 
 from coffee.config import SETTINGS
-from coffee.portfolio import OUTPUT, calibration, model_facts, news_facts
+from coffee.portfolio import OUTPUT, budget_rules, calibration, model_facts, news_facts
 
 
 def test_site_numbers_match_the_served_model_and_the_opening_log():
@@ -9,4 +9,5 @@ def test_site_numbers_match_the_served_model_and_the_opening_log():
     data = json.loads(OUTPUT.read_text(encoding="utf-8"))
     assert data["model_version"] == SETTINGS["model_version"]
     assert data["gain"] == model_facts() and data["calibration"] == calibration()
+    assert data["budget_rules"] == budget_rules()
     assert {key: data["news"][key] for key in ("same_day", "lag")} == news_facts()

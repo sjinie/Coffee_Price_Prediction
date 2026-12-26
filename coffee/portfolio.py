@@ -45,6 +45,13 @@ def calibration() -> dict:
     return {str(h): [[round(v, 3) for v in pair] for pair in found[f"{h}|확률"].values()] for h in HORIZONS}
 
 
+def budget_rules() -> dict:
+    """예산 상한을 정하는 세 방법의 2022–2026년 성적. 지평마다 상한을 넘은 비율과 그날 가격에 더한 평균 여유."""
+    found = _opened(BUDGET_RUN)
+    return {key: {str(h): {"over": round(found[f"{h}|{rule}"]["over"], 3), "margin": round(found[f"{h}|{rule}"]["margin"] / 100, 4)} for h in HORIZONS}
+            for key, rule in (("recent", "지난 1년만큼"), ("fixed", "늘 같은 여유"), ("model", "모델"))}
+
+
 def _spark(series: pd.Series, points: int = 160) -> list:
     """작은 선 그림에 쓸 만큼만 고르게 뽑는다."""
     values = series.dropna()
@@ -73,6 +80,7 @@ def build() -> dict:
         "model_version": SETTINGS["model_version"],
         "gain": model_facts(),
         "calibration": calibration(),
+        "budget_rules": budget_rules(),
         "news": {"headlines": len(headlines), "important": int(headlines["important"].sum()), **news_facts()},
         "sparks": sparks(sources, headlines),
         "fx_cop": fx_spikes(sources),

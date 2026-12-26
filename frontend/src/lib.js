@@ -226,12 +226,15 @@ export function probAbove(quantiles, budget) {
   return 0.95 - 0.05 * (i - 1 + inside)
 }
 
+// 비싸질 확률이 risk인 가격. risk는 0.05의 배수다.
+export const capAt = (quantiles, risk) => quantiles[19 - Math.round(20 * risk)]
+
 // 끝 지점 밖이면 '5% 미만'처럼 말한다.
 export function probText(quantiles, budget) {
   const p = probAbove(quantiles, budget)
   if (p === null) return '-'
-  if (budget < quantiles[0]) return '95% 초과'
-  if (budget > quantiles.at(-1)) return '5% 미만'
+  if (budget < quantiles[0] - 0.5) return '95% 초과'   // 예산은 1센트 단위로 반올림한 값이다
+  if (budget > quantiles.at(-1) + 0.5) return '5% 미만'
   return formatPercent(p)
 }
 

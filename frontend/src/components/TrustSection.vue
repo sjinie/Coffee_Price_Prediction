@@ -47,6 +47,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
   <section id="results" class="block trust" aria-labelledby="trust-title">
     <div class="inner">
       <h2 id="trust-title" class="h2">{{ overCap ? `넘을 확률을 10%라 했고, 실제로는 ${overCap}였다` : '넘을 확률 10%는 맞았나' }}</h2>
+      <p class="h3 lead">평균은 목표에 가까웠지만 급등기에는 약했다. 2024년에 낸 여섯 달 예측에서는 실제 가격이 세 번에 한 번 상한을 넘었다.</p>
       <p class="prose lead">모델은 2021년까지만 배웠다. 그 뒤의 모든 날을 그날까지의 자료로 예측해 실제 종가로 채점했다(지난 기간이라 나중에 한꺼번에 계산했다). 범위를 벗어난 날은 예상보다 싸진 쪽이 더 많았다. 가로축은 예측한 해다.</p>
       <ul class="keys"><li><i class="key line" />80% 범위 안에 든 비율 (목표 80%)</li><li><i class="key up" />상한을 넘은 비율 (목표 10%)</li></ul>
       <div ref="box">
@@ -98,7 +99,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
         </figure>
         <dl class="facts-list">
           <div><dt>확률은 얼마나 맞았나</dt><dd>한 달 뒤는 실제와 5%p 안에서 맞았다. 석 달과 여섯 달 뒤는 위험을 최대 7%p 낮게 말했다. 값이 내린 날이 많던 2012–2021년에는 거꾸로 최대 11%p 높게 말했다.</dd></div>
-          <div><dt>가장 나빴던 때</dt><dd>2024년에 낸 여섯 달 예측은 그 뒤 값이 크게 올라 세 번에 한 번 상한을 넘었다. 2025년에는 80%여야 할 범위에 57–60%만 들어왔다.</dd></div>
+          <div><dt>범위가 가장 많이 빗나간 해</dt><dd>2025년이다. 80%여야 할 범위에 57–60%만 들어왔다.</dd></div>
           <div><dt>진짜 시험은 지금부터</dt><dd v-if="!live">그날그날 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 그날그날 낸 예측이 {{ live.all }}건 쌓였다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 그날그날 내는 예측은 다음 거래일부터 쌓인다.</dd></div>
         </dl>
       </div>
