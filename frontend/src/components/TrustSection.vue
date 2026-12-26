@@ -95,12 +95,12 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
             </g>
           </svg>
           <ul class="keys"><li v-for="line in calibration" :key="line.h"><i :class="['key', 'dot', `c-${line.color}`]" />{{ HORIZON_NAMES[line.h] }}</li></ul>
-          <figcaption class="cap">가로는 모델이 예측한 확률, 세로는 실제로 넘은 비율이다. 점선 위는 위험을 낮게 예측한 것이다. 2022–2026년의 결과이며 예산은 예측한 날 가격의 +0, 5, 10, 15, 20%로 잡았다.</figcaption>
+          <figcaption class="cap">가로는 모델이 예측한 확률, 세로는 실제로 넘은 비율이다. 점선 위는 위험을 낮게 예측한 것이다. 2022–2026년의 결과이며 예산은 예측한 날 가격보다 0, 5, 10, 15, 20% 높게 잡았다.</figcaption>
         </figure>
         <dl class="facts-list">
           <div><dt>확률은 얼마나 맞았나</dt><dd>한 달 뒤 확률은 실제와 5%p 안에서 맞았다. 석 달과 여섯 달 뒤는 위험을 최대 7%p 낮게 예측했다. 가격이 내린 날이 많던 2012–2021년에는 반대로 최대 11%p 높게 예측했다.</dd></div>
           <div><dt>범위가 가장 많이 빗나간 해</dt><dd>2025년이다. 실제 가격의 80%가 들어와야 할 범위에 57–60%만 들어왔다.</dd></div>
-          <div><dt>앞으로의 검증</dt><dd v-if="!live">매일 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 매일 낸 예측이 {{ live.all }}건 누적됐다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 매일 내는 예측은 다음 거래일부터 누적된다.</dd></div>
+          <div><dt>앞으로의 검증</dt><dd v-if="!live">그날 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 그날 낸 예측이 {{ live.all }}건 누적됐다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 그날그날 내는 예측은 다음 거래일부터 누적된다.</dd></div>
         </dl>
       </div>
     </div>

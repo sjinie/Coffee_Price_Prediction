@@ -65,7 +65,7 @@ const short = date => `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}�
         <figure>
           <h3 class="h4">다음 날부터는 우연과 구별되지 않는다</h3>
           <NewsLag :lag="RESEARCH.news.lag" />
-          <figcaption class="cap">2022–2026년 중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관. 옅은 띠 안이 우연과 구별되지 않는 크기다.</figcaption>
+          <figcaption class="cap">2022–2026년 중요 뉴스의 하루 압력과 앞뒤 날짜 수익률의 상관. 옅은 띠 안이 우연과 구별되지 않는 범위다.</figcaption>
         </figure>
         <dl class="facts-list"><div v-for="item in NEWS_FACTS" :key="item.term"><dt>{{ item.term }}</dt><dd>{{ item.text }}</dd></div></dl>
       </div>

@@ -75,7 +75,7 @@ test('가격 차트: 예측이 없어도 종가를 그리고, 기준일 뒤에 �
   assert.equal(state.hover.value.future.horizon, 20)
 })
 
-test('성적: 나중에 계산한 예측만 그리고, 매일 낸 예측은 따로 센다', async () => {
+test('성적: 나중에 계산한 예측만 그리고, 그날 낸 예측은 따로 센다', async () => {
   const row = (kind, horizon, year, in_range, over_cap) => ({ kind, horizon, year, n: 250, in_range, over_cap, direction_hit: 0.6 })
   const scores = [20, 60, 120].flatMap(h => [row('backfill', h, null, 0.72, 0.09), row('backfill', h, 2024, 0.7, 0.33), row('live', h, null, 0.01, 0.99)])
   const history = { 20: [{ kind: 'live', actual_close: 280 }, { kind: 'live', actual_close: null }, { kind: 'backfill', actual_close: 1 }], 60: [], 120: [] }
@@ -83,7 +83,7 @@ test('성적: 나중에 계산한 예측만 그리고, 매일 낸 예측은 따�
   assert.match(html, /전체 72%, 상한 초과 9%/)
   assert.doesNotMatch(html, /99%/)
   assert.match(html, /실제로는 9%였다/)
-  assert.match(html, /매일 낸 예측이 2건 누적됐다. 그중 1건의 결과가 나왔다/)
+  assert.match(html, /그날 낸 예측이 2건 누적됐다. 그중 1건의 결과가 나왔다/)
   const table = { horizon: 60, kind: 'backfill', price_low: 250, price_high: 325 }
   const rows = [['2026-01-05', 280], ['2026-01-30', 330], ['2026-02-27', 240], ['2026-03-02', null]]
     .map(([origin_date, actual_close]) => ({ ...table, origin_date, target_date: '2026-06-01', actual_close }))
@@ -99,7 +99,7 @@ test('성적: 받지 못한 것과 아직 없는 것을 다르게 말한다', as
   assert.match(none, /다음 거래일부터 누적된다/)
   const failed = await render('TrustSection', { scores: null, history: { 20: null, 60: [], 120: [] } })
   assert.match(failed, /성적을 불러오지 못했습니다/)
-  assert.match(failed, /매일 낸 예측을 불러오지 못했습니다/)
+  assert.match(failed, /그날 낸 예측을 불러오지 못했습니다/)
 })
 
 test('뉴스: 실패하면 불러오는 중이라고 하지 않고 다시 시도를 준다', async () => {

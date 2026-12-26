@@ -19,7 +19,7 @@ const clocks = computed(() => {
   const alike = grid => (isNumber(seasonality(grid)) ? seasonality(grid).toFixed(2) : '-')
   return [
     { kind: 'rain', grid: rain, name: '브라질 산지의 비', big: alike(rain), ramp: ['적음', '많음'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '비는 해마다 같은 철에 온다. 그래서 "이맘때치고 얼마나 적은가"를 모델에 넣는다.' },
-    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: '2021년 7월의 가장 추웠던 주', text: '파란 칸은 평년보다 추웠던 주다. 2021년 7월 20일에 시작한 한파 때 커피 선물 가격이 일주일 만에 34% 올랐다(만기가 바뀐 하루를 빼면 26%). 그해 겨울의 다른 한파 두 번에는 가격이 내렸다.' },
+    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: '2021년 7월의 가장 추웠던 주', text: '파란 칸은 평년보다 추웠던 주다. 2021년 7월 20일에 시작한 한파 때 커피 선물 가격이 일주일 만에 34% 올랐다(만기가 바뀐 하루를 빼면 26%). 그해 겨울의 다른 한파 두 번 때는 가격이 내렸다.' },
     { kind: 'return', grid: price, name: '커피 선물의 주간 등락', big: alike(price), ramp: ['하락', '상승'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '가격은 계절을 타지 않는다. "가을엔 싸다" 같은 규칙은 이 데이터에서 찾지 못했다.' },
   ]
 })
