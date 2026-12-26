@@ -19,8 +19,8 @@ const clocks = computed(() => {
   const alike = grid => (isNumber(seasonality(grid)) ? seasonality(grid).toFixed(2) : '-')
   return [
     { kind: 'rain', grid: rain, name: '브라질 산지의 비', big: alike(rain), ramp: ['적음', '많음'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '비는 해마다 같은 철에 온다. 그래서 "이맘때치고 얼마나 적은가"를 모델에 넣는다.' },
-    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: '2021년 7월의 가장 추웠던 주', text: '파란 칸이 평년보다 추웠던 주다. 2021년 7월 20일에 시작한 한파 때 커피 선물 값이 일주일 만에 34% 올랐다(만기가 바뀐 하루를 빼면 26%). 그해 겨울의 다른 한파 두 번에는 내렸다.' },
-    { kind: 'return', grid: price, name: '커피 선물의 주간 등락', big: alike(price), ramp: ['하락', '상승'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '가격에는 철이 없다. "가을엔 싸다" 같은 규칙은 이 자료에서 찾지 못했다.' },
+    { kind: 'tmin', grid: cold, name: '최저기온, 평년과의 차이', big: frost ? `${formatSigned(frost.value, 1)}℃` : '-', ramp: ['추움', '더움'], unit: '2021년 7월의 가장 추웠던 주', text: '파란 칸은 평년보다 추웠던 주다. 2021년 7월 20일에 시작한 한파 때 커피 선물 가격이 일주일 만에 34% 올랐다(만기가 바뀐 하루를 빼면 26%). 그해 겨울의 다른 한파 두 번에는 가격이 내렸다.' },
+    { kind: 'return', grid: price, name: '커피 선물의 주간 등락', big: alike(price), ramp: ['하락', '상승'], unit: '해마다 닮은 정도 (1이면 똑같다)', text: '가격은 계절을 타지 않는다. "가을엔 싸다" 같은 규칙은 이 데이터에서 찾지 못했다.' },
   ]
 })
 </script>
@@ -28,7 +28,7 @@ const clocks = computed(() => {
 <template>
   <section class="block seasons" aria-labelledby="seasons-title">
     <div class="inner">
-      <h2 id="seasons-title" class="h2">비에는 철이 있고, 가격에는 없다</h2>
+      <h2 id="seasons-title" class="h2">비는 계절을 타지만 가격은 타지 않는다</h2>
       <p class="prose lead">고리 하나가 한 해다. 안쪽이 {{ years[0] }}년, 바깥이 {{ years.at(-1) }}년이고 12시 방향에서 1월이 시작한다.</p>
       <div v-if="clocks" class="clocks">
         <figure v-for="clock in clocks" :key="clock.kind" class="clock-figure">
@@ -40,7 +40,7 @@ const clocks = computed(() => {
       </div>
       <p v-else-if="failed" class="cap lead" role="status">날씨와 가격을 불러오지 못했습니다. <button class="text-button" type="button" @click="emit('retry')">다시 시도</button></p>
       <p v-else class="cap lead" role="status">2005년부터의 날씨와 가격을 불러오는 중입니다.</p>
-      <p class="prose lead">날씨와 엘니뇨는 여섯 달 뒤 예측에 도움이 됐다. 배우지 않은 2022–2026년에 "지금 가격 그대로"보다 오차가 {{ Math.abs(RESEARCH.gain[120]).toFixed(1) }}% 작았다. 한 달 뒤는 {{ Math.abs(RESEARCH.gain[20]).toFixed(1) }}%로 거의 차이가 없고, 2001–2005년에 대 보면 여섯 달의 이득도 없어 늘 통하는 관계로 보지는 않는다. <a :href="notebook('04_model')" target="_blank" rel="noopener noreferrer">노트북 04</a></p>
+      <p class="prose lead">날씨와 엘니뇨는 여섯 달 뒤 예측에 도움이 됐다. 학습에 쓰지 않은 2022–2026년에 "지금 가격 그대로"보다 오차가 {{ Math.abs(RESEARCH.gain[120]).toFixed(1) }}% 작았다. 한 달 뒤 예측은 {{ Math.abs(RESEARCH.gain[20]).toFixed(1) }}%로 거의 차이가 없고, 2001–2005년에는 여섯 달 뒤 예측의 이득도 없어 항상 통하는 관계로 보지는 않는다. <a :href="notebook('04_model')" target="_blank" rel="noopener noreferrer">노트북 04</a></p>
     </div>
   </section>
 </template>

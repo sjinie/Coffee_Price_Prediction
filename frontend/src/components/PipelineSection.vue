@@ -9,8 +9,8 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
 <template>
   <section id="pipeline" class="block pipeline" aria-labelledby="pipeline-title">
     <div class="inner">
-      <h2 id="pipeline-title" class="h2">매일 스스로 돌고, 실패하면 기록이 남는다</h2>
-      <p class="prose lead">하루 한 번 GitHub Actions가 자료를 모아 예측하고 서버의 PostgreSQL에 쓴다. 이 화면은 읽기 전용 API로 그 값을 읽는다. 2026년 10월 5일부터 12월 24일까지 81일 동안 예약 실행이 79번 돌았고 모두 끝까지 마쳤다. 9번은 자료나 뉴스 일부가 빠져 경고를 남겼다.</p>
+      <h2 id="pipeline-title" class="h2">매일 자동으로 실행되고 실패하면 기록이 남는다</h2>
+      <p class="prose lead">하루 한 번 GitHub Actions가 데이터를 모아 예측하고 서버의 PostgreSQL에 쓴다. 이 화면은 읽기 전용 API로 그 값을 읽는다. 2026년 10월 5일부터 12월 24일까지 81일 동안 예약 실행이 79번 있었고 모두 끝까지 마쳤다. 9번은 데이터나 뉴스 일부가 빠져 경고를 남겼다.</p>
       <ol class="stages">
         <li v-for="(stage, i) in PIPELINE" :key="stage.name">
           <p class="step-no">{{ i + 1 }} · {{ stage.where }}</p>
@@ -21,7 +21,7 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
       </ol>
       <dl class="facts-list facts-row">
         <div><dt>쓴 도구</dt><dd>{{ STACK }}</dd></div>
-        <div><dt>지금 서비스 중인 모델</dt><dd>{{ model ? `${model.model_version}, 2006–${model.train_end.slice(0, 4)}년의 자료로 학습` : '-' }}</dd></div>
+        <div><dt>지금 서비스 중인 모델</dt><dd>{{ model ? `${model.model_version}, 2006–${model.train_end.slice(0, 4)}년의 데이터로 학습` : '-' }}</dd></div>
         <div><dt>최신 가격</dt><dd>{{ status?.latest_price_date ?? '-' }}</dd></div>
       </dl>
       <h3 class="h4 runs-title">운영하며 고친 것</h3>

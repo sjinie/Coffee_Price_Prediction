@@ -36,7 +36,7 @@ const today = computed(() => {
   if (!row) return null
   const labels = [
     { value: row.price_high, text: `상한 ${formatNumber(row.price_high, 0)}`, strong: true },
-    { value: row.predicted_price, text: `가운데 ${formatNumber(row.predicted_price, 0)}` },
+    { value: row.predicted_price, text: `중앙값 ${formatNumber(row.predicted_price, 0)}` },
     { value: row.price_low, text: `하한 ${formatNumber(row.price_low, 0)}` },
   ].map(item => ({ ...item, y: y.value(item.value) }))
   for (let i = 1; i < labels.length; i += 1) labels[i].y = Math.max(labels[i].y, labels[i - 1].y + 17)
@@ -91,7 +91,7 @@ watch(() => props.forecast, () => { hover.value = null })
         <g class="L-mask">
           <rect class="mask" :x="story.from[0] + 1" :y="M.top - 4" :width="Math.max(0, width - M.right - story.from[0] + 4)" :height="bottom - M.top + 4" />
           <line class="origin-rule" :x1="story.from[0]" :x2="story.from[0]" :y1="M.top" :y2="bottom" />
-          <text class="note" :x="story.from[0] + 8" :y="M.top + 12">{{ story.row.origin_date }}에는 여기까지만 안다</text>
+          <text class="note" :x="story.from[0] + 8" :y="M.top + 12">{{ story.row.origin_date }}에 알려진 값은 여기까지</text>
         </g>
         <g class="L-one">
           <path class="fan" :d="story.fan" />
@@ -99,7 +99,7 @@ watch(() => props.forecast, () => { hover.value = null })
           <circle class="pred-dot" r="4.5" :cx="story.to[0]" :cy="story.to[1]" />
           <circle class="actual-dot" r="4.5" :cx="story.actual[0]" :cy="story.actual[1]" />
           <text class="direct-label strong" :x="story.actual[0] + 10" :y="story.actual[1] + 4">실제 {{ formatNumber(story.row.actual_close, 0) }}</text>
-          <text class="direct-label" :x="story.to[0] + 10" :y="story.labelY + 4">가운데 {{ formatNumber(story.row.predicted_price, 0) }}</text>
+          <text class="direct-label" :x="story.to[0] + 10" :y="story.labelY + 4">중앙값 {{ formatNumber(story.row.predicted_price, 0) }}</text>
         </g>
       </template>
       <g v-if="today" class="L-today">
@@ -111,7 +111,7 @@ watch(() => props.forecast, () => { hover.value = null })
       </g>
       <line v-if="hover" class="crosshair" :x1="hover.left" :x2="hover.left" :y1="M.top" :y2="bottom" />
     </svg>
-    <p v-else class="cap">표시할 가격 자료가 없습니다.</p>
+    <p v-else class="cap">표시할 가격 데이터가 없습니다.</p>
     <div v-if="hover" class="tip" :style="{ left: `${Math.max(0, Math.min(hover.left + 16, width - 280))}px` }">
       <template v-if="hover.future">
         <span class="tip-title">{{ hover.future.target_date }} 예측</span>
@@ -122,7 +122,7 @@ watch(() => props.forecast, () => { hover.value = null })
         <span class="tip-title">{{ hover.date }}</span>
         <span>종가 <b>{{ formatNumber(hover.close) }}¢</b></span>
         <template v-if="hover.past">
-          <span>{{ hover.past.origin_date }}까지의 자료로 계산한 범위 {{ formatNumber(hover.past.price_low, 0) }}–{{ formatNumber(hover.past.price_high, 0) }}¢</span>
+          <span>{{ hover.past.origin_date }}까지의 데이터로 계산한 범위 {{ formatNumber(hover.past.price_low, 0) }}–{{ formatNumber(hover.past.price_high, 0) }}¢</span>
           <small>{{ hover.close > hover.past.price_high ? '상한을 넘음' : hover.close < hover.past.price_low ? '범위보다 쌈' : '범위 안' }}, {{ hover.past.kind === 'live' ? '그날 낸 예측' : '나중에 계산' }}</small>
         </template>
       </template>

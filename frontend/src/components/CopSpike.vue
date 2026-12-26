@@ -28,9 +28,9 @@ const years = computed(() => {
 
 <template>
   <figure>
-    <ul class="keys"><li><i class="key raw" />원자료</li><li><i class="key line" />규칙을 거친 값</li><li><i class="key dot c-amber" />바꾼 날</li></ul>
+    <ul class="keys"><li><i class="key raw" />원본 데이터</li><li><i class="key line" />규칙을 거친 값</li><li><i class="key dot c-amber" />바꾼 날</li></ul>
     <div ref="box" class="chart-box">
-      <svg :width="width" :height="H" role="img" :aria-label="`페소 환율 원자료와 이상치 규칙을 거친 값. 원자료가 ${fx.replaced.length}번 거의 0으로 떨어졌다 돌아온다.`">
+      <svg :width="width" :height="H" role="img" :aria-label="`페소 환율 원본 데이터와 이상치 규칙을 거친 값. 원본이 ${fx.replaced.length}번 거의 0으로 떨어졌다 돌아온다.`">
         <g class="grid"><line v-for="t in ticks([0, yMax], 4)" :key="t" :x1="M.left" :x2="width - M.right" :y1="y(t)" :y2="y(t)" /></g>
         <g class="axis-label">
           <text v-for="t in ticks([0, yMax], 4)" :key="`t${t}`" :x="M.left - 8" :y="y(t) + 4" text-anchor="end">{{ t.toLocaleString('ko-KR') }}</text>

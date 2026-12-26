@@ -46,9 +46,9 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
 <template>
   <section id="results" class="block trust" aria-labelledby="trust-title">
     <div class="inner">
-      <h2 id="trust-title" class="h2">{{ overCap ? `넘을 확률을 10%라 했고, 실제로는 ${overCap}였다` : '넘을 확률 10%는 맞았나' }}</h2>
-      <p class="h3 lead">평균은 목표에 가까웠지만 급등기에는 약했다. 2024년에 낸 여섯 달 예측에서는 실제 가격이 세 번에 한 번 상한을 넘었다.</p>
-      <p class="prose lead">모델은 2021년까지만 배웠다. 그 뒤의 모든 날을 그날까지의 자료로 예측해 실제 종가로 채점했다(지난 기간이라 나중에 한꺼번에 계산했다). 범위를 벗어난 날은 예상보다 싸진 쪽이 더 많았다. 가로축은 예측한 해다.</p>
+      <h2 id="trust-title" class="h2">{{ overCap ? `넘을 확률을 10%로 예측했고, 실제로는 ${overCap}였다` : '넘을 확률 10%는 맞았나' }}</h2>
+      <p class="h3 lead">평균은 목표에 가까웠지만 급등기에는 약했다. 2024년에 낸 여섯 달 뒤 예측에서는 실제 가격이 세 번에 한 번 상한을 넘었다.</p>
+      <p class="prose lead">모델은 2021년까지의 데이터로만 학습했다. 그 뒤의 모든 날을 그날까지의 데이터로 예측해 실제 종가로 채점했다(지난 기간이라 나중에 한꺼번에 계산했다). 범위를 벗어난 날은 예상보다 싸진 쪽이 더 많았다. 가로축은 예측한 해다.</p>
       <ul class="keys"><li><i class="key line" />80% 범위 안에 든 비율 (목표 80%)</li><li><i class="key up" />상한을 넘은 비율 (목표 10%)</li></ul>
       <div ref="box">
       <div v-if="past.length" class="panels">
@@ -81,8 +81,8 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
       </details>
       <div class="pair trust-more">
         <figure ref="plot">
-          <h3 class="h4">"모자랄 확률"은 말한 대로 일어났나</h3>
-          <svg :width="S" :height="S - 10" role="img" aria-label="모델이 말한 초과 확률과 실제로 넘은 비율. 한 달 뒤는 대각선에 붙고, 석 달과 여섯 달 뒤는 실제가 더 높았다.">
+          <h3 class="h4">"모자랄 확률"은 예측한 대로 일어났나</h3>
+          <svg :width="S" :height="S - 10" role="img" aria-label="모델이 예측한 초과 확률과 실제로 넘은 비율. 한 달 뒤 예측은 대각선에 붙고, 석 달과 여섯 달 뒤 예측은 실제 비율이 더 높았다.">
             <g class="grid"><line v-for="v in [0, 0.2, 0.4, 0.6]" :key="v" :x1="c(0)" :x2="c(0.6)" :y1="cy(v)" :y2="cy(v)" /></g>
             <g class="axis-label">
               <text v-for="v in [0, 0.2, 0.4, 0.6]" :key="`y${v}`" :x="c(0) - 6" :y="cy(v) + 4" text-anchor="end">{{ formatPercent(v) }}</text>
@@ -95,12 +95,12 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
             </g>
           </svg>
           <ul class="keys"><li v-for="line in calibration" :key="line.h"><i :class="['key', 'dot', `c-${line.color}`]" />{{ HORIZON_NAMES[line.h] }}</li></ul>
-          <figcaption class="cap">가로는 모델이 말한 확률, 세로는 실제로 넘은 비율이다. 점선 위는 위험을 낮게 말한 것이다. 예산을 그날 가격의 +0, 5, 10, 15, 20%로 잡았다. 2022–2026년.</figcaption>
+          <figcaption class="cap">가로는 모델이 예측한 확률, 세로는 실제로 넘은 비율이다. 점선 위는 위험을 낮게 예측한 것이다. 2022–2026년의 결과이며 예산은 예측한 날 가격의 +0, 5, 10, 15, 20%로 잡았다.</figcaption>
         </figure>
         <dl class="facts-list">
-          <div><dt>확률은 얼마나 맞았나</dt><dd>한 달 뒤는 실제와 5%p 안에서 맞았다. 석 달과 여섯 달 뒤는 위험을 최대 7%p 낮게 말했다. 값이 내린 날이 많던 2012–2021년에는 거꾸로 최대 11%p 높게 말했다.</dd></div>
-          <div><dt>범위가 가장 많이 빗나간 해</dt><dd>2025년이다. 80%여야 할 범위에 57–60%만 들어왔다.</dd></div>
-          <div><dt>진짜 시험은 지금부터</dt><dd v-if="!live">그날그날 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 그날그날 낸 예측이 {{ live.all }}건 쌓였다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 그날그날 내는 예측은 다음 거래일부터 쌓인다.</dd></div>
+          <div><dt>확률은 얼마나 맞았나</dt><dd>한 달 뒤 확률은 실제와 5%p 안에서 맞았다. 석 달과 여섯 달 뒤는 위험을 최대 7%p 낮게 예측했다. 가격이 내린 날이 많던 2012–2021년에는 반대로 최대 11%p 높게 예측했다.</dd></div>
+          <div><dt>범위가 가장 많이 빗나간 해</dt><dd>2025년이다. 실제 가격의 80%가 들어와야 할 범위에 57–60%만 들어왔다.</dd></div>
+          <div><dt>앞으로의 검증</dt><dd v-if="!live">매일 낸 예측을 불러오지 못했습니다.</dd><dd v-else-if="live.all">지금 모델로 바꾼 뒤 매일 낸 예측이 {{ live.all }}건 누적됐다. {{ live.done ? `그중 ${live.done}건의 결과가 나왔다.` : '첫 결과는 한 달이 지나야 나온다.' }}</dd><dd v-else>지금 모델이 매일 내는 예측은 다음 거래일부터 누적된다.</dd></div>
         </dl>
       </div>
     </div>
