@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { HORIZON_NAMES, formatNumber, formatSigned, isNumber, linearScale, probText, quantileDots, stackDots, ticks, toKg } from '../lib.js'
+import { HORIZON_NAMES, capAt, formatNumber, formatPercent, formatSigned, isNumber, linearScale, probText, quantileDots, stackDots, ticks, toKg } from '../lib.js'
 import { useWidth } from '../useWidth.js'
 
 // 예산을 옮기면 지평마다 모자랄 확률이 바뀐다. 점 20개가 분포이고, 예산선 오른쪽의 점이 모자라는 경우다.
@@ -29,6 +29,7 @@ const riskText = computed(() => rows.value.map(row => `${HORIZON_NAMES[row.horiz
 const height = computed(() => TOP + props.forecasts.length * ROW + 22)
 const labelLeft = computed(() => x.value(budget.value) > width.value - 90)
 const current = computed(() => props.forecasts.find(row => row.horizon === horizon.value) ?? props.forecasts[0])
+const picks = computed(() => [0.2, 0.1, 0.05].map(risk => ({ risk, budget: Math.round(capAt(current.value.quantiles, risk)) })))
 const drivers = computed(() => Object.entries(current.value.drivers ?? {}).map(([name, value]) => ({ name, value }))
   .filter(item => Math.abs(item.value) >= 0.05).sort((a, b) => Math.abs(b.value) - Math.abs(a.value)))
 const reach = computed(() => Math.max(1, ...drivers.value.map(item => Math.abs(item.value))))
@@ -64,6 +65,13 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
         <div class="drivers">
           <div class="seg" role="group" aria-label="언제의 예측을 볼지">
             <button v-for="row in forecasts" :key="row.horizon" type="button" :aria-pressed="horizon === row.horizon" @click="horizon = row.horizon">{{ HORIZON_NAMES[row.horizon] }}</button>
+          </div>
+          <div class="risk">
+            <h3 id="risk-title" class="h4">{{ HORIZON_NAMES[current.horizon] }}, 모자랄 위험을 얼마나 질까</h3>
+            <div class="seg" role="group" aria-labelledby="risk-title">
+              <button v-for="pick in picks" :key="pick.risk" type="button" :aria-pressed="budget === pick.budget" @click="budget = pick.budget">{{ formatPercent(pick.risk) }}면 {{ pick.budget }}¢</button>
+            </div>
+            <p class="cap">첫 화면의 상한은 10%로 잡았다. 비용 자료로 구한 값이 아니라 내가 고른 값이다. 1달러가 모자랄 때의 손해를 1달러가 남을 때의 9배로 본 것과 같다. 조금 모자라도 괜찮은 가게라면 20%로 잡아 돈을 덜 묶어 둔다.</p>
           </div>
           <p class="h3">{{ HORIZON_NAMES[current.horizon] }} 가격의 가운데를 지금{{ Math.abs(shift) < 0.05 ? '과 같게' : `보다 ${Math.abs(shift).toFixed(1)}% ${shift > 0 ? '높게' : '낮게'}` }} 본다.</p>
           <template v-if="drivers.length">

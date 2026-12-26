@@ -108,6 +108,8 @@ test('예산을 넘을 확률: 분위 지점에서는 그 확률이고, 사이�
   near(lib.probAbove(quantiles, 290), 0.5)
   near(lib.probAbove(quantiles, 375), 0.075)
   assert.equal(lib.probText(quantiles, 500), '5% 미만')
+  assert.equal(lib.probText(quantiles, quantiles.at(-1) + 0.4), '5%')   // 5% 상한을 반올림해도 5%다
+  for (const risk of [0.05, 0.1, 0.2]) assert.ok(Math.abs(lib.probAbove(quantiles, lib.capAt(quantiles, risk)) - risk) < 1e-9)
   assert.equal(lib.probText(quantiles, 100), '95% 초과')
   assert.equal(lib.probText(null, 100), '-')
 })
