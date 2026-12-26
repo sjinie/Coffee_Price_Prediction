@@ -1,9 +1,11 @@
 <script setup>
+import { computed } from 'vue'
 import { FIXES, PIPELINE, STACK } from '../content.js'
 import { formatTime } from '../lib.js'
 
-defineProps({ model: { type: Object, default: null }, status: { type: Object, default: null } })
+const props = defineProps({ model: { type: Object, default: null }, status: { type: Object, default: null } })
 const STATUS = { success: '성공', warning: '경고', failed: '실패', running: '실행 중' }
+const failing = computed(() => props.status?.quality?.filter(check => check.problems).length)
 </script>
 
 <template>
@@ -32,8 +34,8 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
           <div><p>{{ item.why }}</p><p class="did">{{ item.fix }}</p></div>
         </li>
       </ol>
-      <template v-if="status?.quality?.length">
-        <h3 class="h4 runs-title">매일 하는 품질 검사 (최근 100일)</h3>
+      <details v-if="status?.quality?.length">
+        <summary>매일 하는 품질 검사 {{ status.quality.length }}개 (최근 100일, {{ failing ? `${failing}개에서 문제를 찾음` : '모두 통과' }})</summary>
         <div class="table-wrap"><table class="checks">
           <thead><tr><th>종류</th><th>찾는 것</th><th>결과</th></tr></thead>
           <tbody><tr v-for="check in status.quality" :key="check.name">
@@ -41,7 +43,7 @@ const STATUS = { success: '성공', warning: '경고', failed: '실패', running
             <td><span :class="['run', check.problems ? 'warning' : 'success']">{{ check.problems ? `${check.problems}건 (${check.last_date})` : '없음' }}</span></td>
           </tr></tbody>
         </table></div>
-      </template>
+      </details>
       <details v-if="status?.runs?.length">
         <summary>최근 실행 {{ status.runs.length }}번</summary>
         <div class="table-wrap"><table>
