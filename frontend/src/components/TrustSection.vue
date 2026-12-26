@@ -47,7 +47,7 @@ const calibration = computed(() => HORIZONS.map(h => ({ h, color: COLORS[h], poi
   <section id="results" class="block trust" aria-labelledby="trust-title">
     <div class="inner">
       <h2 id="trust-title" class="h2">{{ overCap ? `넘을 확률을 10%라 했고, 실제로는 ${overCap}였다` : '넘을 확률 10%는 맞았나' }}</h2>
-      <p class="h3 lead">평균은 목표에 가까웠지만 급등기에는 약했다. 2024년에 낸 여섯 달 예측은 세 번에 한 번 상한을 넘었다.</p>
+      <p class="h3 lead">평균은 목표에 가까웠지만 급등기에는 약했다. 2024년에 낸 여섯 달 예측에서는 실제 가격이 세 번에 한 번 상한을 넘었다.</p>
       <p class="prose lead">모델은 2021년까지만 배웠다. 그 뒤의 모든 날을 그날까지의 자료로 예측해 실제 종가로 채점했다(지난 기간이라 나중에 한꺼번에 계산했다). 범위를 벗어난 날은 예상보다 싸진 쪽이 더 많았다. 가로축은 예측한 해다.</p>
       <ul class="keys"><li><i class="key line" />80% 범위 안에 든 비율 (목표 80%)</li><li><i class="key up" />상한을 넘은 비율 (목표 10%)</li></ul>
       <div ref="box">

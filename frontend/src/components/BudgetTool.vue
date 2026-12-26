@@ -9,7 +9,7 @@ const horizon = defineModel('horizon', { type: Number, required: true })
 const box = ref(null)
 const width = useWidth(box)
 const DOT = 15, ROW = 116
-const EDGE = 12, TOP = 8  // EDGE는 슬라이더 손잡이의 반지름이다. 예산선과 손잡이가 같은 자리에 온다
+const EDGE = 12, TOP = 24  // EDGE는 슬라이더 손잡이의 반지름이다. 예산선과 손잡이가 같은 자리에 온다
 const close = computed(() => props.forecasts[0].origin_close)
 const domain = computed(() => {
   const all = props.forecasts.flatMap(row => quantileDots(row.quantiles))
@@ -67,11 +67,11 @@ const shift = computed(() => 100 * (current.value.predicted_price / current.valu
             <button v-for="row in forecasts" :key="row.horizon" type="button" :aria-pressed="horizon === row.horizon" @click="horizon = row.horizon">{{ HORIZON_NAMES[row.horizon] }}</button>
           </div>
           <div class="risk">
-            <h3 id="risk-title" class="h4">{{ HORIZON_NAMES[current.horizon] }}, 모자랄 위험을 얼마나 질까</h3>
+            <h3 id="risk-title" class="h4">{{ HORIZON_NAMES[current.horizon] }}, 모자랄 확률을 몇 %까지 받아들일까</h3>
             <div class="seg" role="group" aria-labelledby="risk-title">
               <button v-for="pick in picks" :key="pick.risk" type="button" :aria-pressed="budget === pick.budget" @click="budget = pick.budget">{{ formatPercent(pick.risk) }}면 {{ pick.budget }}¢</button>
             </div>
-            <p class="cap">첫 화면의 상한은 10%로 잡았다. 비용 자료로 구한 값이 아니라 내가 고른 값이다. 1달러가 모자랄 때의 손해를 1달러가 남을 때의 9배로 본 것과 같다. 조금 모자라도 괜찮은 가게라면 20%로 잡아 돈을 덜 묶어 둔다.</p>
+            <p class="cap">첫 화면의 상한은 모자랄 확률이 10%인 가격이다. 10%는 비용 데이터로 구한 값이 아니라 만든 사람이 정한 값이다. 1달러가 모자랄 때의 손해를 1달러가 남을 때의 9배로 본 셈이다. 가끔 모자라도 괜찮은 가게라면 20%로 잡아 돈을 덜 묶어 둘 수 있다.</p>
           </div>
           <p class="h3">{{ HORIZON_NAMES[current.horizon] }} 가격의 가운데를 지금{{ Math.abs(shift) < 0.05 ? '과 같게' : `보다 ${Math.abs(shift).toFixed(1)}% ${shift > 0 ? '높게' : '낮게'}` }} 본다.</p>
           <template v-if="drivers.length">
